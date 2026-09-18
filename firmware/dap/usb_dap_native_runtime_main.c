@@ -1,0 +1,43 @@
+/* usb_dap_native_runtime_main.c - ReimuMoePCB CMSIS-DAP runtime entry
+ *
+ * Reuses the exact native CompatibilityHID USBFS driver, descriptors, endpoint
+ * buffers and interrupt handler from the enumeration-verified probe image
+ * (firmware/dap/usb_hid_probe_device.c, usb_hid_probe_desc.c), and replaces
+ * only the HID application layer with the DAP request/response adapter.
+ * USB driver base: openwch/ch32v20x
+ * https://github.com/openwch/ch32v20x
+ * CMSIS-DAP core: ARM-software/CMSIS_5 (Apache-2.0)
+ * https://github.com/ARM-software/CMSIS_5
+ */
+#include "ch32v20x.h"
+#include "usb_hid_probe_device.h"
+#include "usb_hid_probe_class.h"
+#include "usb_dap_native_runtime.h"
+#include "DAP_config.h"
+#include "DAP.h"
+
+/* Buffers required by the reused probe driver (usb_hid_probe_class.h). */
+__attribute__ ((aligned(4))) uint8_t HID_Report_Buffer[64];
+volatile uint8_t HID_Set_Report_Flag = SET_REPORT_DEAL_OVER;
+
+int main(void)
+{
+    uint8_t dap_started = 0;
+
+    SystemCoreClockUpdate();
+    USBFS_RCC_Init();
+    USBFS_Device_Init(ENABLE);
+
+    while (1)
+    {
+        /* Configure the SWD pins only after the host has configured the device,
+         * keeping the verified USB enumeration timing untouched. */
+        if (!dap_started && USBFS_DevEnumStatus)
+        {
+            DAP_Setup();
+            dap_started = 1;
+        }
+
+        DAP_Native_Runtime_Service();
+    }
+}

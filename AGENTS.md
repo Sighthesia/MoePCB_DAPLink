@@ -9,6 +9,7 @@ ReimuMoePCB：CH32V208WBU6 艺术图案 PCB 调试器（目标成为 ARM 芯片�
 - `firmware/`：CH32V208 固件（Makefile + 官方 ch32v20x SDK）
   - `firmware/dap/`：USB HID + DAP 胶水层（基于 SDK CompatibilityHID 示例改）
   - `firmware/dap/usb_hid_probe_*`：原生 CompatibilityHID USB 枚举对照固件
+  - `firmware/dap/usb_dap_native_runtime_*`：复用原生 USBFS、接入 CMSIS-DAP 请求队列的运行时隔离固件
   - `firmware/cmsis_dap/`：ARM CMSIS-DAP 核心副本（Apache-2.0，含 DAP_config.h 板级配置）
 
 ## 固件构建
@@ -33,6 +34,9 @@ make SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=riscv-none-embed- usb-dap-isolatio
 
 # 2e. 使用已验证原生 CompatibilityHID 驱动，仅加入 CMSIS-DAP 核心
 make SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=riscv-none-embed- usb-dap-native
+
+# 2f 使用已验证原生 USBFS 驱动，并启用 EP1/EP2 CMSIS-DAP 运行时队列
+make SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=riscv-none-embed- usb-dap-native-runtime
 
 # 3. 语法检查（无需链接）
 make SDK_DIR=../vendor/ch32v20x check
@@ -59,5 +63,7 @@ make SDK_DIR=../vendor/ch32v20x check
 
 - 编译通过：`reimu_gpio_test.hex/bin`（2284 bytes，PA0 输出 2Hz 方波），尚未上板验证
 - 编译通过：`reimu_dap.hex/bin`（当前 BIN 约 9 KiB），包含 USB HID CMSIS-DAP 命令处理；USB ISR 使用 GCC 兼容的裸入口并以 `mret` 返回；尚未上板验证 USB 枚举或 SWD 通信
+- 实机确认：`reimu_usb_dap_native.bin` 可枚举 VID `0x1A86`、PID `0x8019`，产品 `CH32V20x`，序列号 `0123456789`
+- `usb-dap-native-runtime` 复用该已验证镜像的 USBFS 驱动、描述符、端点 DMA 和 ISR；EP1 OUT 使用 4 槽请求环，主循环执行 `DAP_ExecuteCommand`，EP2 IN 受 busy 状态保护，并支持 HID `SET_REPORT`/`GET_REPORT`
 - 网表引脚已核对：USB PB6/PB7；QFN-68 的 SWD 输出为 U2.36=PB13、U2.38=PB15；U2.18=`DIR_O` 暂不驱动；BOOT 按键 U7/U9、WS2812 灯带 DI=U2.48
 - 未安装烧录工具（wchisp/wlink/probe-rs），首次烧录仍需用户手动操作

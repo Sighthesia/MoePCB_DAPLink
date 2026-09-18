@@ -1,0 +1,215 @@
+/* usb_dap_native_runtime.c - CMSIS-DAP runtime adapter over the native USBFS probe
+ *
+ * USB transport: firmware/dap/usb_hid_probe_device.c (WCH CompatibilityHID USBFS
+ * driver, https://github.com/openwch/ch32v20x) and usb_hid_probe_desc.c are reused
+ * verbatim for the device identity, endpoints, DMA and interrupt state machine.
+ * CMSIS-DAP core: ARM-software/CMSIS_5 (Apache-2.0)
+ * https://github.com/ARM-software/CMSIS_5
+ *
+ * Data flow:
+ *   EP1 OUT (interrupt)  --ISR--> request ring  --main--> DAP_ExecuteCommand
+ *   EP0 SET_REPORT       --ISR--> control slot  --main--> DAP_ExecuteCommand
+ *   DAP response         --main--> response ring --main--> EP2 IN (when free)
+ *   EP0 GET_REPORT       <--ISR-- control response slot
+ *
+ * Only fast memcpy/queue operations run in the USB ISR. Every CMSIS-DAP command
+ * is executed from the main loop.
+ */
+#include "ch32v20x.h"
+#include "usb_hid_probe_device.h"
+#include "usb_hid_probe_class.h"
+#include "usb_dap_native_runtime.h"
+#include "DAP_config.h"
+#include "DAP.h"
+#include <string.h>
+
+/* At least two slots each so a response can be in flight while the next request
+ * is being executed. Four gives headroom for command bursts. */
+#define DAP_RT_SLOTS 4
+
+#define DAP_RT_BARRIER() __asm volatile ("" ::: "memory")
+
+typedef struct
+{
+    volatile uint8_t  head;
+    volatile uint8_t  tail;
+    volatile uint8_t  len[DAP_RT_SLOTS];
+    uint8_t           data[DAP_RT_SLOTS][DAP_PACKET_SIZE];
+} dap_rt_ring_t;
+
+static dap_rt_ring_t          dap_rt_req;
+static dap_rt_ring_t          dap_rt_resp;
+
+/* EP0 control-transfer exchange (single outstanding request) */
+static uint8_t                dap_rt_ctrl_req[DAP_PACKET_SIZE];
+static volatile uint8_t       dap_rt_ctrl_req_len;
+static volatile uint8_t       dap_rt_ctrl_req_ready;
+static uint8_t                dap_rt_ctrl_resp[DAP_PACKET_SIZE];
+static volatile uint16_t      dap_rt_ctrl_resp_len;
+
+static volatile uint32_t      dap_rt_req_dropped;
+static volatile uint32_t      dap_rt_resp_dropped;
+static volatile uint32_t      dap_rt_ctrl_dropped;
+
+/* ---- single-producer/single-consumer ring buffer ------------------------ */
+
+static uint8_t dap_rt_ring_push(dap_rt_ring_t *r, const uint8_t *data, uint16_t len)
+{
+    uint8_t head = r->head;
+    uint8_t next = (uint8_t)((head + 1U) % DAP_RT_SLOTS);
+
+    if (next == r->tail)
+    {
+        return 0; /* full */
+    }
+    if (len > DAP_PACKET_SIZE)
+    {
+        len = DAP_PACKET_SIZE;
+    }
+    r->len[head] = (uint8_t)len;
+    memcpy(r->data[head], data, len);
+    DAP_RT_BARRIER();
+    r->head = next;
+    return 1;
+}
+
+static uint8_t dap_rt_ring_pop(dap_rt_ring_t *r, uint8_t *out, uint16_t *len)
+{
+    uint8_t tail = r->tail;
+
+    if (tail == r->head)
+    {
+        return 0; /* empty */
+    }
+    DAP_RT_BARRIER();
+    *len = r->len[tail];
+    memcpy(out, r->data[tail], *len);
+    DAP_RT_BARRIER();
+    r->tail = (uint8_t)((tail + 1U) % DAP_RT_SLOTS);
+    return 1;
+}
+
+/* ---- weak-hook overrides called from the USB ISR ------------------------ */
+
+uint8_t USB_HID_Probe_OnEp1Out(const uint8_t *buf, uint16_t len)
+{
+    if (dap_rt_ring_push(&dap_rt_req, buf, len) == 0)
+    {
+        dap_rt_req_dropped++; /* queue full: drop, EP1 is re-armed regardless */
+    }
+    return 1; /* report consumed in place, driver re-arms EP1 at buffer start */
+}
+
+void USB_HID_Probe_OnSetupReport(const uint8_t *buf, uint16_t len)
+{
+    /* Keep the single control slot stable until the main loop copies it. */
+    if (dap_rt_ctrl_req_ready)
+    {
+        dap_rt_ctrl_dropped++;
+        return;
+    }
+    if (len > DAP_PACKET_SIZE)
+    {
+        len = DAP_PACKET_SIZE;
+    }
+    memcpy(dap_rt_ctrl_req, buf, len);
+    dap_rt_ctrl_req_len = (uint8_t)len;
+    DAP_RT_BARRIER();
+    dap_rt_ctrl_req_ready = 1;
+}
+
+uint16_t USB_HID_Probe_OnGetReport(uint8_t *buf, uint16_t max_len)
+{
+    uint16_t len;
+
+    if (dap_rt_ctrl_resp_len == 0)
+    {
+        return 0; /* no response yet: fall back to the probe report buffer */
+    }
+    len = dap_rt_ctrl_resp_len;
+    if (len > max_len)
+    {
+        len = max_len;
+    }
+    memcpy(buf, dap_rt_ctrl_resp, len);
+    dap_rt_ctrl_resp_len = 0;
+    return len;
+}
+
+/* ---- EP2 IN transmit ---------------------------------------------------- */
+
+static void dap_rt_send_pending(void)
+{
+    uint8_t  resp[DAP_PACKET_SIZE];
+    uint16_t len;
+
+    if (USBFS_Endp_Busy[DEF_UEP2])
+    {
+        return; /* previous response still in flight */
+    }
+    if (dap_rt_ring_pop(&dap_rt_resp, resp, &len) == 0)
+    {
+        return;
+    }
+
+    memcpy(USBFS_EP2_Buf, resp, len);
+    USBFS_Endp_Busy[DEF_UEP2] = 1;
+    USBFSD->UEP2_TX_LEN = len;
+    USBFSD->UEP2_TX_CTRL = (USBFSD->UEP2_TX_CTRL & ~USBFS_UEP_T_RES_MASK) | USBFS_UEP_T_RES_ACK;
+}
+
+/* ---- main-loop service -------------------------------------------------- */
+
+void DAP_Native_Runtime_Service(void)
+{
+    uint8_t  req[DAP_PACKET_SIZE];
+    uint8_t  resp[DAP_PACKET_SIZE];
+    uint16_t len;
+    uint32_t ret;
+    uint16_t out_len;
+    uint8_t  ctrl_req[DAP_PACKET_SIZE];
+
+    /* Control SET_REPORT request first, since the matching GET_REPORT usually
+     * follows immediately and reads the control response slot. */
+    if (dap_rt_ctrl_req_ready)
+    {
+        uint8_t rlen = dap_rt_ctrl_req_len;
+        if (rlen > DAP_PACKET_SIZE)
+        {
+            rlen = DAP_PACKET_SIZE;
+        }
+        /* Keep ready set while copying so an ISR cannot replace this request. */
+        memcpy(ctrl_req, dap_rt_ctrl_req, rlen);
+        dap_rt_ctrl_req_ready = 0;
+        ret = DAP_ExecuteCommand(ctrl_req, dap_rt_ctrl_resp);
+        out_len = (uint16_t)(ret & 0xFFFFU);
+        if (out_len > DAP_PACKET_SIZE)
+        {
+            out_len = DAP_PACKET_SIZE;
+        }
+        DAP_RT_BARRIER();
+        dap_rt_ctrl_resp_len = out_len;
+    }
+
+    /* Interrupt EP1 OUT requests. */
+    if (dap_rt_ring_pop(&dap_rt_req, req, &len))
+    {
+        ret = DAP_ExecuteCommand(req, resp);
+        out_len = (uint16_t)(ret & 0xFFFFU);
+        if (out_len > DAP_PACKET_SIZE)
+        {
+            out_len = DAP_PACKET_SIZE;
+        }
+        if (dap_rt_ring_push(&dap_rt_resp, resp, out_len) == 0)
+        {
+            dap_rt_resp_dropped++;
+        }
+    }
+
+    dap_rt_send_pending();
+}
+
+uint32_t DAP_Native_Runtime_GetDroppedRequests(void)
+{
+    return dap_rt_req_dropped;
+}

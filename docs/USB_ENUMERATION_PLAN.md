@@ -69,6 +69,39 @@ from the successful probe, while linking the CMSIS-DAP core into the image and
 skipping `DAP_Setup()`. It is intended to distinguish the custom USBFS glue
 from image/linker or CMSIS-DAP-core effects.
 
+Hardware validation has now confirmed that `firmware/build/reimu_usb_dap_native.bin`
+enumerates as VID `0x1A86`, PID `0x8019`, product `CH32V20x`, serial
+`0123456789`. This excludes the CMSIS-DAP core, startup code, and linker layout
+as the cause of the original enumeration failure.
+
+## Native runtime target
+
+The next isolated target is `usb-dap-native-runtime`. It keeps the exact
+enumeration-verified files `usb_hid_probe_device.c` and `usb_hid_probe_desc.c`,
+including their USBFS endpoint DMA setup and ISR. Only the application hooks are
+replaced by `usb_dap_native_runtime.c`:
+
+- EP1 OUT reports are copied in the USB ISR into a four-slot request ring, with
+  full-queue drops and unconditional EP1 re-arm.
+- The main loop calls `DAP_ExecuteCommand` and puts responses in a response slot.
+- EP2 IN is armed only when `USBFS_Endp_Busy[2]` is clear; the USB ISR clears
+  busy after the transfer completes.
+- HID control `SET_REPORT` and `GET_REPORT` use a volatile control request and
+  response slot, with a drop counter when a control request is already pending.
+
+Build it with:
+
+```bash
+make SDK_DIR=/tmp/opencode/ch32v20x-baef0054588f4826548429ff4e7a9257d752ef2f \
+  CROSS_COMPILE=/home/Sighthesia/.platformio/packages/toolchain-riscv32-esp/bin/riscv32-esp-elf- \
+  usb-dap-native-runtime
+```
+
+Flash `firmware/build/reimu_usb_dap_native_runtime.bin` and verify the same
+enumeration identity first, then send a CMSIS-DAP `DAP_Info` request over HID
+and confirm a 64-byte response on EP2. This target does not copy USBHS or
+CherryUSB code from the CH32V305 reference project.
+
 ## Reference
 
 The USB architecture comparison used

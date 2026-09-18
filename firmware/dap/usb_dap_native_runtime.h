@@ -1,0 +1,23 @@
+/* usb_dap_native_runtime.h - CMSIS-DAP runtime adapter over the native USBFS probe
+ *
+ * Reuses firmware/dap/usb_hid_probe_device.c (WCH CompatibilityHID USBFS driver,
+ * https://github.com/openwch/ch32v20x) and usb_hid_probe_desc.c unchanged for the
+ * USB transport. The adapter only supplies strong definitions of the weak hooks
+ * declared in usb_hid_probe_device.h, turning HID reports into CMSIS-DAP commands.
+ * CMSIS-DAP core from ARM-software/CMSIS_5 (Apache-2.0)
+ * https://github.com/ARM-software/CMSIS_5
+ */
+#ifndef __USB_DAP_NATIVE_RUNTIME_H_
+#define __USB_DAP_NATIVE_RUNTIME_H_
+
+#include <stdint.h>
+
+/* Process queued DAP requests and flush pending responses. Call from main loop.
+ * Never performs USB register access from an interrupt context. */
+void DAP_Native_Runtime_Service(void);
+
+/* Number of EP1 OUT reports dropped because the request queue was full.
+ * Useful for host-side diagnostics when debugging an image on hardware. */
+uint32_t DAP_Native_Runtime_GetDroppedRequests(void);
+
+#endif
