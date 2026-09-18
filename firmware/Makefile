@@ -13,6 +13,7 @@ TARGET := $(BUILD)/reimu_gpio_test
 DAP_TARGET := $(BUILD)/reimu_dap
 USB_HID_PROBE_TARGET := $(BUILD)/reimu_usb_hid_probe
 USB_DAP_ISOLATION_TARGET := $(BUILD)/reimu_usb_dap_isolation
+USB_DAP_NATIVE_TARGET := $(BUILD)/reimu_usb_dap_native
 DAP_DIR := dap
 CMSIS_DIR := cmsis_dap
 CPPFLAGS := -DCH32V20x_D8W -I. -I$(DAP_DIR) -I$(CMSIS_DIR) -I$(DEBUG) -I$(SRC)/Peripheral/inc -I$(SRC)/Core -I$(EXAMPLE)
@@ -38,7 +39,7 @@ DAP_SOURCES := $(DAP_DIR)/daplink_main.c \
                $(SRC)/Peripheral/src/ch32v20x_misc.c
 DAP_LDFLAGS := -march=rv32imac -mabi=ilp32 -nostartfiles -TLink.ld -Wl,--gc-sections --specs=nano.specs --specs=nosys.specs
 
-.PHONY: all check check-sdk clean daplink usb-hid-probe usb-dap-isolation
+.PHONY: all check check-sdk clean daplink usb-hid-probe usb-dap-isolation usb-dap-native
 all: $(TARGET).hex $(TARGET).bin
 
 daplink: $(DAP_TARGET).hex $(DAP_TARGET).bin
@@ -47,8 +48,10 @@ usb-hid-probe: $(USB_HID_PROBE_TARGET).hex $(USB_HID_PROBE_TARGET).bin
 
 usb-dap-isolation: $(USB_DAP_ISOLATION_TARGET).hex $(USB_DAP_ISOLATION_TARGET).bin
 
+usb-dap-native: $(USB_DAP_NATIVE_TARGET).hex $(USB_DAP_NATIVE_TARGET).bin
+
 clean:
-	rm -f $(BUILD)/reimu_gpio_test.* $(BUILD)/reimu_dap.* $(BUILD)/reimu_usb_hid_probe.* $(BUILD)/reimu_usb_dap_isolation.*
+	rm -f $(BUILD)/reimu_gpio_test.* $(BUILD)/reimu_dap.* $(BUILD)/reimu_usb_hid_probe.* $(BUILD)/reimu_usb_dap_isolation.* $(BUILD)/reimu_usb_dap_native.*
 
 check-sdk:
 	@test -f "$(SDK_DIR)/.git/HEAD" && test "$$(git -C "$(SDK_DIR)" rev-parse HEAD)" = "$(SDK_REVISION)" || \
@@ -103,6 +106,28 @@ $(USB_DAP_ISOLATION_TARGET).hex: $(USB_DAP_ISOLATION_TARGET).elf
 	$(OBJCOPY) -O ihex $< $@
 
 $(USB_DAP_ISOLATION_TARGET).bin: $(USB_DAP_ISOLATION_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
+USB_DAP_NATIVE_SOURCES := $(DAP_DIR)/usb_dap_native_main.c \
+                          $(DAP_DIR)/usb_hid_probe_device.c \
+                          $(DAP_DIR)/usb_hid_probe_desc.c \
+                          $(CMSIS_DIR)/DAP.c \
+                          $(CMSIS_DIR)/SW_DP.c \
+                          $(CMSIS_DIR)/JTAG_DP.c \
+                          $(CMSIS_DIR)/DAP_vendor.c \
+                          $(DAP_DIR)/dap_util.c \
+                          $(EXAMPLE)/system_ch32v20x.c \
+                          $(SRC)/Peripheral/src/ch32v20x_rcc.c \
+                          $(SRC)/Peripheral/src/ch32v20x_misc.c
+
+$(USB_DAP_NATIVE_TARGET).elf: $(USB_DAP_NATIVE_SOURCES) $(STARTUP) $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) $(wildcard $(CMSIS_DIR)/*.h) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DREIMU_SKIP_DAP_SETUP $(USB_DAP_NATIVE_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_NATIVE_TARGET).map -o $@
+	$(SIZE) $@
+
+$(USB_DAP_NATIVE_TARGET).hex: $(USB_DAP_NATIVE_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(USB_DAP_NATIVE_TARGET).bin: $(USB_DAP_NATIVE_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
 check: check-sdk

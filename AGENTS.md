@@ -31,6 +31,9 @@ make SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=riscv-none-embed- usb-hid-probe
 # 2d. 构建包含 DAP 核心但跳过 DAP_Setup 的枚举隔离固件
 make SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=riscv-none-embed- usb-dap-isolation
 
+# 2e. 使用已验证原生 CompatibilityHID 驱动，仅加入 CMSIS-DAP 核心
+make SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=riscv-none-embed- usb-dap-native
+
 # 3. 语法检查（无需链接）
 make SDK_DIR=../vendor/ch32v20x check
 ```

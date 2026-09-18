@@ -63,6 +63,12 @@ make SDK_DIR=/tmp/opencode/ch32v20x-baef0054588f4826548429ff4e7a9257d752ef2f \
 Flash `firmware/build/reimu_usb_dap_isolation.bin` and record whether the host
 detects VID `0x1A86`, PID `0x8018`.
 
+The `usb-dap-native` target is a stricter split. It reuses the exact native
+CompatibilityHID driver, descriptors, endpoint buffers, and interrupt handler
+from the successful probe, while linking the CMSIS-DAP core into the image and
+skipping `DAP_Setup()`. It is intended to distinguish the custom USBFS glue
+from image/linker or CMSIS-DAP-core effects.
+
 ## Reference
 
 The USB architecture comparison used
