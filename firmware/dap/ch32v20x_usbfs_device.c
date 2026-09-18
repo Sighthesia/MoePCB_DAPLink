@@ -50,7 +50,19 @@ volatile uint16_t DAP_HID_RxLen = 0;
 
 /******************************************************************************/
 /* Function declarations */
-void USBFS_IRQHandler(void) __attribute__((interrupt("WCH-Interrupt-fast")));
+/* The PlatformIO RISC-V GCC does not implement WCH's interrupt attribute.
+ * Keep the vector entry as a naked wrapper so the CH32 interrupt frame is
+ * returned with MRET instead of the normal RET used by C functions. */
+void USBFS_IRQHandler_C(void);
+void USBFS_IRQHandler(void) __attribute__((naked));
+
+void USBFS_IRQHandler(void)
+{
+    __asm volatile(
+        "call USBFS_IRQHandler_C\n"
+        "mret\n"
+    );
+}
 
 /*********************************************************************
  * @fn      USBFS_RCC_Init
@@ -279,7 +291,7 @@ uint8_t USBFS_Endp_DataUp(uint8_t endp, uint8_t *pbuf, uint16_t len, uint8_t mod
  *
  * @return  none
  */
-void USBFS_IRQHandler( void )
+void USBFS_IRQHandler_C( void )
 {
     uint8_t  intflag, intst, errflag;
     uint16_t len;
