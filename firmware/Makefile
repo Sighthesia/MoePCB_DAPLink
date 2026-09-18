@@ -11,6 +11,7 @@ EXAMPLE := $(SDK_DIR)/EVT/EXAM/GPIO/GPIO_Toggle/User
 BUILD := build
 TARGET := $(BUILD)/reimu_gpio_test
 DAP_TARGET := $(BUILD)/reimu_dap
+USB_HID_PROBE_TARGET := $(BUILD)/reimu_usb_hid_probe
 DAP_DIR := dap
 CMSIS_DIR := cmsis_dap
 CPPFLAGS := -DCH32V20x_D8W -I. -I$(DAP_DIR) -I$(CMSIS_DIR) -I$(DEBUG) -I$(SRC)/Peripheral/inc -I$(SRC)/Core -I$(EXAMPLE)
@@ -34,15 +35,17 @@ DAP_SOURCES := $(DAP_DIR)/daplink_main.c \
                $(SRC)/Peripheral/src/ch32v20x_gpio.c \
                $(SRC)/Peripheral/src/ch32v20x_rcc.c \
                $(SRC)/Peripheral/src/ch32v20x_misc.c
-DAP_LDFLAGS := -march=rv32imac -mabi=ilp32 -nostartfiles -TLink.ld -Wl,--gc-sections,-Map=$(DAP_TARGET).map --specs=nano.specs --specs=nosys.specs
+DAP_LDFLAGS := -march=rv32imac -mabi=ilp32 -nostartfiles -TLink.ld -Wl,--gc-sections --specs=nano.specs --specs=nosys.specs
 
-.PHONY: all check check-sdk clean daplink
+.PHONY: all check check-sdk clean daplink usb-hid-probe
 all: $(TARGET).hex $(TARGET).bin
 
 daplink: $(DAP_TARGET).hex $(DAP_TARGET).bin
 
+usb-hid-probe: $(USB_HID_PROBE_TARGET).hex $(USB_HID_PROBE_TARGET).bin
+
 clean:
-	rm -f $(BUILD)/reimu_gpio_test.* $(BUILD)/reimu_dap.*
+	rm -f $(BUILD)/reimu_gpio_test.* $(BUILD)/reimu_dap.* $(BUILD)/reimu_usb_hid_probe.*
 
 check-sdk:
 	@test -f "$(SDK_DIR)/.git/HEAD" && test "$$(git -C "$(SDK_DIR)" rev-parse HEAD)" = "$(SDK_REVISION)" || \
@@ -62,7 +65,7 @@ $(TARGET).bin: $(TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
 $(DAP_TARGET).elf: $(DAP_SOURCES) $(STARTUP) $(wildcard $(DAP_DIR)/*.h) $(wildcard $(CMSIS_DIR)/*.h) Link.ld Makefile | $(BUILD) check-sdk
-	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(DAP_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -o $@
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(DAP_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(DAP_TARGET).map -o $@
 	$(SIZE) $@
 
 $(DAP_TARGET).hex: $(DAP_TARGET).elf
@@ -71,6 +74,25 @@ $(DAP_TARGET).hex: $(DAP_TARGET).elf
 $(DAP_TARGET).bin: $(DAP_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
+USB_HID_PROBE_SOURCES := $(DAP_DIR)/usb_hid_probe_main.c \
+                         $(DAP_DIR)/usb_hid_probe_device.c \
+                         $(DAP_DIR)/usb_hid_probe_desc.c \
+                         $(DAP_DIR)/dap_util.c \
+                         $(EXAMPLE)/system_ch32v20x.c \
+                         $(SRC)/Peripheral/src/ch32v20x_rcc.c \
+                         $(SRC)/Peripheral/src/ch32v20x_misc.c
+
+$(USB_HID_PROBE_TARGET).elf: $(USB_HID_PROBE_SOURCES) $(STARTUP) $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(USB_HID_PROBE_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_HID_PROBE_TARGET).map -o $@
+	$(SIZE) $@
+
+$(USB_HID_PROBE_TARGET).hex: $(USB_HID_PROBE_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(USB_HID_PROBE_TARGET).bin: $(USB_HID_PROBE_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
 check: check-sdk
 	$(CC) $(CPPFLAGS) $(CFLAGS) -fsyntax-only $(SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -fsyntax-only $(DAP_SOURCES)
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -fsyntax-only $(USB_HID_PROBE_SOURCES)

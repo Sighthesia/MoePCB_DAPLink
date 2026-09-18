@@ -1,0 +1,54 @@
+# USB Enumeration Validation Plan
+
+## Purpose
+
+The current `reimu_dap` image is not detected by the host, while a known-good
+image on the same board is detected. This makes the failure a firmware issue,
+but does not yet distinguish USB clock/startup/interrupt failures from HID
+descriptor or CMSIS-DAP glue failures.
+
+## Staged validation
+
+The firmware directory will contain two independent targets:
+
+1. `usb_hid_probe`: the WCH SDK `CompatibilityHID` device path with its
+   original control-transfer and endpoint state machine, using a minimal
+   product string. It does not include CMSIS-DAP.
+2. `daplink`: the existing CMSIS-DAP image. It remains unchanged while the
+   probe image is used to validate the USB hardware path.
+
+The probe image must enumerate before any further CMSIS-DAP changes are made.
+If it enumerates, the fault is in the current DAP descriptor/glue path. If it
+does not enumerate, the fault is in startup, USB clocking, interrupt entry,
+or the board-level USB configuration.
+
+## Build and flash
+
+Use the pinned SDK and the available RISC-V compiler:
+
+```bash
+make SDK_DIR=/tmp/opencode/ch32v20x-baef0054588f4826548429ff4e7a9257d752ef2f \
+  CROSS_COMPILE=/home/Sighthesia/.platformio/packages/toolchain-riscv32-esp/bin/riscv32-esp-elf- \
+  usb-hid-probe
+```
+
+Flash `firmware/build/reimu_usb_hid_probe.bin`, then unplug and reconnect the
+board. Record the host result with `dmesg -w` and `lsusb` on Linux, or Device
+Manager on Windows. The probe uses VID `0x1A86` and PID `0x8019` so it cannot
+be confused with the DAP image (`0x1A86:0x8018`).
+
+## Interpretation
+
+- Probe is not detected: inspect the probe's USB clock, IRQ entry and D+/D-
+  electrical state before changing CMSIS-DAP.
+- Probe is detected: retain the native USBFS driver and replace only the HID
+  application layer with a DAP request queue, validating one change at a time.
+
+## Reference
+
+The USB architecture comparison used
+[prosper00/CH32V305-DAPLink-HS](https://github.com/prosper00/CH32V305-DAPLink-HS).
+That project uses CherryUSB and CH32V305 USBHS, so its USBHS clock and bulk
+endpoint code are not copied into this CH32V208 USBFS target. Its useful
+lesson is the separation between USB endpoint callbacks and DAP command
+processing in the main loop.

@@ -8,6 +8,7 @@ ReimuMoePCB：CH32V208WBU6 艺术图案 PCB 调试器（目标成为 ARM 芯片�
 - `Netlist_FS_2026-09-17.txt`：网表（EasyEDA 导出），引脚事实来源
 - `firmware/`：CH32V208 固件（Makefile + 官方 ch32v20x SDK）
   - `firmware/dap/`：USB HID + DAP 胶水层（基于 SDK CompatibilityHID 示例改）
+  - `firmware/dap/usb_hid_probe_*`：原生 CompatibilityHID USB 枚举对照固件
   - `firmware/cmsis_dap/`：ARM CMSIS-DAP 核心副本（Apache-2.0，含 DAP_config.h 板级配置）
 
 ## 固件构建
@@ -23,6 +24,9 @@ make SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=riscv-none-embed- all
 
 # 2b. 构建 CMSIS-DAP 固件（firmware/build/reimu_dap.hex/bin）
 make SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=riscv-none-embed- daplink
+
+# 2c. 构建原生 USB HID 枚举对照固件（firmware/build/reimu_usb_hid_probe.hex/bin）
+make SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=riscv-none-embed- usb-hid-probe
 
 # 3. 语法检查（无需链接）
 make SDK_DIR=../vendor/ch32v20x check
