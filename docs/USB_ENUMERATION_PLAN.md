@@ -48,6 +48,21 @@ The first DAP-side isolation build starts USB before calling `DAP_Setup()`.
 This keeps the known-good USB startup path active while checking whether the
 board-specific SWD GPIO setup affects enumeration.
 
+If that image still does not enumerate, `usb-dap-isolation` provides the next
+binary split: it links the complete CMSIS-DAP core and DAP USB glue but skips
+`DAP_Setup()`. This separates DAP core/link-time effects from board GPIO setup.
+
+Build it with:
+
+```bash
+make SDK_DIR=/tmp/opencode/ch32v20x-baef0054588f4826548429ff4e7a9257d752ef2f \
+  CROSS_COMPILE=/home/Sighthesia/.platformio/packages/toolchain-riscv32-esp/bin/riscv32-esp-elf- \
+  usb-dap-isolation
+```
+
+Flash `firmware/build/reimu_usb_dap_isolation.bin` and record whether the host
+detects VID `0x1A86`, PID `0x8018`.
+
 ## Reference
 
 The USB architecture comparison used

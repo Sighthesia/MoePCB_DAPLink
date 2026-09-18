@@ -17,7 +17,9 @@ int main(void)
 
     /* Start USB before touching the SWD GPIO path. USB enumeration must remain
      * available even if board-specific DAP setup is later changed. */
+#ifndef REIMU_SKIP_DAP_SETUP
     DAP_Setup();
+#endif
 
     while(1)
     {

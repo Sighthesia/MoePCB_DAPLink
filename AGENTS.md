@@ -28,6 +28,9 @@ make SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=riscv-none-embed- daplink
 # 2c. 构建原生 USB HID 枚举对照固件（firmware/build/reimu_usb_hid_probe.hex/bin）
 make SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=riscv-none-embed- usb-hid-probe
 
+# 2d. 构建包含 DAP 核心但跳过 DAP_Setup 的枚举隔离固件
+make SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=riscv-none-embed- usb-dap-isolation
+
 # 3. 语法检查（无需链接）
 make SDK_DIR=../vendor/ch32v20x check
 ```
