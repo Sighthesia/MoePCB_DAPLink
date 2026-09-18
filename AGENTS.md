@@ -1,12 +1,14 @@
 # AGENTS.md
 
-ReimuMoePCB：CH32V208WBU6 艺术图案 PCB 调试器（目标成为 ARM 芯片的 CMSIS-DAP/DAPLink）。当前状态：PCB 网表 + 图案转 DXF 脚本 + 最小 GPIO 测试固件，尚未实现 CMSIS-DAP。
+ReimuMoePCB：CH32V208WBU6 艺术图案 PCB 调试器（目标成为 ARM 芯片的 CMSIS-DAP/DAPLink）。当前状态：PCB 网表 + 图案转 DXF 脚本 + CMSIS-DAP（USB HID）固件 + 最小 GPIO 测试固件，均未上板验证。
 
 ## 仓库结构
 
 - `pcb_art_to_dxf.py` + `input_file_0.jpeg` → 生成 `Reimu_ArtPCB_10x10cm.dxf`（多层 DXF，用于嘉立创打样）
 - `Netlist_FS_2026-09-17.txt`：网表（EasyEDA 导出），引脚事实来源
 - `firmware/`：CH32V208 固件（Makefile + 官方 ch32v20x SDK）
+  - `firmware/dap/`：USB HID + DAP 胶水层（基于 SDK CompatibilityHID 示例改）
+  - `firmware/cmsis_dap/`：ARM CMSIS-DAP 核心副本（Apache-2.0，含 DAP_config.h 板级配置）
 
 ## 固件构建
 
@@ -18,6 +20,9 @@ git clone https://github.com/openwch/ch32v20x ../vendor/ch32v20x
 
 # 2. 构建（产出到 firmware/build/*.hex / *.bin / *.elf）
 make SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=riscv-none-embed- all
+
+# 2b. 构建 CMSIS-DAP 固件（firmware/build/reimu_dap.hex/bin）
+make SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=riscv-none-embed- daplink
 
 # 3. 语法检查（无需链接）
 make SDK_DIR=../vendor/ch32v20x check
@@ -43,5 +48,6 @@ make SDK_DIR=../vendor/ch32v20x check
 ## 验证状态
 
 - 编译通过：`reimu_gpio_test.hex/bin`（2284 bytes，PA0 输出 2Hz 方波），尚未上板验证
-- 网表引脚已核对：USB PB6/PB7、SWD U2.36/38/18、BOOT 按键 U7/U9、WS2812 灯带 DI=U2.48
+- 编译通过：`reimu_dap.hex/bin`（当前 BIN 约 9 KiB），包含 USB HID CMSIS-DAP 命令处理；尚未上板验证 USB 枚举或 SWD 通信
+- 网表引脚已核对：USB PB6/PB7；QFN-68 的 SWD 输出为 U2.36=PB13、U2.38=PB15；U2.18=`DIR_O` 暂不驱动；BOOT 按键 U7/U9、WS2812 灯带 DI=U2.48
 - 未安装烧录工具（wchisp/wlink/probe-rs），首次烧录仍需用户手动操作

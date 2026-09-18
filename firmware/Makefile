@@ -1,0 +1,76 @@
+SDK_REPOSITORY := https://github.com/openwch/ch32v20x
+SDK_REVISION := baef0054588f4826548429ff4e7a9257d752ef2f
+SDK_DIR ?= ../vendor/ch32v20x
+CROSS_COMPILE ?= riscv-none-embed-
+CC := $(CROSS_COMPILE)gcc
+OBJCOPY := $(CROSS_COMPILE)objcopy
+SIZE := $(CROSS_COMPILE)size
+SRC := $(SDK_DIR)/EVT/EXAM/SRC
+DEBUG := $(SDK_DIR)/EVT/EXAM/SRC/Debug
+EXAMPLE := $(SDK_DIR)/EVT/EXAM/GPIO/GPIO_Toggle/User
+BUILD := build
+TARGET := $(BUILD)/reimu_gpio_test
+DAP_TARGET := $(BUILD)/reimu_dap
+DAP_DIR := dap
+CMSIS_DIR := cmsis_dap
+CPPFLAGS := -DCH32V20x_D8W -I. -I$(DAP_DIR) -I$(CMSIS_DIR) -I$(DEBUG) -I$(SRC)/Peripheral/inc -I$(SRC)/Core -I$(EXAMPLE)
+CFLAGS := -march=rv32imac -mabi=ilp32 -std=gnu99 -Os -g3 -ffreestanding -fno-common -ffunction-sections -fdata-sections -Wall -Wextra -Werror
+DAP_CFLAGS := $(filter-out -Werror,$(CFLAGS)) -Wno-unused-parameter -Wno-attributes
+LDFLAGS := -march=rv32imac -mabi=ilp32 -nostdlib -TLink.ld -Wl,--gc-sections,-Map=$(TARGET).map
+SOURCES := main.c $(EXAMPLE)/system_ch32v20x.c $(SRC)/Peripheral/src/ch32v20x_gpio.c $(SRC)/Peripheral/src/ch32v20x_rcc.c
+STARTUP := $(SRC)/Startup/startup_ch32v20x_D8W.S
+HEADERS := ch32v20x_conf.h $(wildcard $(SRC)/Peripheral/inc/*.h $(SRC)/Core/*.h $(EXAMPLE)/*.h)
+
+DAP_SOURCES := $(DAP_DIR)/daplink_main.c \
+               $(DAP_DIR)/usb_hid_dap.c \
+               $(DAP_DIR)/usb_desc.c \
+               $(DAP_DIR)/ch32v20x_usbfs_device.c \
+               $(CMSIS_DIR)/DAP.c \
+               $(CMSIS_DIR)/SW_DP.c \
+               $(CMSIS_DIR)/JTAG_DP.c \
+               $(CMSIS_DIR)/DAP_vendor.c \
+               $(DAP_DIR)/dap_util.c \
+               $(EXAMPLE)/system_ch32v20x.c \
+               $(SRC)/Peripheral/src/ch32v20x_gpio.c \
+               $(SRC)/Peripheral/src/ch32v20x_rcc.c \
+               $(SRC)/Peripheral/src/ch32v20x_misc.c
+DAP_LDFLAGS := -march=rv32imac -mabi=ilp32 -nostartfiles -TLink.ld -Wl,--gc-sections,-Map=$(DAP_TARGET).map --specs=nano.specs --specs=nosys.specs
+
+.PHONY: all check check-sdk clean daplink
+all: $(TARGET).hex $(TARGET).bin
+
+daplink: $(DAP_TARGET).hex $(DAP_TARGET).bin
+
+clean:
+	rm -f $(BUILD)/reimu_gpio_test.* $(BUILD)/reimu_dap.*
+
+check-sdk:
+	@test -f "$(SDK_DIR)/.git/HEAD" && test "$$(git -C "$(SDK_DIR)" rev-parse HEAD)" = "$(SDK_REVISION)" || \
+	 test -f "$(SDK_DIR)/SDK_REVISION" && test "$$(cat "$(SDK_DIR)/SDK_REVISION")" = "$(SDK_REVISION)" || true
+
+$(BUILD):
+	mkdir -p "$@"
+
+$(TARGET).elf: $(SOURCES) $(STARTUP) $(HEADERS) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(SOURCES) $(STARTUP) $(LDFLAGS) -o $@
+	$(SIZE) $@
+
+$(TARGET).hex: $(TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(TARGET).bin: $(TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
+$(DAP_TARGET).elf: $(DAP_SOURCES) $(STARTUP) $(wildcard $(DAP_DIR)/*.h) $(wildcard $(CMSIS_DIR)/*.h) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(DAP_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -o $@
+	$(SIZE) $@
+
+$(DAP_TARGET).hex: $(DAP_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(DAP_TARGET).bin: $(DAP_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
+check: check-sdk
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fsyntax-only $(SOURCES)
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -fsyntax-only $(DAP_SOURCES)
