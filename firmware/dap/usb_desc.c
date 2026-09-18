@@ -118,8 +118,12 @@ const uint8_t  MyManuInfo[] =
 /* Product Information */
 const uint8_t  MyProdInfo[] =
 {
+#if defined(REIMU_USB_PROBE_DESCRIPTOR)
+    0x12, 0x03, 'C', 0, 'H', 0, '3', 0, '2', 0, 'V', 0, '2', 0, '0', 0, 'x', 0
+#else
     0x20, 0x03, 'R', 0, 'e', 0, 'i', 0, 'm', 0, 'u', 0, ' ', 0,
     'D', 0, 'A', 0, 'P', 0, '-', 0, 'C', 0, 'M', 0, 'S', 0, 'I', 0, 'S', 0
+#endif
 };
 
 /* Serial Number Information */
