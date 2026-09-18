@@ -44,6 +44,10 @@ be confused with the DAP image (`0x1A86:0x8018`).
 - Probe is detected: retain the native USBFS driver and replace only the HID
   application layer with a DAP request queue, validating one change at a time.
 
+The first DAP-side isolation build starts USB before calling `DAP_Setup()`.
+This keeps the known-good USB startup path active while checking whether the
+board-specific SWD GPIO setup affects enumeration.
+
 ## Reference
 
 The USB architecture comparison used

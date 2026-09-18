@@ -12,10 +12,12 @@
 int main(void)
 {
     SystemCoreClockUpdate();
-    DAP_Setup();
-
     USBFS_RCC_Init();
     USBFS_Device_Init(ENABLE);
+
+    /* Start USB before touching the SWD GPIO path. USB enumeration must remain
+     * available even if board-specific DAP setup is later changed. */
+    DAP_Setup();
 
     while(1)
     {
