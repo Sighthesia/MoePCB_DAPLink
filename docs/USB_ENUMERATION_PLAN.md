@@ -102,6 +102,28 @@ enumeration identity first, then send a CMSIS-DAP `DAP_Info` request over HID
 and confirm a 64-byte response on EP2. This target does not copy USBHS or
 CherryUSB code from the CH32V305 reference project.
 
+## Enumeration regression bisection (2026-09-19)
+
+`reimu_usb_dap_native_runtime.bin` (SHA-256
+`8e1b5f901bbcf8f6b066835d0baff303716ead5552b1261985c6c535db0c1627`)
+does not enumerate on hardware, while `reimu_usb_dap_native.bin` does. Three
+debug images share the runtime sources with partial behavior disabled:
+
+| image | Setup | Service | purpose |
+|---|---|---|---|
+| `reimu_usb_dap_debug_a.bin` | no | no | hooks + queue BSS only |
+| `reimu_usb_dap_debug_b.bin` | yes | no | does `DAP_Setup()` kill USB? |
+| `reimu_usb_dap_debug_c.bin` | no | yes | does the service loop kill USB? |
+
+```bash
+make SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=riscv-none-embed- \
+  usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c
+```
+
+Flash a, then b, then c in order; after each, check `lsusb -d 1a86:8019 -v`
+and `dmesg`. The first image that fails to show VID `0x1A86` / PID `0x8019`
+identifies the faulty stage.
+
 ## Reference
 
 The USB architecture comparison used

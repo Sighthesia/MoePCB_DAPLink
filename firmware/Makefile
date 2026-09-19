@@ -15,6 +15,9 @@ USB_HID_PROBE_TARGET := $(BUILD)/reimu_usb_hid_probe
 USB_DAP_ISOLATION_TARGET := $(BUILD)/reimu_usb_dap_isolation
 USB_DAP_NATIVE_TARGET := $(BUILD)/reimu_usb_dap_native
 USB_DAP_NATIVE_RUNTIME_TARGET := $(BUILD)/reimu_usb_dap_native_runtime
+USB_DAP_DEBUG_A_TARGET := $(BUILD)/reimu_usb_dap_debug_a
+USB_DAP_DEBUG_B_TARGET := $(BUILD)/reimu_usb_dap_debug_b
+USB_DAP_DEBUG_C_TARGET := $(BUILD)/reimu_usb_dap_debug_c
 DAP_DIR := dap
 CMSIS_DIR := cmsis_dap
 CPPFLAGS := -DCH32V20x_D8W -I. -I$(DAP_DIR) -I$(CMSIS_DIR) -I$(DEBUG) -I$(SRC)/Peripheral/inc -I$(SRC)/Core -I$(EXAMPLE)
@@ -40,7 +43,7 @@ DAP_SOURCES := $(DAP_DIR)/daplink_main.c \
                $(SRC)/Peripheral/src/ch32v20x_misc.c
 DAP_LDFLAGS := -march=rv32imac -mabi=ilp32 -nostartfiles -TLink.ld -Wl,--gc-sections --specs=nano.specs --specs=nosys.specs
 
-.PHONY: all check check-sdk clean daplink usb-hid-probe usb-dap-isolation usb-dap-native usb-dap-native-runtime
+.PHONY: all check check-sdk clean daplink usb-hid-probe usb-dap-isolation usb-dap-native usb-dap-native-runtime usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c
 all: $(TARGET).hex $(TARGET).bin
 
 daplink: $(DAP_TARGET).hex $(DAP_TARGET).bin
@@ -54,8 +57,18 @@ usb-dap-native: $(USB_DAP_NATIVE_TARGET).hex $(USB_DAP_NATIVE_TARGET).bin
 # Native USBFS transport from usb_hid_probe plus queued CMSIS-DAP runtime.
 usb-dap-native-runtime: $(USB_DAP_NATIVE_RUNTIME_TARGET).hex $(USB_DAP_NATIVE_RUNTIME_TARGET).bin
 
+# Bisection images: same sources as usb-dap-native-runtime, partial behavior.
+#  a = hooks + BSS only (no Setup, no Service)
+#  b = Setup only (no Service)
+#  c = Service only (no Setup)
+usb-dap-debug-a: $(USB_DAP_DEBUG_A_TARGET).hex $(USB_DAP_DEBUG_A_TARGET).bin
+
+usb-dap-debug-b: $(USB_DAP_DEBUG_B_TARGET).hex $(USB_DAP_DEBUG_B_TARGET).bin
+
+usb-dap-debug-c: $(USB_DAP_DEBUG_C_TARGET).hex $(USB_DAP_DEBUG_C_TARGET).bin
+
 clean:
-	rm -f $(BUILD)/reimu_gpio_test.* $(BUILD)/reimu_dap.* $(BUILD)/reimu_usb_hid_probe.* $(BUILD)/reimu_usb_dap_isolation.* $(BUILD)/reimu_usb_dap_native.* $(BUILD)/reimu_usb_dap_native_runtime.*
+	rm -f $(BUILD)/reimu_gpio_test.* $(BUILD)/reimu_dap.* $(BUILD)/reimu_usb_hid_probe.* $(BUILD)/reimu_usb_dap_isolation.* $(BUILD)/reimu_usb_dap_native.* $(BUILD)/reimu_usb_dap_native_runtime.* $(BUILD)/reimu_usb_dap_debug_*.*
 
 check-sdk:
 	@test -f "$(SDK_DIR)/.git/HEAD" && test "$$(git -C "$(SDK_DIR)" rev-parse HEAD)" = "$(SDK_REVISION)" || \
@@ -156,6 +169,36 @@ $(USB_DAP_NATIVE_RUNTIME_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_TARGET).elf
 	$(OBJCOPY) -O ihex $< $@
 
 $(USB_DAP_NATIVE_RUNTIME_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
+$(USB_DAP_DEBUG_A_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) $(wildcard $(CMSIS_DIR)/*.h) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DREIMU_RT_NO_DAP $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_DEBUG_A_TARGET).map -o $@
+	$(SIZE) $@
+
+$(USB_DAP_DEBUG_A_TARGET).hex: $(USB_DAP_DEBUG_A_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(USB_DAP_DEBUG_A_TARGET).bin: $(USB_DAP_DEBUG_A_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
+$(USB_DAP_DEBUG_B_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) $(wildcard $(CMSIS_DIR)/*.h) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DREIMU_RT_SETUP_ONLY $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_DEBUG_B_TARGET).map -o $@
+	$(SIZE) $@
+
+$(USB_DAP_DEBUG_B_TARGET).hex: $(USB_DAP_DEBUG_B_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(USB_DAP_DEBUG_B_TARGET).bin: $(USB_DAP_DEBUG_B_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
+$(USB_DAP_DEBUG_C_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) $(wildcard $(CMSIS_DIR)/*.h) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DREIMU_RT_SERVICE_ONLY $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_DEBUG_C_TARGET).map -o $@
+	$(SIZE) $@
+
+$(USB_DAP_DEBUG_C_TARGET).hex: $(USB_DAP_DEBUG_C_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(USB_DAP_DEBUG_C_TARGET).bin: $(USB_DAP_DEBUG_C_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
 check: check-sdk

@@ -30,11 +30,18 @@ int main(void)
 
     while (1)
     {
+#if defined(REIMU_RT_NO_DAP)
+        /* Bisection debug-a: strong ISR hooks + runtime BSS stay linked, but
+         * neither DAP_Setup() nor the runtime service ever runs. */
+        (void)dap_started;
+#else
         /* Configure the SWD pins only after the host has configured the device,
          * keeping the verified USB enumeration timing untouched. */
         if (!dap_started && USBFS_DevEnumStatus)
         {
+#if !defined(REIMU_RT_SERVICE_ONLY)
             DAP_Setup();
+#endif
             dap_started = 1;
         }
 
@@ -42,7 +49,10 @@ int main(void)
          * completed. Runtime endpoint traffic starts only after DAP setup. */
         if (dap_started)
         {
+#if !defined(REIMU_RT_SETUP_ONLY)
             DAP_Native_Runtime_Service();
+#endif
         }
+#endif
     }
 }

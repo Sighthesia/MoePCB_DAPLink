@@ -38,6 +38,10 @@ make SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=riscv-none-embed- usb-dap-native
 # 2f 使用已验证原生 USBFS 驱动，并启用 EP1/EP2 CMSIS-DAP 运行时队列
 make SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=riscv-none-embed- usb-dap-native-runtime
 
+# 2g. 枚举回归二分调试固件（与 runtime 同源码，仅关闭部分行为）
+#  a=钩子+BSS（无 Setup、无 Service）；b=仅 Setup；c=仅 Service
+make SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=riscv-none-embed- usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c
+
 # 3. 语法检查（无需链接）
 make SDK_DIR=../vendor/ch32v20x check
 ```
@@ -64,6 +68,6 @@ make SDK_DIR=../vendor/ch32v20x check
 - 编译通过：`reimu_gpio_test.hex/bin`（2284 bytes，PA0 输出 2Hz 方波），尚未上板验证
 - 编译通过：`reimu_dap.hex/bin`（当前 BIN 约 9 KiB），包含 USB HID CMSIS-DAP 命令处理；USB ISR 使用 GCC 兼容的裸入口并以 `mret` 返回；尚未上板验证 USB 枚举或 SWD 通信
 - 实机确认：`reimu_usb_dap_native.bin` 可枚举 VID `0x1A86`、PID `0x8019`，产品 `CH32V20x`，序列号 `0123456789`
-- `usb-dap-native-runtime` 复用该已验证镜像的 USBFS 驱动、描述符、端点 DMA 和 ISR；EP1 OUT 使用 4 槽请求环，主循环执行 `DAP_ExecuteCommand`，EP2 IN 受 busy 状态保护，并支持 HID `SET_REPORT`/`GET_REPORT`
+- `usb-dap-native-runtime` 复用该已验证镜像的 USBFS 驱动、描述符、端点 DMA 和 ISR；EP1 OUT 使用 4 槽请求环，主循环执行 `DAP_ExecuteCommand`，EP2 IN 受 busy 状态保护，并支持 HID `SET_REPORT`/`GET_REPORT`；但实机烧录后无法识别，需用 `usb-dap-debug-a/b/c` 二分定位（a=钩子+BSS，b=仅 Setup，c=仅 Service）
 - 网表引脚已核对：USB PB6/PB7；QFN-68 的 SWD 输出为 U2.36=PB13、U2.38=PB15；U2.18=`DIR_O` 暂不驱动；BOOT 按键 U7/U9、WS2812 灯带 DI=U2.48
 - 未安装烧录工具（wchisp/wlink/probe-rs），首次烧录仍需用户手动操作

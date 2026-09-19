@@ -112,6 +112,15 @@ extern void USBFS_Device_Endp_Init(void);
 extern void USBFS_RCC_Init(void);
 extern void USBFS_Send_Resume(void);
 
+/******************************************************************************/
+/* Application adapter hooks (weak in usb_hid_probe_device.c).
+ * The plain probe target keeps the default no-op behaviour. A DAP adapter
+ * supplies strong definitions to consume EP1 OUT reports and to answer the
+ * HID control SET_REPORT/GET_REPORT class requests. */
+extern uint8_t  USB_HID_Probe_OnEp1Out(const uint8_t *buf, uint16_t len);
+extern void     USB_HID_Probe_OnSetupReport(const uint8_t *buf, uint16_t len);
+extern uint16_t USB_HID_Probe_OnGetReport(uint8_t *buf, uint16_t max_len);
+
 #ifdef __cplusplus
 }
 #endif

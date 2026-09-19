@@ -47,6 +47,25 @@ volatile uint8_t  USBFS_Endp_Busy[ DEF_UEP_NUM ];
 RING_BUFF_COMM  RingBuffer_Comm;
 __attribute__ ((aligned(4))) uint8_t Data_Buffer[DEF_RING_BUFFER_SIZE];
 
+/* Application adapter hooks: weak defaults reproduce the plain probe.
+ * An application (e.g. the CMSIS-DAP runtime adapter) overrides them. */
+__attribute__((weak)) uint8_t USB_HID_Probe_OnEp1Out(const uint8_t *buf, uint16_t len)
+{
+    (void)buf; (void)len;
+    return 0;
+}
+
+__attribute__((weak)) void USB_HID_Probe_OnSetupReport(const uint8_t *buf, uint16_t len)
+{
+    (void)buf; (void)len;
+}
+
+__attribute__((weak)) uint16_t USB_HID_Probe_OnGetReport(uint8_t *buf, uint16_t max_len)
+{
+    (void)buf; (void)max_len;
+    return 0;
+}
+
 /******************************************************************************/
 /* Function declarations */
 void USBFS_IRQHandler_C(void);
@@ -370,6 +389,9 @@ void USBFS_IRQHandler_C( void )
                                             case HID_SET_REPORT:
                                                 memcpy(&HID_Report_Buffer[0],USBFS_EP0_Buf,DEF_USBD_UEP0_SIZE);
                                                 HID_Set_Report_Flag = SET_REPORT_WAIT_DEAL;
+                                                USB_HID_Probe_OnSetupReport(
+                                                    (const uint8_t *)USBFS_EP0_Buf,
+                                                    (USBFS_SetupReqLen > DEF_USBD_UEP0_SIZE) ? DEF_USBD_UEP0_SIZE : USBFS_SetupReqLen );
                                                 USBFSD->UEP0_TX_CTRL = USBFS_UEP_T_TOG | USBFS_UEP_T_RES_NAK;
                                                 break;
                                             default:
@@ -390,8 +412,20 @@ void USBFS_IRQHandler_C( void )
                     case USBFS_UIS_TOKEN_OUT | DEF_UEP1:
                         if ( intst & USBFS_UIS_TOG_OK )
                         {
-                            /* Write In Buffer */
+                            uint8_t block = RingBuffer_Comm.LoadPtr;
+                            /* Toggle the OUT data toggle for the next packet. */
                             USBFSD->UEP1_RX_CTRL ^= USBFS_UEP_R_TOG;
+                            if( USB_HID_Probe_OnEp1Out( &Data_Buffer[block * DEF_USBD_FS_PACK_SIZE],
+                                                        USBFSD->RX_LEN ) )
+                            {
+                                /* Adapter consumed the report in place. Keep EP1
+                                 * armed at the buffer start instead of filling
+                                 * the probe ring buffer. */
+                                USBFSD->UEP1_DMA = (uint32_t)Data_Buffer;
+                                USBFSD->UEP1_RX_CTRL = (USBFSD->UEP1_RX_CTRL & ~USBFS_UEP_R_RES_MASK) | USBFS_UEP_R_RES_ACK;
+                                break;
+                            }
+                            /* Write In Buffer */
                             RingBuffer_Comm.PackLen[RingBuffer_Comm.LoadPtr] = USBFSD->RX_LEN;
                             RingBuffer_Comm.LoadPtr ++;
                             if(RingBuffer_Comm.LoadPtr == DEF_Ring_Buffer_Max_Blks)
@@ -437,8 +471,20 @@ void USBFS_IRQHandler_C( void )
                             case HID_GET_REPORT:
                                 if( USBFS_SetupReqIndex == 0x00 )
                                 {
-                                    len = DEF_USBD_UEP0_SIZE;
-                                    memcpy(USBFS_EP0_Buf,&HID_Report_Buffer[0],DEF_USBD_UEP0_SIZE);
+                                    uint16_t rlen = USB_HID_Probe_OnGetReport( USBFS_EP0_Buf, DEF_USBD_UEP0_SIZE );
+                                    if( rlen > 0 )
+                                    {
+                                        if( USBFS_SetupReqLen > rlen )
+                                        {
+                                            USBFS_SetupReqLen = rlen;
+                                        }
+                                        len = rlen;
+                                    }
+                                    else
+                                    {
+                                        len = DEF_USBD_UEP0_SIZE;
+                                        memcpy(USBFS_EP0_Buf,&HID_Report_Buffer[0],DEF_USBD_UEP0_SIZE);
+                                    }
                                 }
                                 else
                                 {
