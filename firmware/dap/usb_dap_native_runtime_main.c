@@ -38,6 +38,11 @@ int main(void)
             dap_started = 1;
         }
 
-        DAP_Native_Runtime_Service();
+        /* Keep the native USB state machine alone until SET_CONFIGURATION has
+         * completed. Runtime endpoint traffic starts only after DAP setup. */
+        if (dap_started)
+        {
+            DAP_Native_Runtime_Service();
+        }
     }
 }
