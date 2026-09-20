@@ -34,6 +34,15 @@ int main(void)
         /* Bisection debug-a: strong ISR hooks + runtime BSS stay linked, but
          * neither DAP_Setup() nor the runtime service ever runs. */
         (void)dap_started;
+#if defined(REIMU_RT_LINK_CORE)
+        /* Bisection debug-d: additionally keep the whole CMSIS-DAP core linked
+         * (same retention as debug-c) without ever executing it. A volatile
+         * used pointer is required: a plain (void) reference is folded away
+         * by the optimizer and the core would still be garbage-collected. */
+        static uint32_t (*volatile reimu_rt_keep_dap)(const uint8_t *,
+                                                      uint8_t *) = &DAP_ExecuteCommand;
+        (void)reimu_rt_keep_dap;
+#endif
 #else
         /* Configure the SWD pins only after the host has configured the device,
          * keeping the verified USB enumeration timing untouched. */

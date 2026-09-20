@@ -117,12 +117,26 @@ debug images share the runtime sources with partial behavior disabled:
 
 ```bash
 make SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=riscv-none-embed- \
-  usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c
+  usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c usb-dap-debug-d
 ```
 
 Flash a, then b, then c in order; after each, check `lsusb -d 1a86:8019 -v`
 and `dmesg`. The first image that fails to show VID `0x1A86` / PID `0x8019`
 identifies the faulty stage.
+
+Observed so far: a and b enumerate, c is silent on the bus (not even a
+transient appearance in 60 s of 0.1 s polling). Since the Service loop is a
+no-op with empty queues and the RAM layout is clean (`_ebss 0x200007dc` vs
+`_susrstack 0x20007800`), image d keeps the whole DAP core linked (via a
+volatile `used` function pointer; a plain `(void)` reference is folded away
+by the optimizer) without executing it, separating a link-time boot failure
+from a run-time one. If d enumerates, the Service execution context is
+lethal; if d is silent, merely linking the DAP core breaks the boot.
+
+Flashing note: after one wchisp session the ROM bootloader (ID `4348:55e0`)
+stops answering the ISP hello. USB-reset the bootloader device (e.g. with
+`dev.reset()` via pyusb) and run `wchisp flash` immediately without a
+preceding `probe`.
 
 ## Reference
 
