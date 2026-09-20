@@ -48,7 +48,7 @@ DAP_SOURCES := $(DAP_DIR)/daplink_main.c \
                $(SRC)/Peripheral/src/ch32v20x_misc.c
 DAP_LDFLAGS := -march=rv32imac -mabi=ilp32 -nostartfiles -TLink.ld -Wl,--gc-sections --specs=nano.specs --specs=nosys.specs
 
-.PHONY: all check check-sdk clean daplink usb-hid-probe usb-dap-isolation usb-dap-native usb-dap-native-runtime usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c usb-dap-debug-d usb-dap-debug-e usb-dap-debug-f usb-dap-debug-g usb-dap-debug-h
+.PHONY: all check check-sdk clean daplink usb-hid-probe usb-hsi-probe usb-dap-isolation usb-dap-native usb-dap-native-runtime usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c usb-dap-debug-d usb-dap-debug-e usb-dap-debug-f usb-dap-debug-g usb-dap-debug-h
 all: $(TARGET).hex $(TARGET).bin
 
 daplink: $(DAP_TARGET).hex $(DAP_TARGET).bin
@@ -134,6 +134,29 @@ $(USB_HID_PROBE_TARGET).hex: $(USB_HID_PROBE_TARGET).elf
 
 $(USB_HID_PROBE_TARGET).bin: $(USB_HID_PROBE_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
+
+# HSI-clocked probe for crystal-failure triage: identical application to
+# usb-hid-probe, only the system clock source differs (no HSE needed).
+USB_HSI_PROBE_TARGET := $(BUILD)/reimu_usb_hsi_probe
+USB_HSI_PROBE_SOURCES := $(DAP_DIR)/usb_hid_probe_main.c \
+                         $(DAP_DIR)/usb_hid_probe_device.c \
+                         $(DAP_DIR)/usb_hid_probe_desc.c \
+                         $(DAP_DIR)/dap_util.c \
+                         $(DAP_DIR)/system_ch32v20x_hsi.c \
+                         $(SRC)/Peripheral/src/ch32v20x_rcc.c \
+                         $(SRC)/Peripheral/src/ch32v20x_misc.c
+
+$(USB_HSI_PROBE_TARGET).elf: $(USB_HSI_PROBE_SOURCES) $(STARTUP) $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(USB_HSI_PROBE_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_HSI_PROBE_TARGET).map -o $@
+	$(SIZE) $@
+
+$(USB_HSI_PROBE_TARGET).hex: $(USB_HSI_PROBE_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(USB_HSI_PROBE_TARGET).bin: $(USB_HSI_PROBE_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
+usb-hsi-probe: $(USB_HSI_PROBE_TARGET).hex $(USB_HSI_PROBE_TARGET).bin
 
 $(USB_DAP_ISOLATION_TARGET).elf: $(DAP_SOURCES) $(STARTUP) $(wildcard $(DAP_DIR)/*.h) $(wildcard $(CMSIS_DIR)/*.h) Link.ld Makefile | $(BUILD) check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DREIMU_SKIP_DAP_SETUP -DREIMU_USB_PROBE_DESCRIPTOR $(DAP_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_ISOLATION_TARGET).map -o $@
