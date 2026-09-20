@@ -33,6 +33,25 @@ static const uint8_t *volatile reimu_rt_pad_flash_keep = reimu_rt_pad_flash;
 static uint8_t volatile reimu_rt_pad_ram[512] __attribute__((aligned(4)));
 #endif
 
+#if defined(REIMU_RT_LINK_CORE)
+/* File-scope volatile pointer: a function-local static was observed to be
+ * dropped when the main loop below became infinite (debug-h). A global with
+ * an initializer relocation keeps the whole DAP core reachable. */
+static uint32_t (*volatile reimu_rt_keep_dap)(const uint8_t *,
+                                              uint8_t *) = &DAP_ExecuteCommand;
+#endif
+
+/* Volatile busy-wait: observable reads/writes, cannot be optimized away. */
+static volatile uint32_t reimu_rt_blink_ctr;
+static void reimu_rt_blink_spin(uint32_t n)
+{
+    reimu_rt_blink_ctr = 0;
+    while (reimu_rt_blink_ctr < n)
+    {
+        reimu_rt_blink_ctr++;
+    }
+}
+
 /* Buffers required by the reused probe driver (usb_hid_probe_class.h). */
 __attribute__ ((aligned(4))) uint8_t HID_Report_Buffer[64];
 volatile uint8_t HID_Set_Report_Flag = SET_REPORT_DEAL_OVER;
@@ -58,13 +77,25 @@ int main(void)
         (void)reimu_rt_pad_ram[0];
 #endif
 #if defined(REIMU_RT_LINK_CORE)
-        /* Bisection debug-d: additionally keep the whole CMSIS-DAP core linked
-         * (same retention as debug-c) without ever executing it. A volatile
-         * used pointer is required: a plain (void) reference is folded away
-         * by the optimizer and the core would still be garbage-collected. */
-        static uint32_t (*volatile reimu_rt_keep_dap)(const uint8_t *,
-                                                      uint8_t *) = &DAP_ExecuteCommand;
+        /* Bisection debug-d: keep the whole CMSIS-DAP core linked (same
+         * retention as debug-c) without ever executing it. The file-scope
+         * volatile pointer above holds the reference; this read keeps it.
+         * NOTE: must precede the BLINK loop below, else it is unreachable. */
         (void)reimu_rt_keep_dap;
+#endif
+#if defined(REIMU_RT_BLINK)
+        /* Bisection heartbeat: toggle the D+ pullup so the host must show
+         * periodic connects. Proves the CPU reaches the main loop and can
+         * drive the USB peripheral. NOTE: the counter must be volatile; a
+         * plain empty for-loop is deleted as dead code by -Os (observed:
+         * +32 B only, D+ flapped at kHz and the hub gave up the port). */
+        for (;;)
+        {
+            USBFS_Device_Init(ENABLE);
+            reimu_rt_blink_spin(2000000U);
+            USBFS_Device_Init(DISABLE);
+            reimu_rt_blink_spin(2000000U);
+        }
 #endif
 #else
         /* Configure the SWD pins only after the host has configured the device,
