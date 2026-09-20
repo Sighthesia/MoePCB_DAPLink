@@ -16,6 +16,23 @@
 #include "DAP_config.h"
 #include "DAP.h"
 
+#if defined(REIMU_RT_PAD_FLASH)
+/* Bisection debug-e: grow flash usage past 8 KiB with inert padding while
+ * keeping the RAM layout byte-identical to debug-a. NOTE: the pad must NOT
+ * be volatile itself (GCC would move a volatile const into .data/RAM);
+ * instead a volatile pointer holds the reference so --gc-sections keeps it.
+ * RAM impact is one 4-byte pointer. */
+static const uint8_t reimu_rt_pad_flash[3600] __attribute__((aligned(4))) = { 0xA5U };
+static const uint8_t *volatile reimu_rt_pad_flash_keep = reimu_rt_pad_flash;
+#endif
+
+#if defined(REIMU_RT_PAD_RAM)
+/* Bisection debug-f: shift the RAM layout upward (endpoint buffers move)
+ * while keeping flash usage close to debug-a. main.c links first, so this
+ * precedes every endpoint buffer. */
+static uint8_t volatile reimu_rt_pad_ram[512] __attribute__((aligned(4)));
+#endif
+
 /* Buffers required by the reused probe driver (usb_hid_probe_class.h). */
 __attribute__ ((aligned(4))) uint8_t HID_Report_Buffer[64];
 volatile uint8_t HID_Set_Report_Flag = SET_REPORT_DEAL_OVER;
@@ -34,6 +51,12 @@ int main(void)
         /* Bisection debug-a: strong ISR hooks + runtime BSS stay linked, but
          * neither DAP_Setup() nor the runtime service ever runs. */
         (void)dap_started;
+#if defined(REIMU_RT_PAD_FLASH)
+        (void)reimu_rt_pad_flash_keep;
+#endif
+#if defined(REIMU_RT_PAD_RAM)
+        (void)reimu_rt_pad_ram[0];
+#endif
 #if defined(REIMU_RT_LINK_CORE)
         /* Bisection debug-d: additionally keep the whole CMSIS-DAP core linked
          * (same retention as debug-c) without ever executing it. A volatile

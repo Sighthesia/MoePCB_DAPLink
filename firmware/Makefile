@@ -19,6 +19,8 @@ USB_DAP_DEBUG_A_TARGET := $(BUILD)/reimu_usb_dap_debug_a
 USB_DAP_DEBUG_B_TARGET := $(BUILD)/reimu_usb_dap_debug_b
 USB_DAP_DEBUG_C_TARGET := $(BUILD)/reimu_usb_dap_debug_c
 USB_DAP_DEBUG_D_TARGET := $(BUILD)/reimu_usb_dap_debug_d
+USB_DAP_DEBUG_E_TARGET := $(BUILD)/reimu_usb_dap_debug_e
+USB_DAP_DEBUG_F_TARGET := $(BUILD)/reimu_usb_dap_debug_f
 DAP_DIR := dap
 CMSIS_DIR := cmsis_dap
 CPPFLAGS := -DCH32V20x_D8W -I. -I$(DAP_DIR) -I$(CMSIS_DIR) -I$(DEBUG) -I$(SRC)/Peripheral/inc -I$(SRC)/Core -I$(EXAMPLE)
@@ -44,7 +46,7 @@ DAP_SOURCES := $(DAP_DIR)/daplink_main.c \
                $(SRC)/Peripheral/src/ch32v20x_misc.c
 DAP_LDFLAGS := -march=rv32imac -mabi=ilp32 -nostartfiles -TLink.ld -Wl,--gc-sections --specs=nano.specs --specs=nosys.specs
 
-.PHONY: all check check-sdk clean daplink usb-hid-probe usb-dap-isolation usb-dap-native usb-dap-native-runtime usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c usb-dap-debug-d
+.PHONY: all check check-sdk clean daplink usb-hid-probe usb-dap-isolation usb-dap-native usb-dap-native-runtime usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c usb-dap-debug-d usb-dap-debug-e usb-dap-debug-f
 all: $(TARGET).hex $(TARGET).bin
 
 daplink: $(DAP_TARGET).hex $(DAP_TARGET).bin
@@ -63,6 +65,8 @@ usb-dap-native-runtime: $(USB_DAP_NATIVE_RUNTIME_TARGET).hex $(USB_DAP_NATIVE_RU
 #  b = Setup only (no Service)
 #  c = Service only (no Setup)
 #  d = hooks + BSS + linked (not executed) DAP core
+#  e = a + inert flash padding past 8 KiB (RAM layout unchanged)
+#  f = a + 512 B RAM shift (endpoint buffers move up)
 usb-dap-debug-a: $(USB_DAP_DEBUG_A_TARGET).hex $(USB_DAP_DEBUG_A_TARGET).bin
 
 usb-dap-debug-b: $(USB_DAP_DEBUG_B_TARGET).hex $(USB_DAP_DEBUG_B_TARGET).bin
@@ -70,6 +74,10 @@ usb-dap-debug-b: $(USB_DAP_DEBUG_B_TARGET).hex $(USB_DAP_DEBUG_B_TARGET).bin
 usb-dap-debug-c: $(USB_DAP_DEBUG_C_TARGET).hex $(USB_DAP_DEBUG_C_TARGET).bin
 
 usb-dap-debug-d: $(USB_DAP_DEBUG_D_TARGET).hex $(USB_DAP_DEBUG_D_TARGET).bin
+
+usb-dap-debug-e: $(USB_DAP_DEBUG_E_TARGET).hex $(USB_DAP_DEBUG_E_TARGET).bin
+
+usb-dap-debug-f: $(USB_DAP_DEBUG_F_TARGET).hex $(USB_DAP_DEBUG_F_TARGET).bin
 
 clean:
 	rm -f $(BUILD)/reimu_gpio_test.* $(BUILD)/reimu_dap.* $(BUILD)/reimu_usb_hid_probe.* $(BUILD)/reimu_usb_dap_isolation.* $(BUILD)/reimu_usb_dap_native.* $(BUILD)/reimu_usb_dap_native_runtime.* $(BUILD)/reimu_usb_dap_debug_*.*
@@ -213,6 +221,26 @@ $(USB_DAP_DEBUG_D_TARGET).hex: $(USB_DAP_DEBUG_D_TARGET).elf
 	$(OBJCOPY) -O ihex $< $@
 
 $(USB_DAP_DEBUG_D_TARGET).bin: $(USB_DAP_DEBUG_D_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
+$(USB_DAP_DEBUG_E_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) $(wildcard $(CMSIS_DIR)/*.h) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DREIMU_RT_NO_DAP -DREIMU_RT_PAD_FLASH $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_DEBUG_E_TARGET).map -o $@
+	$(SIZE) $@
+
+$(USB_DAP_DEBUG_E_TARGET).hex: $(USB_DAP_DEBUG_E_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(USB_DAP_DEBUG_E_TARGET).bin: $(USB_DAP_DEBUG_E_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
+$(USB_DAP_DEBUG_F_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) $(wildcard $(CMSIS_DIR)/*.h) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DREIMU_RT_NO_DAP -DREIMU_RT_PAD_RAM $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_DEBUG_F_TARGET).map -o $@
+	$(SIZE) $@
+
+$(USB_DAP_DEBUG_F_TARGET).hex: $(USB_DAP_DEBUG_F_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(USB_DAP_DEBUG_F_TARGET).bin: $(USB_DAP_DEBUG_F_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
 check: check-sdk
