@@ -23,6 +23,8 @@ USB_DAP_DEBUG_E_TARGET := $(BUILD)/reimu_usb_dap_debug_e
 USB_DAP_DEBUG_F_TARGET := $(BUILD)/reimu_usb_dap_debug_f
 USB_DAP_DEBUG_G_TARGET := $(BUILD)/reimu_usb_dap_debug_g
 USB_DAP_DEBUG_H_TARGET := $(BUILD)/reimu_usb_dap_debug_h
+USB_DAP_DEBUG_I_TARGET := $(BUILD)/reimu_usb_dap_debug_i
+USB_DAP_DEBUG_J_TARGET := $(BUILD)/reimu_usb_dap_debug_j
 DAP_DIR := dap
 CMSIS_DIR := cmsis_dap
 CPPFLAGS := -DCH32V20x_D8W -I. -I$(DAP_DIR) -I$(CMSIS_DIR) -I$(DEBUG) -I$(SRC)/Peripheral/inc -I$(SRC)/Core -I$(EXAMPLE)
@@ -48,7 +50,7 @@ DAP_SOURCES := $(DAP_DIR)/daplink_main.c \
                $(SRC)/Peripheral/src/ch32v20x_misc.c
 DAP_LDFLAGS := -march=rv32imac -mabi=ilp32 -nostartfiles -TLink.ld -Wl,--gc-sections --specs=nano.specs --specs=nosys.specs
 
-.PHONY: all check check-sdk clean daplink usb-hid-probe usb-hsi-probe usb-dap-isolation usb-dap-native usb-dap-native-runtime usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c usb-dap-debug-d usb-dap-debug-e usb-dap-debug-f usb-dap-debug-g usb-dap-debug-h
+.PHONY: all check check-sdk clean daplink usb-hid-probe usb-hsi-probe usb-dap-isolation usb-dap-native usb-dap-native-runtime usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c usb-dap-debug-d usb-dap-debug-e usb-dap-debug-f usb-dap-debug-g usb-dap-debug-h usb-dap-debug-i usb-dap-debug-j
 all: $(TARGET).hex $(TARGET).bin
 
 daplink: $(DAP_TARGET).hex $(DAP_TARGET).bin
@@ -71,6 +73,8 @@ usb-dap-native-runtime: $(USB_DAP_NATIVE_RUNTIME_TARGET).hex $(USB_DAP_NATIVE_RU
 #  f = a + 512 B RAM shift (endpoint buffers move up)
 #  g = a + D+ heartbeat blink (positive control)
 #  h = d + D+ heartbeat blink (does the CPU reach main?)
+#  i = a + HSI clock + blink (HSI control: no HSE, relaxed flash timing)
+#  j = d + HSI clock + blink (decisive: toggles => flash-timing/HSE/PLL)
 usb-dap-debug-a: $(USB_DAP_DEBUG_A_TARGET).hex $(USB_DAP_DEBUG_A_TARGET).bin
 
 usb-dap-debug-b: $(USB_DAP_DEBUG_B_TARGET).hex $(USB_DAP_DEBUG_B_TARGET).bin
@@ -293,6 +297,33 @@ $(USB_DAP_DEBUG_H_TARGET).hex: $(USB_DAP_DEBUG_H_TARGET).elf
 
 $(USB_DAP_DEBUG_H_TARGET).bin: $(USB_DAP_DEBUG_H_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
+
+# HSI-clocked runtime sources: same list, SDK system file swapped for HSI.
+USB_DAP_DEBUG_HSI_SOURCES := $(filter-out $(EXAMPLE)/system_ch32v20x.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) $(DAP_DIR)/system_ch32v20x_hsi.c
+
+$(USB_DAP_DEBUG_I_TARGET).elf: $(USB_DAP_DEBUG_HSI_SOURCES) $(STARTUP) $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) $(wildcard $(CMSIS_DIR)/*.h) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DREIMU_RT_NO_DAP -DREIMU_RT_BLINK $(USB_DAP_DEBUG_HSI_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_DEBUG_I_TARGET).map -o $@
+	$(SIZE) $@
+
+$(USB_DAP_DEBUG_I_TARGET).hex: $(USB_DAP_DEBUG_I_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(USB_DAP_DEBUG_I_TARGET).bin: $(USB_DAP_DEBUG_I_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
+$(USB_DAP_DEBUG_J_TARGET).elf: $(USB_DAP_DEBUG_HSI_SOURCES) $(STARTUP) $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) $(wildcard $(CMSIS_DIR)/*.h) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DREIMU_RT_NO_DAP -DREIMU_RT_LINK_CORE -DREIMU_RT_BLINK $(USB_DAP_DEBUG_HSI_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_DEBUG_J_TARGET).map -o $@
+	$(SIZE) $@
+
+$(USB_DAP_DEBUG_J_TARGET).hex: $(USB_DAP_DEBUG_J_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(USB_DAP_DEBUG_J_TARGET).bin: $(USB_DAP_DEBUG_J_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
+usb-dap-debug-i: $(USB_DAP_DEBUG_I_TARGET).hex $(USB_DAP_DEBUG_I_TARGET).bin
+
+usb-dap-debug-j: $(USB_DAP_DEBUG_J_TARGET).hex $(USB_DAP_DEBUG_J_TARGET).bin
 
 check: check-sdk
 	$(CC) $(CPPFLAGS) $(CFLAGS) -fsyntax-only $(SOURCES)
