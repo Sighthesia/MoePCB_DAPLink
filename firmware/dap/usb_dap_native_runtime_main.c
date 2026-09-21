@@ -16,16 +16,20 @@
 #include "DAP_config.h"
 #include "DAP.h"
 
-#if defined(REIMU_RT_PAD_FLASH) || defined(REIMU_RT_PAD_BIG)
-/* Bisection debug-e/k: grow flash usage with inert padding while keeping
+#if defined(REIMU_RT_PAD_FLASH) || defined(REIMU_RT_PAD_BIG) || defined(REIMU_RT_PAD_HUGE)
+/* Bisection debug-e/k/n: grow flash usage with inert padding while keeping
  * the RAM layout byte-identical to debug-a. NOTE: the pad must NOT be
  * volatile itself (GCC would move a volatile const into .data/RAM);
  * instead a volatile pointer holds the reference so --gc-sections keeps it.
  * RAM impact is one 4-byte pointer.
  * e = 3600 B (file ~8.9 KiB, 9 erase blocks, enumerates);
  * k = 3800 B (file ~9.1 KiB, still 9 blocks: separates file size from
- * block count and from DAP content). */
-#ifdef REIMU_RT_PAD_BIG
+ * block count and from DAP content);
+ * n = 5800 B (file ~11.1 KiB, 11 blocks, no DAP: mirror of l, splits
+ * rail-sag (long write) from DAP content). */
+#ifdef REIMU_RT_PAD_HUGE
+static const uint8_t reimu_rt_pad_flash[5800] __attribute__((aligned(4))) = { 0xA5U };
+#elif defined(REIMU_RT_PAD_BIG)
 static const uint8_t reimu_rt_pad_flash[3800] __attribute__((aligned(4))) = { 0xA5U };
 #else
 static const uint8_t reimu_rt_pad_flash[3600] __attribute__((aligned(4))) = { 0xA5U };
@@ -77,7 +81,7 @@ int main(void)
         /* Bisection debug-a: strong ISR hooks + runtime BSS stay linked, but
          * neither DAP_Setup() nor the runtime service ever runs. */
         (void)dap_started;
-#if defined(REIMU_RT_PAD_FLASH) || defined(REIMU_RT_PAD_BIG)
+#if defined(REIMU_RT_PAD_FLASH) || defined(REIMU_RT_PAD_BIG) || defined(REIMU_RT_PAD_HUGE)
         (void)reimu_rt_pad_flash_keep;
 #endif
 #if defined(REIMU_RT_PAD_RAM)
