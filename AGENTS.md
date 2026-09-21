@@ -50,6 +50,19 @@ make SDK_DIR=../vendor/ch32v20x check
 - 固件必须定义 `CH32V20x_D8W`（CH32V208 专用宏），否则默认编译为 CH32V203_D6
 - SDK 头文件 `ch32v20x.h` 的默认芯片宏是 `CH32V20x_D6`，编译选项必须显式覆盖
 
+### ⚠️ 链接脚本陷阱：`.sdata2` 孤儿节导致 `.data` 载地址非对齐（USB 静默）
+
+GCC 的 RISC-V 后端默认把 **≤8 字节的 `const` 数组**放进 `.sdata2` 节（RISC-V 小数据，默认阈值 8 字节，无需 `-msmall-data-limit`）。本仓库会命中它的有：
+
+- `cmsis_dap/DAP.c` 的 `static const char DAP_FW_Ver[] = "1.3.0"`（6 字节）
+- `dap/usb_hid_probe_device.c` 用的 USB 字符串描述符 `MyLangDescr`（4 字节）
+
+`Link.ld` 原先没有 `.sdata2` 输出节，ld 把它当**孤儿节**塞到 `.text` 尾部。`MyLangDescr` 是 4 字节、恰好保持对齐；一旦链入 DAP 核心，多出的 6 字节 `DAP_FW_Ver` 就把紧随其后的 `.data` 载地址挤成 `≡2 (mod 4)`。而 `startup_ch32v20x_D8W.S` 的 `.data` 拷贝循环是 `lw`/`sw` 4 字节步进，**对 flash 做非对齐字读取**；更糟的是该循环跑在 `csrw mtvec` 之前，异常直接送进 ROM 默认陷阱处理，CPU 永久挂死 → USB 完全静默、无任何枚举节点。
+
+**修复**：`Link.ld` 的 `.text` 输出节显式收编 `*(.sdata2 .sdata2.*)`，`.bss` 收编 `*(.sbss2 .sbss2.*)`，并加 `ASSERT((_data_lma & 3) == 0, ...)` 让此类回归在链接期直接报错。
+
+**排查方法**（一句话）：`grep -E "^\.data.*load address" build/*.map`，地址必须 4 字节对齐。本次 13 个 debug 镜像与该结论 100% 吻合（对齐的全部能枚举，非对齐的全部静默），且与镜像尺寸、DAP 是否执行、HSE/HSI 时钟源均无关。
+
 ## 硬件关键信息
 
 - 主控：CH32V208WBU6（QFN-68），青稞 V4C 核，RV32IMAC，128K Flash + 64K RAM
@@ -65,9 +78,14 @@ make SDK_DIR=../vendor/ch32v20x check
 
 ## 验证状态
 
-- 编译通过：`reimu_gpio_test.hex/bin`（2284 bytes，PA0 输出 2Hz 方波），尚未上板验证
-- 编译通过：`reimu_dap.hex/bin`（当前 BIN 约 9 KiB），包含 USB HID CMSIS-DAP 命令处理；USB ISR 使用 GCC 兼容的裸入口并以 `mret` 返回；尚未上板验证 USB 枚举或 SWD 通信
+- 编译通过：`reimu_gpio_test.hex/bin`（PA0 输出 2Hz 方波），尚未上板验证
+- 编译通过：`reimu_dap.hex/bin`，包含 USB HID CMSIS-DAP 命令处理；USB ISR 使用 GCC 兼容的裸入口并以 `mret` 返回；尚未上板验证 USB 枚举或 SWD 通信
 - 实机确认：`reimu_usb_dap_native.bin` 可枚举 VID `0x1A86`、PID `0x8019`，产品 `CH32V20x`，序列号 `0123456789`
-- `usb-dap-native-runtime` 复用该已验证镜像的 USBFS 驱动、描述符、端点 DMA 和 ISR；EP1 OUT 使用 4 槽请求环，主循环执行 `DAP_ExecuteCommand`，EP2 IN 受 busy 状态保护，并支持 HID `SET_REPORT`/`GET_REPORT`；但实机烧录后无法识别，需用 `usb-dap-debug-a/b/c/d` 二分定位（a=钩子+BSS，b=仅 Setup，c=仅 Service，d=链接 DAP 核心但不执行）
+- `usb-dap-native-runtime` 复用该已验证镜像的 USBFS 驱动、描述符、端点 DMA 和 ISR；EP1 OUT 使用 4 槽请求环，主循环执行 `DAP_ExecuteCommand`，EP2 IN 受 busy 状态保护，并支持 HID `SET_REPORT`/`GET_REPORT`
+- **已定位并修复 `usb-dap-native-runtime` 无法枚举的根因**：不是 DAP 代码、镜像尺寸、RAM 布局或时钟源，而是 `.sdata2` 孤儿节把 `.data` 载地址挤成非 4 字节对齐，startup 的 `lw`/`sw` 拷贝对 flash 做非对齐访问，在 `csrw mtvec` 之前就陷入异常。详见上文「链接脚本陷阱」。修复后 17 个目标全部链接通过且 `.data` 载地址对齐；待上板复测 `usb-dap-native-runtime`
 - 网表引脚已核对：USB PB6/PB7；QFN-68 的 SWD 输出为 U2.36=PB13、U2.38=PB15；U2.18=`DIR_O` 暂不驱动；BOOT 按键 U7/U9、WS2812 灯带 DI=U2.48
 - 未安装烧录工具（wchisp/wlink/probe-rs），首次烧录仍需用户手动操作
+
+## 架构参考
+
+- [prosper00/CH32V305-DAPLink-HS](https://github.com/prosper00/CH32V305-DAPLink-HS)（WCH-LinkE 的 CH32V305 USB2.0 HS DAPLink 固件，CherryUSB + CherryDAP）：可作后续架构演进参考，例如用 CherryUSB 的 `port/ch32/usb_dc_usbfs.c` 替换 WCH CompatibilityHID 驱动、或改用 WinUSB bulk 端点替代 HID。本次 USB 静默问题与 USB 协议栈选择无关，靠 `Link.ld` 修复即可，暂不需要引入该栈。

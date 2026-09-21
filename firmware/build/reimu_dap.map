@@ -1,694 +1,694 @@
 Archive member included to satisfy reference by file (symbol)
 
 /home/Sighthesia/.platformio/packages/toolchain-riscv32-esp/bin/../lib/gcc/riscv32-esp-elf/8.4.0/../../../../riscv32-esp-elf/lib/rv32imc/ilp32/libg_nano.a(lib_a-memcpy.o)
-                              /tmp/ccweCyYL.o (memcpy)
+                              /tmp/ccuJbBQn.o (memcpy)
 
 Discarded input sections
 
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccbm93EM.o
- .text          0x0000000000000000        0x0 /tmp/ccbm93EM.o
- .data          0x0000000000000000        0x0 /tmp/ccbm93EM.o
- .bss           0x0000000000000000        0x0 /tmp/ccbm93EM.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccweCyYL.o
- .text          0x0000000000000000        0x0 /tmp/ccweCyYL.o
- .data          0x0000000000000000        0x0 /tmp/ccweCyYL.o
- .bss           0x0000000000000000        0x0 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000      0x766 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x22 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x64 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x19 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0xbe /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x50 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x34 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x16 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x57 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x97 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000      0x35c /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0xf6 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x10 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x16 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x43 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x34 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x10 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x58 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x71 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x16 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000      0x12a /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x10 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x6a /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x1c /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x52 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x22 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x10 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x40 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0xd5 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x1c /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x57 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x16 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000      0x145 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x79 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000      0x34e /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x46 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000     0x561f /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000      0x1c0 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000      0x32d /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x34 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x16 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x35 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000      0x646 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x9a /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0xc4 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000      0x3d3 /tmp/ccweCyYL.o
- .debug_macro   0x0000000000000000       0x12 /tmp/ccweCyYL.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccbs8Ixf.o
- .text          0x0000000000000000        0x0 /tmp/ccbs8Ixf.o
- .data          0x0000000000000000        0x0 /tmp/ccbs8Ixf.o
- .bss           0x0000000000000000        0x0 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000      0x766 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x22 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x64 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x19 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0xbe /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x50 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x34 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x16 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x57 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x97 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000      0x35c /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0xf6 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x10 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x16 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x43 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x34 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x10 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x58 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x71 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x16 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000      0x12a /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x10 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x6a /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x1c /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x52 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x22 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x10 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x40 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0xd5 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x1c /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x57 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x16 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000      0x145 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x79 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000      0x34e /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x46 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000     0x561f /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000      0x1c0 /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000      0x32d /tmp/ccbs8Ixf.o
- .debug_macro   0x0000000000000000       0x34 /tmp/ccbs8Ixf.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccwqYiiW.o
- .text          0x0000000000000000        0x0 /tmp/ccwqYiiW.o
- .data          0x0000000000000000        0x0 /tmp/ccwqYiiW.o
- .bss           0x0000000000000000        0x0 /tmp/ccwqYiiW.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccEatgdw.o
+ .text          0x0000000000000000        0x0 /tmp/ccEatgdw.o
+ .data          0x0000000000000000        0x0 /tmp/ccEatgdw.o
+ .bss           0x0000000000000000        0x0 /tmp/ccEatgdw.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccuJbBQn.o
+ .text          0x0000000000000000        0x0 /tmp/ccuJbBQn.o
+ .data          0x0000000000000000        0x0 /tmp/ccuJbBQn.o
+ .bss           0x0000000000000000        0x0 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000      0x766 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x22 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x64 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x19 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0xbe /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x50 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x34 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x16 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x57 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x97 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000      0x35c /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0xf6 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x10 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x16 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x43 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x34 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x10 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x58 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x71 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x16 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000      0x12a /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x10 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x6a /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x1c /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x52 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x22 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x10 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x40 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0xd5 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x1c /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x57 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x16 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000      0x145 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x79 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000      0x34e /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x46 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000     0x561f /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000      0x1c0 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000      0x32d /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x34 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x16 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x35 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000      0x646 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x9a /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0xc4 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000      0x3d3 /tmp/ccuJbBQn.o
+ .debug_macro   0x0000000000000000       0x12 /tmp/ccuJbBQn.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/ccQ7Oia6.o
+ .text          0x0000000000000000        0x0 /tmp/ccQ7Oia6.o
+ .data          0x0000000000000000        0x0 /tmp/ccQ7Oia6.o
+ .bss           0x0000000000000000        0x0 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000      0x766 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x22 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x64 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x19 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0xbe /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x50 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x34 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x16 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x57 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x97 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000      0x35c /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0xf6 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x10 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x16 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x43 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x34 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x10 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x58 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x71 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x16 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000      0x12a /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x10 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x6a /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x1c /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x52 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x22 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x10 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x40 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0xd5 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x1c /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x57 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x16 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000      0x145 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x79 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000      0x34e /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x46 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000     0x561f /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000      0x1c0 /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000      0x32d /tmp/ccQ7Oia6.o
+ .debug_macro   0x0000000000000000       0x34 /tmp/ccQ7Oia6.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cc5uT9TW.o
+ .text          0x0000000000000000        0x0 /tmp/cc5uT9TW.o
+ .data          0x0000000000000000        0x0 /tmp/cc5uT9TW.o
+ .bss           0x0000000000000000        0x0 /tmp/cc5uT9TW.o
  .text.USBFS_Endp_DataUp
-                0x0000000000000000      0x15c /tmp/ccwqYiiW.o
+                0x0000000000000000      0x15c /tmp/cc5uT9TW.o
  .text.USBFS_Send_Resume
-                0x0000000000000000       0x44 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000      0x766 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x22 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x64 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x19 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0xbe /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x50 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x34 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x16 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x57 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x97 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000      0x35c /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0xf6 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x10 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x16 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x43 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x34 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x10 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x58 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x71 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x16 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000      0x12a /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x10 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x6a /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x1c /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x52 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x22 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x10 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x40 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0xd5 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x1c /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x57 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x16 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000      0x145 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x79 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000      0x34e /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x46 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000     0x561f /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000      0x1c0 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000      0x32d /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x34 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x16 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x35 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000      0x646 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0x9a /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000000000       0xc4 /tmp/ccwqYiiW.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .text          0x0000000000000000        0x0 /tmp/ccN9L0aE.o
- .data          0x0000000000000000        0x0 /tmp/ccN9L0aE.o
- .bss           0x0000000000000000        0x0 /tmp/ccN9L0aE.o
- .text.Delayms  0x0000000000000000        0x2 /tmp/ccN9L0aE.o
+                0x0000000000000000       0x44 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000      0x766 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x22 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x64 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x19 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0xbe /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x50 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x34 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x16 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x57 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x97 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000      0x35c /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0xf6 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x10 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x16 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x43 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x34 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x10 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x58 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x71 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x16 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000      0x12a /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x10 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x6a /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x1c /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x52 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x22 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x10 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x40 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0xd5 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x1c /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x57 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x16 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000      0x145 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x79 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000      0x34e /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x46 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000     0x561f /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000      0x1c0 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000      0x32d /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x34 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x16 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x35 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000      0x646 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0x9a /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000000000       0xc4 /tmp/cc5uT9TW.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/cci61e8s.o
+ .text          0x0000000000000000        0x0 /tmp/cci61e8s.o
+ .data          0x0000000000000000        0x0 /tmp/cci61e8s.o
+ .bss           0x0000000000000000        0x0 /tmp/cci61e8s.o
+ .text.Delayms  0x0000000000000000        0x2 /tmp/cci61e8s.o
  .text.DAP_ProcessVendorCommand
-                0x0000000000000000        0xc /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000000000      0x766 /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000000000       0x22 /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000000000       0x64 /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000000000       0x19 /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000000000       0xbe /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000000000       0x50 /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000000000       0x34 /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000000000       0x16 /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000000000       0x43 /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000000000       0x57 /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000000000       0x34 /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000000000       0x10 /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000000000       0x58 /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000000000       0x71 /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000000000       0x16 /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000000000      0x12a /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000000000      0x35c /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000000000       0x35 /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000000000       0x79 /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000000000      0x34e /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000000000       0x46 /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000000000     0x561f /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000000000      0x1c0 /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000000000      0x32d /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000000000      0x3d3 /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000000000       0x12 /tmp/ccN9L0aE.o
- .group         0x0000000000000000        0xc /tmp/ccq9ZP0t.o
- .group         0x0000000000000000        0xc /tmp/ccq9ZP0t.o
- .group         0x0000000000000000        0xc /tmp/ccq9ZP0t.o
- .group         0x0000000000000000        0xc /tmp/ccq9ZP0t.o
- .group         0x0000000000000000        0xc /tmp/ccq9ZP0t.o
- .group         0x0000000000000000        0xc /tmp/ccq9ZP0t.o
- .group         0x0000000000000000        0xc /tmp/ccq9ZP0t.o
- .group         0x0000000000000000        0xc /tmp/ccq9ZP0t.o
- .group         0x0000000000000000        0xc /tmp/ccq9ZP0t.o
- .group         0x0000000000000000        0xc /tmp/ccq9ZP0t.o
- .group         0x0000000000000000        0xc /tmp/ccq9ZP0t.o
- .group         0x0000000000000000        0xc /tmp/ccq9ZP0t.o
- .text          0x0000000000000000        0x0 /tmp/ccq9ZP0t.o
- .data          0x0000000000000000        0x0 /tmp/ccq9ZP0t.o
- .bss           0x0000000000000000        0x0 /tmp/ccq9ZP0t.o
- .debug_macro   0x0000000000000000      0x766 /tmp/ccq9ZP0t.o
- .debug_macro   0x0000000000000000       0x79 /tmp/ccq9ZP0t.o
- .debug_macro   0x0000000000000000      0x34e /tmp/ccq9ZP0t.o
- .debug_macro   0x0000000000000000       0x46 /tmp/ccq9ZP0t.o
- .debug_macro   0x0000000000000000     0x561f /tmp/ccq9ZP0t.o
- .debug_macro   0x0000000000000000      0x1c0 /tmp/ccq9ZP0t.o
- .debug_macro   0x0000000000000000      0x32d /tmp/ccq9ZP0t.o
- .debug_macro   0x0000000000000000       0xa0 /tmp/ccq9ZP0t.o
- .debug_macro   0x0000000000000000      0x3d3 /tmp/ccq9ZP0t.o
- .debug_macro   0x0000000000000000      0x16d /tmp/ccq9ZP0t.o
- .debug_macro   0x0000000000000000       0x3a /tmp/ccq9ZP0t.o
- .debug_macro   0x0000000000000000       0x12 /tmp/ccq9ZP0t.o
- .group         0x0000000000000000        0xc /tmp/cc2wHnDP.o
- .group         0x0000000000000000        0xc /tmp/cc2wHnDP.o
- .group         0x0000000000000000        0xc /tmp/cc2wHnDP.o
- .group         0x0000000000000000        0xc /tmp/cc2wHnDP.o
- .group         0x0000000000000000        0xc /tmp/cc2wHnDP.o
- .group         0x0000000000000000        0xc /tmp/cc2wHnDP.o
- .group         0x0000000000000000        0xc /tmp/cc2wHnDP.o
- .group         0x0000000000000000        0xc /tmp/cc2wHnDP.o
- .group         0x0000000000000000        0xc /tmp/cc2wHnDP.o
- .group         0x0000000000000000        0xc /tmp/cc2wHnDP.o
- .group         0x0000000000000000        0xc /tmp/cc2wHnDP.o
- .group         0x0000000000000000        0xc /tmp/cc2wHnDP.o
- .text          0x0000000000000000        0x0 /tmp/cc2wHnDP.o
- .data          0x0000000000000000        0x0 /tmp/cc2wHnDP.o
- .bss           0x0000000000000000        0x0 /tmp/cc2wHnDP.o
- .debug_info    0x0000000000000000      0x1b8 /tmp/cc2wHnDP.o
- .debug_abbrev  0x0000000000000000       0xa6 /tmp/cc2wHnDP.o
+                0x0000000000000000        0xc /tmp/cci61e8s.o
+ .debug_macro   0x0000000000000000      0x766 /tmp/cci61e8s.o
+ .debug_macro   0x0000000000000000       0x22 /tmp/cci61e8s.o
+ .debug_macro   0x0000000000000000       0x64 /tmp/cci61e8s.o
+ .debug_macro   0x0000000000000000       0x19 /tmp/cci61e8s.o
+ .debug_macro   0x0000000000000000       0xbe /tmp/cci61e8s.o
+ .debug_macro   0x0000000000000000       0x50 /tmp/cci61e8s.o
+ .debug_macro   0x0000000000000000       0x34 /tmp/cci61e8s.o
+ .debug_macro   0x0000000000000000       0x16 /tmp/cci61e8s.o
+ .debug_macro   0x0000000000000000       0x43 /tmp/cci61e8s.o
+ .debug_macro   0x0000000000000000       0x57 /tmp/cci61e8s.o
+ .debug_macro   0x0000000000000000       0x34 /tmp/cci61e8s.o
+ .debug_macro   0x0000000000000000       0x10 /tmp/cci61e8s.o
+ .debug_macro   0x0000000000000000       0x58 /tmp/cci61e8s.o
+ .debug_macro   0x0000000000000000       0x71 /tmp/cci61e8s.o
+ .debug_macro   0x0000000000000000       0x16 /tmp/cci61e8s.o
+ .debug_macro   0x0000000000000000      0x12a /tmp/cci61e8s.o
+ .debug_macro   0x0000000000000000      0x35c /tmp/cci61e8s.o
+ .debug_macro   0x0000000000000000       0x35 /tmp/cci61e8s.o
+ .debug_macro   0x0000000000000000       0x79 /tmp/cci61e8s.o
+ .debug_macro   0x0000000000000000      0x34e /tmp/cci61e8s.o
+ .debug_macro   0x0000000000000000       0x46 /tmp/cci61e8s.o
+ .debug_macro   0x0000000000000000     0x561f /tmp/cci61e8s.o
+ .debug_macro   0x0000000000000000      0x1c0 /tmp/cci61e8s.o
+ .debug_macro   0x0000000000000000      0x32d /tmp/cci61e8s.o
+ .debug_macro   0x0000000000000000      0x3d3 /tmp/cci61e8s.o
+ .debug_macro   0x0000000000000000       0x12 /tmp/cci61e8s.o
+ .group         0x0000000000000000        0xc /tmp/ccNJs4Oo.o
+ .group         0x0000000000000000        0xc /tmp/ccNJs4Oo.o
+ .group         0x0000000000000000        0xc /tmp/ccNJs4Oo.o
+ .group         0x0000000000000000        0xc /tmp/ccNJs4Oo.o
+ .group         0x0000000000000000        0xc /tmp/ccNJs4Oo.o
+ .group         0x0000000000000000        0xc /tmp/ccNJs4Oo.o
+ .group         0x0000000000000000        0xc /tmp/ccNJs4Oo.o
+ .group         0x0000000000000000        0xc /tmp/ccNJs4Oo.o
+ .group         0x0000000000000000        0xc /tmp/ccNJs4Oo.o
+ .group         0x0000000000000000        0xc /tmp/ccNJs4Oo.o
+ .group         0x0000000000000000        0xc /tmp/ccNJs4Oo.o
+ .group         0x0000000000000000        0xc /tmp/ccNJs4Oo.o
+ .text          0x0000000000000000        0x0 /tmp/ccNJs4Oo.o
+ .data          0x0000000000000000        0x0 /tmp/ccNJs4Oo.o
+ .bss           0x0000000000000000        0x0 /tmp/ccNJs4Oo.o
+ .debug_macro   0x0000000000000000      0x766 /tmp/ccNJs4Oo.o
+ .debug_macro   0x0000000000000000       0x79 /tmp/ccNJs4Oo.o
+ .debug_macro   0x0000000000000000      0x34e /tmp/ccNJs4Oo.o
+ .debug_macro   0x0000000000000000       0x46 /tmp/ccNJs4Oo.o
+ .debug_macro   0x0000000000000000     0x561f /tmp/ccNJs4Oo.o
+ .debug_macro   0x0000000000000000      0x1c0 /tmp/ccNJs4Oo.o
+ .debug_macro   0x0000000000000000      0x32d /tmp/ccNJs4Oo.o
+ .debug_macro   0x0000000000000000       0xa0 /tmp/ccNJs4Oo.o
+ .debug_macro   0x0000000000000000      0x3d3 /tmp/ccNJs4Oo.o
+ .debug_macro   0x0000000000000000      0x16d /tmp/ccNJs4Oo.o
+ .debug_macro   0x0000000000000000       0x3a /tmp/ccNJs4Oo.o
+ .debug_macro   0x0000000000000000       0x12 /tmp/ccNJs4Oo.o
+ .group         0x0000000000000000        0xc /tmp/ccDIBTs6.o
+ .group         0x0000000000000000        0xc /tmp/ccDIBTs6.o
+ .group         0x0000000000000000        0xc /tmp/ccDIBTs6.o
+ .group         0x0000000000000000        0xc /tmp/ccDIBTs6.o
+ .group         0x0000000000000000        0xc /tmp/ccDIBTs6.o
+ .group         0x0000000000000000        0xc /tmp/ccDIBTs6.o
+ .group         0x0000000000000000        0xc /tmp/ccDIBTs6.o
+ .group         0x0000000000000000        0xc /tmp/ccDIBTs6.o
+ .group         0x0000000000000000        0xc /tmp/ccDIBTs6.o
+ .group         0x0000000000000000        0xc /tmp/ccDIBTs6.o
+ .group         0x0000000000000000        0xc /tmp/ccDIBTs6.o
+ .group         0x0000000000000000        0xc /tmp/ccDIBTs6.o
+ .text          0x0000000000000000        0x0 /tmp/ccDIBTs6.o
+ .data          0x0000000000000000        0x0 /tmp/ccDIBTs6.o
+ .bss           0x0000000000000000        0x0 /tmp/ccDIBTs6.o
+ .debug_info    0x0000000000000000      0x1b8 /tmp/ccDIBTs6.o
+ .debug_abbrev  0x0000000000000000       0xa6 /tmp/ccDIBTs6.o
  .debug_aranges
-                0x0000000000000000       0x18 /tmp/cc2wHnDP.o
- .debug_macro   0x0000000000000000       0xd6 /tmp/cc2wHnDP.o
- .debug_macro   0x0000000000000000      0x766 /tmp/cc2wHnDP.o
- .debug_macro   0x0000000000000000       0x79 /tmp/cc2wHnDP.o
- .debug_macro   0x0000000000000000      0x34e /tmp/cc2wHnDP.o
- .debug_macro   0x0000000000000000       0x46 /tmp/cc2wHnDP.o
- .debug_macro   0x0000000000000000     0x561f /tmp/cc2wHnDP.o
- .debug_macro   0x0000000000000000      0x1c0 /tmp/cc2wHnDP.o
- .debug_macro   0x0000000000000000      0x32d /tmp/cc2wHnDP.o
- .debug_macro   0x0000000000000000       0xa0 /tmp/cc2wHnDP.o
- .debug_macro   0x0000000000000000      0x3d3 /tmp/cc2wHnDP.o
- .debug_macro   0x0000000000000000      0x16d /tmp/cc2wHnDP.o
- .debug_macro   0x0000000000000000       0x3a /tmp/cc2wHnDP.o
- .debug_macro   0x0000000000000000       0x12 /tmp/cc2wHnDP.o
- .debug_line    0x0000000000000000      0x265 /tmp/cc2wHnDP.o
- .debug_str     0x0000000000000000    0x22069 /tmp/cc2wHnDP.o
- .comment       0x0000000000000000       0x2d /tmp/cc2wHnDP.o
+                0x0000000000000000       0x18 /tmp/ccDIBTs6.o
+ .debug_macro   0x0000000000000000       0xd6 /tmp/ccDIBTs6.o
+ .debug_macro   0x0000000000000000      0x766 /tmp/ccDIBTs6.o
+ .debug_macro   0x0000000000000000       0x79 /tmp/ccDIBTs6.o
+ .debug_macro   0x0000000000000000      0x34e /tmp/ccDIBTs6.o
+ .debug_macro   0x0000000000000000       0x46 /tmp/ccDIBTs6.o
+ .debug_macro   0x0000000000000000     0x561f /tmp/ccDIBTs6.o
+ .debug_macro   0x0000000000000000      0x1c0 /tmp/ccDIBTs6.o
+ .debug_macro   0x0000000000000000      0x32d /tmp/ccDIBTs6.o
+ .debug_macro   0x0000000000000000       0xa0 /tmp/ccDIBTs6.o
+ .debug_macro   0x0000000000000000      0x3d3 /tmp/ccDIBTs6.o
+ .debug_macro   0x0000000000000000      0x16d /tmp/ccDIBTs6.o
+ .debug_macro   0x0000000000000000       0x3a /tmp/ccDIBTs6.o
+ .debug_macro   0x0000000000000000       0x12 /tmp/ccDIBTs6.o
+ .debug_line    0x0000000000000000      0x1db /tmp/ccDIBTs6.o
+ .debug_str     0x0000000000000000    0x22069 /tmp/ccDIBTs6.o
+ .comment       0x0000000000000000       0x2d /tmp/ccDIBTs6.o
  .riscv.attributes
-                0x0000000000000000       0x29 /tmp/cc2wHnDP.o
- .group         0x0000000000000000        0xc /tmp/ccgEmoPg.o
- .group         0x0000000000000000        0xc /tmp/ccgEmoPg.o
- .group         0x0000000000000000        0xc /tmp/ccgEmoPg.o
- .group         0x0000000000000000        0xc /tmp/ccgEmoPg.o
- .group         0x0000000000000000        0xc /tmp/ccgEmoPg.o
- .group         0x0000000000000000        0xc /tmp/ccgEmoPg.o
- .group         0x0000000000000000        0xc /tmp/ccgEmoPg.o
- .group         0x0000000000000000        0xc /tmp/ccgEmoPg.o
- .group         0x0000000000000000        0xc /tmp/ccgEmoPg.o
- .group         0x0000000000000000        0xc /tmp/ccgEmoPg.o
- .group         0x0000000000000000        0xc /tmp/ccgEmoPg.o
- .group         0x0000000000000000        0xc /tmp/ccgEmoPg.o
- .text          0x0000000000000000        0x0 /tmp/ccgEmoPg.o
- .data          0x0000000000000000        0x0 /tmp/ccgEmoPg.o
- .bss           0x0000000000000000        0x0 /tmp/ccgEmoPg.o
- .debug_macro   0x0000000000000000      0x766 /tmp/ccgEmoPg.o
- .debug_macro   0x0000000000000000       0x79 /tmp/ccgEmoPg.o
- .debug_macro   0x0000000000000000      0x34e /tmp/ccgEmoPg.o
- .debug_macro   0x0000000000000000       0x46 /tmp/ccgEmoPg.o
- .debug_macro   0x0000000000000000     0x561f /tmp/ccgEmoPg.o
- .debug_macro   0x0000000000000000      0x1c0 /tmp/ccgEmoPg.o
- .debug_macro   0x0000000000000000      0x32d /tmp/ccgEmoPg.o
- .debug_macro   0x0000000000000000       0xa0 /tmp/ccgEmoPg.o
- .debug_macro   0x0000000000000000      0x3d3 /tmp/ccgEmoPg.o
- .debug_macro   0x0000000000000000      0x16d /tmp/ccgEmoPg.o
- .debug_macro   0x0000000000000000       0x3a /tmp/ccgEmoPg.o
- .debug_macro   0x0000000000000000       0x12 /tmp/ccgEmoPg.o
- .group         0x0000000000000000        0xc /tmp/ccKmVeX3.o
- .group         0x0000000000000000        0xc /tmp/ccKmVeX3.o
- .group         0x0000000000000000        0xc /tmp/ccKmVeX3.o
- .group         0x0000000000000000        0xc /tmp/ccKmVeX3.o
- .group         0x0000000000000000        0xc /tmp/ccKmVeX3.o
- .group         0x0000000000000000        0xc /tmp/ccKmVeX3.o
- .group         0x0000000000000000        0xc /tmp/ccKmVeX3.o
- .text          0x0000000000000000        0x0 /tmp/ccKmVeX3.o
- .data          0x0000000000000000        0x0 /tmp/ccKmVeX3.o
- .bss           0x0000000000000000        0x0 /tmp/ccKmVeX3.o
- .debug_macro   0x0000000000000000      0x766 /tmp/ccKmVeX3.o
- .debug_macro   0x0000000000000000       0x79 /tmp/ccKmVeX3.o
- .debug_macro   0x0000000000000000      0x34e /tmp/ccKmVeX3.o
- .debug_macro   0x0000000000000000       0x46 /tmp/ccKmVeX3.o
- .debug_macro   0x0000000000000000     0x561f /tmp/ccKmVeX3.o
- .debug_macro   0x0000000000000000      0x1c0 /tmp/ccKmVeX3.o
- .debug_macro   0x0000000000000000      0x32d /tmp/ccKmVeX3.o
- .group         0x0000000000000000        0xc /tmp/cceMkGvE.o
- .group         0x0000000000000000        0xc /tmp/cceMkGvE.o
- .group         0x0000000000000000        0xc /tmp/cceMkGvE.o
- .group         0x0000000000000000        0xc /tmp/cceMkGvE.o
- .group         0x0000000000000000        0xc /tmp/cceMkGvE.o
- .group         0x0000000000000000        0xc /tmp/cceMkGvE.o
- .group         0x0000000000000000        0xc /tmp/cceMkGvE.o
- .text          0x0000000000000000        0x0 /tmp/cceMkGvE.o
- .data          0x0000000000000000        0x0 /tmp/cceMkGvE.o
- .bss           0x0000000000000000        0x0 /tmp/cceMkGvE.o
- .debug_macro   0x0000000000000000      0x766 /tmp/cceMkGvE.o
- .debug_macro   0x0000000000000000       0x79 /tmp/cceMkGvE.o
- .debug_macro   0x0000000000000000      0x34e /tmp/cceMkGvE.o
- .debug_macro   0x0000000000000000       0x46 /tmp/cceMkGvE.o
- .debug_macro   0x0000000000000000     0x561f /tmp/cceMkGvE.o
- .debug_macro   0x0000000000000000      0x1c0 /tmp/cceMkGvE.o
- .debug_macro   0x0000000000000000      0x32d /tmp/cceMkGvE.o
- .group         0x0000000000000000        0xc /tmp/cc3XRN9I.o
- .group         0x0000000000000000        0xc /tmp/cc3XRN9I.o
- .group         0x0000000000000000        0xc /tmp/cc3XRN9I.o
- .group         0x0000000000000000        0xc /tmp/cc3XRN9I.o
- .group         0x0000000000000000        0xc /tmp/cc3XRN9I.o
- .group         0x0000000000000000        0xc /tmp/cc3XRN9I.o
- .group         0x0000000000000000        0xc /tmp/cc3XRN9I.o
- .text          0x0000000000000000        0x0 /tmp/cc3XRN9I.o
- .data          0x0000000000000000        0x0 /tmp/cc3XRN9I.o
- .bss           0x0000000000000000        0x0 /tmp/cc3XRN9I.o
+                0x0000000000000000       0x29 /tmp/ccDIBTs6.o
+ .group         0x0000000000000000        0xc /tmp/cccgqu3j.o
+ .group         0x0000000000000000        0xc /tmp/cccgqu3j.o
+ .group         0x0000000000000000        0xc /tmp/cccgqu3j.o
+ .group         0x0000000000000000        0xc /tmp/cccgqu3j.o
+ .group         0x0000000000000000        0xc /tmp/cccgqu3j.o
+ .group         0x0000000000000000        0xc /tmp/cccgqu3j.o
+ .group         0x0000000000000000        0xc /tmp/cccgqu3j.o
+ .group         0x0000000000000000        0xc /tmp/cccgqu3j.o
+ .group         0x0000000000000000        0xc /tmp/cccgqu3j.o
+ .group         0x0000000000000000        0xc /tmp/cccgqu3j.o
+ .group         0x0000000000000000        0xc /tmp/cccgqu3j.o
+ .group         0x0000000000000000        0xc /tmp/cccgqu3j.o
+ .text          0x0000000000000000        0x0 /tmp/cccgqu3j.o
+ .data          0x0000000000000000        0x0 /tmp/cccgqu3j.o
+ .bss           0x0000000000000000        0x0 /tmp/cccgqu3j.o
+ .debug_macro   0x0000000000000000      0x766 /tmp/cccgqu3j.o
+ .debug_macro   0x0000000000000000       0x79 /tmp/cccgqu3j.o
+ .debug_macro   0x0000000000000000      0x34e /tmp/cccgqu3j.o
+ .debug_macro   0x0000000000000000       0x46 /tmp/cccgqu3j.o
+ .debug_macro   0x0000000000000000     0x561f /tmp/cccgqu3j.o
+ .debug_macro   0x0000000000000000      0x1c0 /tmp/cccgqu3j.o
+ .debug_macro   0x0000000000000000      0x32d /tmp/cccgqu3j.o
+ .debug_macro   0x0000000000000000       0xa0 /tmp/cccgqu3j.o
+ .debug_macro   0x0000000000000000      0x3d3 /tmp/cccgqu3j.o
+ .debug_macro   0x0000000000000000      0x16d /tmp/cccgqu3j.o
+ .debug_macro   0x0000000000000000       0x3a /tmp/cccgqu3j.o
+ .debug_macro   0x0000000000000000       0x12 /tmp/cccgqu3j.o
+ .group         0x0000000000000000        0xc /tmp/ccZkXi9w.o
+ .group         0x0000000000000000        0xc /tmp/ccZkXi9w.o
+ .group         0x0000000000000000        0xc /tmp/ccZkXi9w.o
+ .group         0x0000000000000000        0xc /tmp/ccZkXi9w.o
+ .group         0x0000000000000000        0xc /tmp/ccZkXi9w.o
+ .group         0x0000000000000000        0xc /tmp/ccZkXi9w.o
+ .group         0x0000000000000000        0xc /tmp/ccZkXi9w.o
+ .text          0x0000000000000000        0x0 /tmp/ccZkXi9w.o
+ .data          0x0000000000000000        0x0 /tmp/ccZkXi9w.o
+ .bss           0x0000000000000000        0x0 /tmp/ccZkXi9w.o
+ .debug_macro   0x0000000000000000      0x766 /tmp/ccZkXi9w.o
+ .debug_macro   0x0000000000000000       0x79 /tmp/ccZkXi9w.o
+ .debug_macro   0x0000000000000000      0x34e /tmp/ccZkXi9w.o
+ .debug_macro   0x0000000000000000       0x46 /tmp/ccZkXi9w.o
+ .debug_macro   0x0000000000000000     0x561f /tmp/ccZkXi9w.o
+ .debug_macro   0x0000000000000000      0x1c0 /tmp/ccZkXi9w.o
+ .debug_macro   0x0000000000000000      0x32d /tmp/ccZkXi9w.o
+ .group         0x0000000000000000        0xc /tmp/ccumaZO7.o
+ .group         0x0000000000000000        0xc /tmp/ccumaZO7.o
+ .group         0x0000000000000000        0xc /tmp/ccumaZO7.o
+ .group         0x0000000000000000        0xc /tmp/ccumaZO7.o
+ .group         0x0000000000000000        0xc /tmp/ccumaZO7.o
+ .group         0x0000000000000000        0xc /tmp/ccumaZO7.o
+ .group         0x0000000000000000        0xc /tmp/ccumaZO7.o
+ .text          0x0000000000000000        0x0 /tmp/ccumaZO7.o
+ .data          0x0000000000000000        0x0 /tmp/ccumaZO7.o
+ .bss           0x0000000000000000        0x0 /tmp/ccumaZO7.o
+ .debug_macro   0x0000000000000000      0x766 /tmp/ccumaZO7.o
+ .debug_macro   0x0000000000000000       0x79 /tmp/ccumaZO7.o
+ .debug_macro   0x0000000000000000      0x34e /tmp/ccumaZO7.o
+ .debug_macro   0x0000000000000000       0x46 /tmp/ccumaZO7.o
+ .debug_macro   0x0000000000000000     0x561f /tmp/ccumaZO7.o
+ .debug_macro   0x0000000000000000      0x1c0 /tmp/ccumaZO7.o
+ .debug_macro   0x0000000000000000      0x32d /tmp/ccumaZO7.o
+ .group         0x0000000000000000        0xc /tmp/ccIolyRB.o
+ .group         0x0000000000000000        0xc /tmp/ccIolyRB.o
+ .group         0x0000000000000000        0xc /tmp/ccIolyRB.o
+ .group         0x0000000000000000        0xc /tmp/ccIolyRB.o
+ .group         0x0000000000000000        0xc /tmp/ccIolyRB.o
+ .group         0x0000000000000000        0xc /tmp/ccIolyRB.o
+ .group         0x0000000000000000        0xc /tmp/ccIolyRB.o
+ .text          0x0000000000000000        0x0 /tmp/ccIolyRB.o
+ .data          0x0000000000000000        0x0 /tmp/ccIolyRB.o
+ .bss           0x0000000000000000        0x0 /tmp/ccIolyRB.o
  .text.GPIO_DeInit
-                0x0000000000000000       0x80 /tmp/cc3XRN9I.o
+                0x0000000000000000       0x80 /tmp/ccIolyRB.o
  .text.GPIO_AFIODeInit
-                0x0000000000000000       0x20 /tmp/cc3XRN9I.o
+                0x0000000000000000       0x20 /tmp/ccIolyRB.o
  .text.GPIO_StructInit
-                0x0000000000000000       0x10 /tmp/cc3XRN9I.o
+                0x0000000000000000       0x10 /tmp/ccIolyRB.o
  .text.GPIO_ReadInputDataBit
-                0x0000000000000000        0xa /tmp/cc3XRN9I.o
+                0x0000000000000000        0xa /tmp/ccIolyRB.o
  .text.GPIO_ReadInputData
-                0x0000000000000000        0x8 /tmp/cc3XRN9I.o
+                0x0000000000000000        0x8 /tmp/ccIolyRB.o
  .text.GPIO_ReadOutputDataBit
-                0x0000000000000000        0xa /tmp/cc3XRN9I.o
+                0x0000000000000000        0xa /tmp/ccIolyRB.o
  .text.GPIO_ReadOutputData
-                0x0000000000000000        0x8 /tmp/cc3XRN9I.o
+                0x0000000000000000        0x8 /tmp/ccIolyRB.o
  .text.GPIO_WriteBit
-                0x0000000000000000        0xa /tmp/cc3XRN9I.o
+                0x0000000000000000        0xa /tmp/ccIolyRB.o
  .text.GPIO_Write
-                0x0000000000000000        0x4 /tmp/cc3XRN9I.o
+                0x0000000000000000        0x4 /tmp/ccIolyRB.o
  .text.GPIO_PinLockConfig
-                0x0000000000000000       0x10 /tmp/cc3XRN9I.o
+                0x0000000000000000       0x10 /tmp/ccIolyRB.o
  .text.GPIO_EventOutputConfig
-                0x0000000000000000       0x18 /tmp/cc3XRN9I.o
+                0x0000000000000000       0x18 /tmp/ccIolyRB.o
  .text.GPIO_EventOutputCmd
-                0x0000000000000000       0x16 /tmp/cc3XRN9I.o
+                0x0000000000000000       0x16 /tmp/ccIolyRB.o
  .text.GPIO_PinRemapConfig
-                0x0000000000000000       0xf4 /tmp/cc3XRN9I.o
+                0x0000000000000000       0xf4 /tmp/ccIolyRB.o
  .text.GPIO_EXTILineConfig
-                0x0000000000000000       0x2c /tmp/cc3XRN9I.o
+                0x0000000000000000       0x2c /tmp/ccIolyRB.o
  .text.GPIO_ETH_MediaInterfaceConfig
-                0x0000000000000000       0x24 /tmp/cc3XRN9I.o
+                0x0000000000000000       0x24 /tmp/ccIolyRB.o
  .text.GPIO_IPD_Unused
-                0x0000000000000000      0x11e /tmp/cc3XRN9I.o
- .debug_macro   0x0000000000000000      0x766 /tmp/cc3XRN9I.o
- .debug_macro   0x0000000000000000       0x79 /tmp/cc3XRN9I.o
- .debug_macro   0x0000000000000000      0x34e /tmp/cc3XRN9I.o
- .debug_macro   0x0000000000000000       0x46 /tmp/cc3XRN9I.o
- .debug_macro   0x0000000000000000     0x561f /tmp/cc3XRN9I.o
- .debug_macro   0x0000000000000000      0x1c0 /tmp/cc3XRN9I.o
- .group         0x0000000000000000        0xc /tmp/ccKuWmrr.o
- .group         0x0000000000000000        0xc /tmp/ccKuWmrr.o
- .group         0x0000000000000000        0xc /tmp/ccKuWmrr.o
- .group         0x0000000000000000        0xc /tmp/ccKuWmrr.o
- .group         0x0000000000000000        0xc /tmp/ccKuWmrr.o
- .group         0x0000000000000000        0xc /tmp/ccKuWmrr.o
- .group         0x0000000000000000        0xc /tmp/ccKuWmrr.o
- .text          0x0000000000000000        0x0 /tmp/ccKuWmrr.o
- .data          0x0000000000000000        0x0 /tmp/ccKuWmrr.o
- .bss           0x0000000000000000        0x0 /tmp/ccKuWmrr.o
+                0x0000000000000000      0x11e /tmp/ccIolyRB.o
+ .debug_macro   0x0000000000000000      0x766 /tmp/ccIolyRB.o
+ .debug_macro   0x0000000000000000       0x79 /tmp/ccIolyRB.o
+ .debug_macro   0x0000000000000000      0x34e /tmp/ccIolyRB.o
+ .debug_macro   0x0000000000000000       0x46 /tmp/ccIolyRB.o
+ .debug_macro   0x0000000000000000     0x561f /tmp/ccIolyRB.o
+ .debug_macro   0x0000000000000000      0x1c0 /tmp/ccIolyRB.o
+ .group         0x0000000000000000        0xc /tmp/cc2oK9rf.o
+ .group         0x0000000000000000        0xc /tmp/cc2oK9rf.o
+ .group         0x0000000000000000        0xc /tmp/cc2oK9rf.o
+ .group         0x0000000000000000        0xc /tmp/cc2oK9rf.o
+ .group         0x0000000000000000        0xc /tmp/cc2oK9rf.o
+ .group         0x0000000000000000        0xc /tmp/cc2oK9rf.o
+ .group         0x0000000000000000        0xc /tmp/cc2oK9rf.o
+ .text          0x0000000000000000        0x0 /tmp/cc2oK9rf.o
+ .data          0x0000000000000000        0x0 /tmp/cc2oK9rf.o
+ .bss           0x0000000000000000        0x0 /tmp/cc2oK9rf.o
  .text.RCC_DeInit
-                0x0000000000000000       0x42 /tmp/ccKuWmrr.o
+                0x0000000000000000       0x42 /tmp/cc2oK9rf.o
  .text.RCC_HSEConfig
-                0x0000000000000000       0x3c /tmp/ccKuWmrr.o
+                0x0000000000000000       0x3c /tmp/cc2oK9rf.o
  .text.RCC_AdjustHSICalibrationValue
-                0x0000000000000000       0x12 /tmp/ccKuWmrr.o
+                0x0000000000000000       0x12 /tmp/cc2oK9rf.o
  .text.RCC_HSICmd
-                0x0000000000000000       0x14 /tmp/ccKuWmrr.o
+                0x0000000000000000       0x14 /tmp/cc2oK9rf.o
  .text.RCC_PLLConfig
-                0x0000000000000000       0x16 /tmp/ccKuWmrr.o
+                0x0000000000000000       0x16 /tmp/cc2oK9rf.o
  .text.RCC_PLLCmd
-                0x0000000000000000       0x24 /tmp/ccKuWmrr.o
+                0x0000000000000000       0x24 /tmp/cc2oK9rf.o
  .text.RCC_SYSCLKConfig
-                0x0000000000000000        0xe /tmp/ccKuWmrr.o
+                0x0000000000000000        0xe /tmp/cc2oK9rf.o
  .text.RCC_GetSYSCLKSource
-                0x0000000000000000        0xa /tmp/ccKuWmrr.o
+                0x0000000000000000        0xa /tmp/cc2oK9rf.o
  .text.RCC_HCLKConfig
-                0x0000000000000000       0x10 /tmp/ccKuWmrr.o
+                0x0000000000000000       0x10 /tmp/cc2oK9rf.o
  .text.RCC_PCLK1Config
-                0x0000000000000000       0x10 /tmp/ccKuWmrr.o
+                0x0000000000000000       0x10 /tmp/cc2oK9rf.o
  .text.RCC_PCLK2Config
-                0x0000000000000000       0x16 /tmp/ccKuWmrr.o
+                0x0000000000000000       0x16 /tmp/cc2oK9rf.o
  .text.RCC_ITConfig
-                0x0000000000000000       0x2e /tmp/ccKuWmrr.o
+                0x0000000000000000       0x2e /tmp/cc2oK9rf.o
  .text.RCC_ADCCLKConfig
-                0x0000000000000000       0x12 /tmp/ccKuWmrr.o
+                0x0000000000000000       0x12 /tmp/cc2oK9rf.o
  .text.RCC_LSEConfig
-                0x0000000000000000       0x28 /tmp/ccKuWmrr.o
+                0x0000000000000000       0x28 /tmp/cc2oK9rf.o
  .text.RCC_LSICmd
-                0x0000000000000000       0x14 /tmp/ccKuWmrr.o
+                0x0000000000000000       0x14 /tmp/cc2oK9rf.o
  .text.RCC_RTCCLKConfig
-                0x0000000000000000        0xc /tmp/ccKuWmrr.o
+                0x0000000000000000        0xc /tmp/cc2oK9rf.o
  .text.RCC_RTCCLKCmd
-                0x0000000000000000       0x20 /tmp/ccKuWmrr.o
+                0x0000000000000000       0x20 /tmp/cc2oK9rf.o
  .text.RCC_APB1PeriphClockCmd
-                0x0000000000000000       0x1e /tmp/ccKuWmrr.o
+                0x0000000000000000       0x1e /tmp/cc2oK9rf.o
  .text.RCC_APB2PeriphResetCmd
-                0x0000000000000000       0x1e /tmp/ccKuWmrr.o
+                0x0000000000000000       0x1e /tmp/cc2oK9rf.o
  .text.RCC_APB1PeriphResetCmd
-                0x0000000000000000       0x1e /tmp/ccKuWmrr.o
+                0x0000000000000000       0x1e /tmp/cc2oK9rf.o
  .text.RCC_BackupResetCmd
-                0x0000000000000000       0x20 /tmp/ccKuWmrr.o
+                0x0000000000000000       0x20 /tmp/cc2oK9rf.o
  .text.RCC_ClockSecuritySystemCmd
-                0x0000000000000000       0x24 /tmp/ccKuWmrr.o
+                0x0000000000000000       0x24 /tmp/cc2oK9rf.o
  .text.RCC_MCOConfig
-                0x0000000000000000        0xa /tmp/ccKuWmrr.o
+                0x0000000000000000        0xa /tmp/cc2oK9rf.o
  .text.RCC_GetFlagStatus
-                0x0000000000000000       0x2e /tmp/ccKuWmrr.o
+                0x0000000000000000       0x2e /tmp/cc2oK9rf.o
  .text.RCC_WaitForHSEStartUp
-                0x0000000000000000       0x3c /tmp/ccKuWmrr.o
+                0x0000000000000000       0x3c /tmp/cc2oK9rf.o
  .text.RCC_ClearFlag
-                0x0000000000000000       0x10 /tmp/ccKuWmrr.o
+                0x0000000000000000       0x10 /tmp/cc2oK9rf.o
  .text.RCC_GetITStatus
-                0x0000000000000000        0xe /tmp/ccKuWmrr.o
+                0x0000000000000000        0xe /tmp/cc2oK9rf.o
  .text.RCC_ClearITPendingBit
-                0x0000000000000000        0xa /tmp/ccKuWmrr.o
+                0x0000000000000000        0xa /tmp/cc2oK9rf.o
  .text.RCC_ADCCLKADJcmd
-                0x0000000000000000       0x26 /tmp/ccKuWmrr.o
+                0x0000000000000000       0x26 /tmp/cc2oK9rf.o
  .text.RCC_ETHDIVConfig
-                0x0000000000000000       0x1a /tmp/ccKuWmrr.o
- .debug_macro   0x0000000000000000      0x766 /tmp/ccKuWmrr.o
- .debug_macro   0x0000000000000000       0x79 /tmp/ccKuWmrr.o
- .debug_macro   0x0000000000000000      0x34e /tmp/ccKuWmrr.o
- .debug_macro   0x0000000000000000       0x46 /tmp/ccKuWmrr.o
- .debug_macro   0x0000000000000000     0x561f /tmp/ccKuWmrr.o
- .debug_macro   0x0000000000000000      0x1c0 /tmp/ccKuWmrr.o
- .debug_macro   0x0000000000000000      0x327 /tmp/ccKuWmrr.o
- .group         0x0000000000000000        0xc /tmp/ccqXQucb.o
- .group         0x0000000000000000        0xc /tmp/ccqXQucb.o
- .group         0x0000000000000000        0xc /tmp/ccqXQucb.o
- .group         0x0000000000000000        0xc /tmp/ccqXQucb.o
- .group         0x0000000000000000        0xc /tmp/ccqXQucb.o
- .group         0x0000000000000000        0xc /tmp/ccqXQucb.o
- .group         0x0000000000000000        0xc /tmp/ccqXQucb.o
- .group         0x0000000000000000        0xc /tmp/ccqXQucb.o
- .text          0x0000000000000000        0x0 /tmp/ccqXQucb.o
- .data          0x0000000000000000        0x0 /tmp/ccqXQucb.o
- .bss           0x0000000000000000        0x0 /tmp/ccqXQucb.o
+                0x0000000000000000       0x1a /tmp/cc2oK9rf.o
+ .debug_macro   0x0000000000000000      0x766 /tmp/cc2oK9rf.o
+ .debug_macro   0x0000000000000000       0x79 /tmp/cc2oK9rf.o
+ .debug_macro   0x0000000000000000      0x34e /tmp/cc2oK9rf.o
+ .debug_macro   0x0000000000000000       0x46 /tmp/cc2oK9rf.o
+ .debug_macro   0x0000000000000000     0x561f /tmp/cc2oK9rf.o
+ .debug_macro   0x0000000000000000      0x1c0 /tmp/cc2oK9rf.o
+ .debug_macro   0x0000000000000000      0x327 /tmp/cc2oK9rf.o
+ .group         0x0000000000000000        0xc /tmp/ccC4RCcU.o
+ .group         0x0000000000000000        0xc /tmp/ccC4RCcU.o
+ .group         0x0000000000000000        0xc /tmp/ccC4RCcU.o
+ .group         0x0000000000000000        0xc /tmp/ccC4RCcU.o
+ .group         0x0000000000000000        0xc /tmp/ccC4RCcU.o
+ .group         0x0000000000000000        0xc /tmp/ccC4RCcU.o
+ .group         0x0000000000000000        0xc /tmp/ccC4RCcU.o
+ .group         0x0000000000000000        0xc /tmp/ccC4RCcU.o
+ .text          0x0000000000000000        0x0 /tmp/ccC4RCcU.o
+ .data          0x0000000000000000        0x0 /tmp/ccC4RCcU.o
+ .bss           0x0000000000000000        0x0 /tmp/ccC4RCcU.o
  .text.NVIC_PriorityGroupConfig
-                0x0000000000000000        0xa /tmp/ccqXQucb.o
+                0x0000000000000000        0xa /tmp/ccC4RCcU.o
  .text.NVIC_Init
-                0x0000000000000000       0x6e /tmp/ccqXQucb.o
+                0x0000000000000000       0x6e /tmp/ccC4RCcU.o
  .sbss.NVIC_Priority_Group
-                0x0000000000000000        0x4 /tmp/ccqXQucb.o
- .debug_info    0x0000000000000000      0x5cf /tmp/ccqXQucb.o
- .debug_abbrev  0x0000000000000000      0x1df /tmp/ccqXQucb.o
- .debug_loc     0x0000000000000000       0x47 /tmp/ccqXQucb.o
+                0x0000000000000000        0x4 /tmp/ccC4RCcU.o
+ .debug_info    0x0000000000000000      0x5cf /tmp/ccC4RCcU.o
+ .debug_abbrev  0x0000000000000000      0x1df /tmp/ccC4RCcU.o
+ .debug_loc     0x0000000000000000       0x47 /tmp/ccC4RCcU.o
  .debug_aranges
-                0x0000000000000000       0x28 /tmp/ccqXQucb.o
- .debug_ranges  0x0000000000000000       0x30 /tmp/ccqXQucb.o
- .debug_macro   0x0000000000000000       0x7e /tmp/ccqXQucb.o
- .debug_macro   0x0000000000000000      0x766 /tmp/ccqXQucb.o
- .debug_macro   0x0000000000000000       0x79 /tmp/ccqXQucb.o
- .debug_macro   0x0000000000000000      0x34e /tmp/ccqXQucb.o
- .debug_macro   0x0000000000000000       0x46 /tmp/ccqXQucb.o
- .debug_macro   0x0000000000000000     0x561f /tmp/ccqXQucb.o
- .debug_macro   0x0000000000000000      0x1c0 /tmp/ccqXQucb.o
- .debug_macro   0x0000000000000000      0x32d /tmp/ccqXQucb.o
- .debug_macro   0x0000000000000000       0x1c /tmp/ccqXQucb.o
- .debug_line    0x0000000000000000      0x3d5 /tmp/ccqXQucb.o
- .debug_str     0x0000000000000000    0x20ef0 /tmp/ccqXQucb.o
- .comment       0x0000000000000000       0x2d /tmp/ccqXQucb.o
- .debug_frame   0x0000000000000000       0x30 /tmp/ccqXQucb.o
+                0x0000000000000000       0x28 /tmp/ccC4RCcU.o
+ .debug_ranges  0x0000000000000000       0x30 /tmp/ccC4RCcU.o
+ .debug_macro   0x0000000000000000       0x7e /tmp/ccC4RCcU.o
+ .debug_macro   0x0000000000000000      0x766 /tmp/ccC4RCcU.o
+ .debug_macro   0x0000000000000000       0x79 /tmp/ccC4RCcU.o
+ .debug_macro   0x0000000000000000      0x34e /tmp/ccC4RCcU.o
+ .debug_macro   0x0000000000000000       0x46 /tmp/ccC4RCcU.o
+ .debug_macro   0x0000000000000000     0x561f /tmp/ccC4RCcU.o
+ .debug_macro   0x0000000000000000      0x1c0 /tmp/ccC4RCcU.o
+ .debug_macro   0x0000000000000000      0x32d /tmp/ccC4RCcU.o
+ .debug_macro   0x0000000000000000       0x1c /tmp/ccC4RCcU.o
+ .debug_line    0x0000000000000000      0x31d /tmp/ccC4RCcU.o
+ .debug_str     0x0000000000000000    0x20ec2 /tmp/ccC4RCcU.o
+ .comment       0x0000000000000000       0x2d /tmp/ccC4RCcU.o
+ .debug_frame   0x0000000000000000       0x30 /tmp/ccC4RCcU.o
  .riscv.attributes
-                0x0000000000000000       0x29 /tmp/ccqXQucb.o
- .text          0x0000000000000000        0x0 /tmp/ccLCI5Yg.o
- .data          0x0000000000000000        0x0 /tmp/ccLCI5Yg.o
- .bss           0x0000000000000000        0x0 /tmp/ccLCI5Yg.o
+                0x0000000000000000       0x29 /tmp/ccC4RCcU.o
+ .text          0x0000000000000000        0x0 /tmp/ccyrg6D7.o
+ .data          0x0000000000000000        0x0 /tmp/ccyrg6D7.o
+ .bss           0x0000000000000000        0x0 /tmp/ccyrg6D7.o
  .data          0x0000000000000000        0x0 /home/Sighthesia/.platformio/packages/toolchain-riscv32-esp/bin/../lib/gcc/riscv32-esp-elf/8.4.0/../../../../riscv32-esp-elf/lib/rv32imc/ilp32/libg_nano.a(lib_a-memcpy.o)
  .bss           0x0000000000000000        0x0 /home/Sighthesia/.platformio/packages/toolchain-riscv32-esp/bin/../lib/gcc/riscv32-esp-elf/8.4.0/../../../../riscv32-esp-elf/lib/rv32imc/ilp32/libg_nano.a(lib_a-memcpy.o)
 
@@ -701,20 +701,20 @@ RAM              0x0000000020000000 0x0000000000008000 xrw
 
 Linker script and memory map
 
-LOAD /tmp/ccbm93EM.o
-LOAD /tmp/ccweCyYL.o
-LOAD /tmp/ccbs8Ixf.o
-LOAD /tmp/ccwqYiiW.o
-LOAD /tmp/ccN9L0aE.o
-LOAD /tmp/ccq9ZP0t.o
-LOAD /tmp/cc2wHnDP.o
-LOAD /tmp/ccgEmoPg.o
-LOAD /tmp/ccKmVeX3.o
-LOAD /tmp/cceMkGvE.o
-LOAD /tmp/cc3XRN9I.o
-LOAD /tmp/ccKuWmrr.o
-LOAD /tmp/ccqXQucb.o
-LOAD /tmp/ccLCI5Yg.o
+LOAD /tmp/ccEatgdw.o
+LOAD /tmp/ccuJbBQn.o
+LOAD /tmp/ccQ7Oia6.o
+LOAD /tmp/cc5uT9TW.o
+LOAD /tmp/cci61e8s.o
+LOAD /tmp/ccNJs4Oo.o
+LOAD /tmp/ccDIBTs6.o
+LOAD /tmp/cccgqu3j.o
+LOAD /tmp/ccZkXi9w.o
+LOAD /tmp/ccumaZO7.o
+LOAD /tmp/ccIolyRB.o
+LOAD /tmp/cc2oK9rf.o
+LOAD /tmp/ccC4RCcU.o
+LOAD /tmp/ccyrg6D7.o
 LOAD /home/Sighthesia/.platformio/packages/toolchain-riscv32-esp/bin/../lib/gcc/riscv32-esp-elf/8.4.0/rv32imc/ilp32/libgcc.a
 LOAD /home/Sighthesia/.platformio/packages/toolchain-riscv32-esp/bin/../lib/gcc/riscv32-esp-elf/8.4.0/../../../../riscv32-esp-elf/lib/rv32imc/ilp32/libg_nano.a
 LOAD /home/Sighthesia/.platformio/packages/toolchain-riscv32-esp/bin/../lib/gcc/riscv32-esp-elf/8.4.0/../../../../riscv32-esp-elf/lib/rv32imc/ilp32/libc_nano.a
@@ -733,102 +733,102 @@ END GROUP
 
 .init           0x0000000000000000        0x4
  *(.init)
- .init          0x0000000000000000        0x4 /tmp/ccLCI5Yg.o
+ .init          0x0000000000000000        0x4 /tmp/ccyrg6D7.o
                 0x0000000000000000                _start
 
 .vector         0x0000000000000400      0x118
  *(.vector)
- .vector        0x0000000000000400      0x118 /tmp/ccLCI5Yg.o
+ .vector        0x0000000000000400      0x118 /tmp/ccyrg6D7.o
 
-.text           0x0000000000000518     0x1e24
+.text           0x0000000000000518     0x1e30
  *(.text .text.*)
  .text.startup.main
-                0x0000000000000518       0x16 /tmp/ccbm93EM.o
+                0x0000000000000518       0x16 /tmp/ccEatgdw.o
                 0x0000000000000518                main
  .text.DAP_HID_SetReport
-                0x000000000000052e       0x54 /tmp/ccweCyYL.o
+                0x000000000000052e       0x54 /tmp/ccuJbBQn.o
                 0x000000000000052e                DAP_HID_SetReport
  .text.DAP_HID_GetReport
-                0x0000000000000582       0x36 /tmp/ccweCyYL.o
+                0x0000000000000582       0x36 /tmp/ccuJbBQn.o
                 0x0000000000000582                DAP_HID_GetReport
  .text.DAP_HID_Service
-                0x00000000000005b8       0xa2 /tmp/ccweCyYL.o
+                0x00000000000005b8       0xa2 /tmp/ccuJbBQn.o
                 0x00000000000005b8                DAP_HID_Service
  .text.USBFS_IRQHandler
-                0x000000000000065a        0x6 /tmp/ccwqYiiW.o
+                0x000000000000065a        0x6 /tmp/cc5uT9TW.o
                 0x000000000000065a                USBFS_IRQHandler
  .text.USBFS_RCC_Init
-                0x0000000000000660       0x6a /tmp/ccwqYiiW.o
+                0x0000000000000660       0x6a /tmp/cc5uT9TW.o
                 0x0000000000000660                USBFS_RCC_Init
  .text.USBFS_Device_Endp_Init
-                0x00000000000006ca       0x5c /tmp/ccwqYiiW.o
+                0x00000000000006ca       0x5c /tmp/cc5uT9TW.o
                 0x00000000000006ca                USBFS_Device_Endp_Init
  .text.USBFS_Device_Init
-                0x0000000000000726       0x60 /tmp/ccwqYiiW.o
+                0x0000000000000726       0x60 /tmp/cc5uT9TW.o
                 0x0000000000000726                USBFS_Device_Init
  .text.USBFS_IRQHandler_C
-                0x0000000000000786      0x6b6 /tmp/ccwqYiiW.o
+                0x0000000000000786      0x6b6 /tmp/cc5uT9TW.o
                 0x0000000000000786                USBFS_IRQHandler_C
  .text.PORT_SWD_SETUP
-                0x0000000000000e3c       0x60 /tmp/ccN9L0aE.o
+                0x0000000000000e3c       0x60 /tmp/cci61e8s.o
  .text.DAP_ProcessCommand
-                0x0000000000000e9c      0x97a /tmp/ccN9L0aE.o
+                0x0000000000000e9c      0x97a /tmp/cci61e8s.o
                 0x0000000000000e9c                DAP_ProcessCommand
  .text.DAP_ExecuteCommand
-                0x0000000000001816       0x72 /tmp/ccN9L0aE.o
+                0x0000000000001816       0x72 /tmp/cci61e8s.o
                 0x0000000000001816                DAP_ExecuteCommand
  .text.DAP_Setup
-                0x0000000000001888       0x24 /tmp/ccN9L0aE.o
+                0x0000000000001888       0x24 /tmp/cci61e8s.o
                 0x0000000000001888                DAP_Setup
  .text.SWD_TransferFast
-                0x00000000000018ac      0x2e4 /tmp/ccq9ZP0t.o
+                0x00000000000018ac      0x2e4 /tmp/ccNJs4Oo.o
  .text.SWJ_Sequence
-                0x0000000000001b90       0x42 /tmp/ccq9ZP0t.o
+                0x0000000000001b90       0x42 /tmp/ccNJs4Oo.o
                 0x0000000000001b90                SWJ_Sequence
  .text.SWD_Sequence
-                0x0000000000001bd2       0x7a /tmp/ccq9ZP0t.o
+                0x0000000000001bd2       0x7a /tmp/ccNJs4Oo.o
                 0x0000000000001bd2                SWD_Sequence
  .text.SWD_Transfer
-                0x0000000000001c4c        0xa /tmp/ccq9ZP0t.o
+                0x0000000000001c4c        0xa /tmp/ccNJs4Oo.o
                 0x0000000000001c4c                SWD_Transfer
  .text.DAP_ProcessVendorCommand
-                0x0000000000001c56        0xe /tmp/ccgEmoPg.o
+                0x0000000000001c56        0xe /tmp/cccgqu3j.o
                 0x0000000000001c56                DAP_ProcessVendorCommand
  .text.Delay_Us
-                0x0000000000001c64       0x48 /tmp/ccKmVeX3.o
+                0x0000000000001c64       0x48 /tmp/ccZkXi9w.o
                 0x0000000000001c64                Delay_Us
  .text.SystemInit
-                0x0000000000001cac       0xea /tmp/cceMkGvE.o
+                0x0000000000001cac       0xea /tmp/ccumaZO7.o
                 0x0000000000001cac                SystemInit
  .text.SystemCoreClockUpdate
-                0x0000000000001d96       0xd2 /tmp/cceMkGvE.o
+                0x0000000000001d96       0xd2 /tmp/ccumaZO7.o
                 0x0000000000001d96                SystemCoreClockUpdate
  .text.GPIO_Init
-                0x0000000000001e68       0xc2 /tmp/cc3XRN9I.o
+                0x0000000000001e68       0xc2 /tmp/ccIolyRB.o
                 0x0000000000001e68                GPIO_Init
  .text.GPIO_SetBits
-                0x0000000000001f2a        0x4 /tmp/cc3XRN9I.o
+                0x0000000000001f2a        0x4 /tmp/ccIolyRB.o
                 0x0000000000001f2a                GPIO_SetBits
  .text.GPIO_ResetBits
-                0x0000000000001f2e        0x4 /tmp/cc3XRN9I.o
+                0x0000000000001f2e        0x4 /tmp/ccIolyRB.o
                 0x0000000000001f2e                GPIO_ResetBits
  .text.RCC_USBCLKConfig
-                0x0000000000001f32       0x1a /tmp/ccKuWmrr.o
+                0x0000000000001f32       0x1a /tmp/cc2oK9rf.o
                 0x0000000000001f32                RCC_USBCLKConfig
  .text.RCC_GetClocksFreq
-                0x0000000000001f4c       0xea /tmp/ccKuWmrr.o
+                0x0000000000001f4c       0xea /tmp/cc2oK9rf.o
                 0x0000000000001f4c                RCC_GetClocksFreq
  .text.RCC_AHBPeriphClockCmd
-                0x0000000000002036       0x1e /tmp/ccKuWmrr.o
+                0x0000000000002036       0x1e /tmp/cc2oK9rf.o
                 0x0000000000002036                RCC_AHBPeriphClockCmd
  .text.RCC_APB2PeriphClockCmd
-                0x0000000000002054       0x1e /tmp/ccKuWmrr.o
+                0x0000000000002054       0x1e /tmp/cc2oK9rf.o
                 0x0000000000002054                RCC_APB2PeriphClockCmd
  .text.RCC_USB5PRE_JUDGE
-                0x0000000000002072        0x4 /tmp/ccKuWmrr.o
+                0x0000000000002072        0x4 /tmp/cc2oK9rf.o
                 0x0000000000002072                RCC_USB5PRE_JUDGE
  .text.vector_handler
-                0x0000000000002076        0x2 /tmp/ccLCI5Yg.o
+                0x0000000000002076        0x2 /tmp/ccyrg6D7.o
                 0x0000000000002076                EXTI2_IRQHandler
                 0x0000000000002076                TIM1_CC_IRQHandler
                 0x0000000000002076                HardFault_Handler
@@ -890,152 +890,148 @@ END GROUP
                 0x0000000000002076                I2C1_ER_IRQHandler
                 0x0000000000002076                USBWakeUp_IRQHandler
  .text.handle_reset
-                0x0000000000002078       0x86 /tmp/ccLCI5Yg.o
+                0x0000000000002078       0x86 /tmp/ccyrg6D7.o
                 0x0000000000002078                handle_reset
  .text          0x00000000000020fe       0xbe /home/Sighthesia/.platformio/packages/toolchain-riscv32-esp/bin/../lib/gcc/riscv32-esp-elf/8.4.0/../../../../riscv32-esp-elf/lib/rv32imc/ilp32/libg_nano.a(lib_a-memcpy.o)
                 0x00000000000020fe                memcpy
- *(.rodata .rodata.*)
+ *(.sdata2 .sdata2.*)
  *fill*         0x00000000000021bc        0x0 
- .rodata.MyCfgDescr
-                0x00000000000021bc       0x29 /tmp/ccbs8Ixf.o
-                0x00000000000021bc                MyCfgDescr
- *fill*         0x00000000000021e5        0x3 
- .rodata.MyDevDescr
-                0x00000000000021e8       0x12 /tmp/ccbs8Ixf.o
-                0x00000000000021e8                MyDevDescr
- *fill*         0x00000000000021fa        0x2 
- .rodata.MyHIDReportDesc
-                0x00000000000021fc       0x22 /tmp/ccbs8Ixf.o
-                0x00000000000021fc                MyHIDReportDesc
- *fill*         0x000000000000221e        0x2 
- .rodata.MyManuInfo
-                0x0000000000002220        0xe /tmp/ccbs8Ixf.o
-                0x0000000000002220                MyManuInfo
- *fill*         0x000000000000222e        0x2 
- .rodata.MyProdInfo
-                0x0000000000002230       0x20 /tmp/ccbs8Ixf.o
-                0x0000000000002230                MyProdInfo
- .rodata.MySerNumInfo
-                0x0000000000002250       0x16 /tmp/ccbs8Ixf.o
-                0x0000000000002250                MySerNumInfo
- *fill*         0x0000000000002266        0x2 
- .rodata.USBFS_IRQHandler_C
-                0x0000000000002268       0x5c /tmp/ccwqYiiW.o
- .rodata.DAP_ProcessCommand
-                0x00000000000022c4       0x78 /tmp/ccN9L0aE.o
-                0x000000000000233c                . = ALIGN (0x4)
-
-.sdata2.MyLangDescr
-                0x000000000000233c        0x4
  .sdata2.MyLangDescr
-                0x000000000000233c        0x4 /tmp/ccbs8Ixf.o
-                0x000000000000233c                MyLangDescr
-
-.sdata2.DAP_FW_Ver
-                0x0000000000002340        0x6
+                0x00000000000021bc        0x4 /tmp/ccQ7Oia6.o
+                0x00000000000021bc                MyLangDescr
  .sdata2.DAP_FW_Ver
-                0x0000000000002340        0x6 /tmp/ccN9L0aE.o
+                0x00000000000021c0        0x6 /tmp/cci61e8s.o
+ *(.rodata .rodata.*)
+ *fill*         0x00000000000021c6        0x2 
+ .rodata.MyCfgDescr
+                0x00000000000021c8       0x29 /tmp/ccQ7Oia6.o
+                0x00000000000021c8                MyCfgDescr
+ *fill*         0x00000000000021f1        0x3 
+ .rodata.MyDevDescr
+                0x00000000000021f4       0x12 /tmp/ccQ7Oia6.o
+                0x00000000000021f4                MyDevDescr
+ *fill*         0x0000000000002206        0x2 
+ .rodata.MyHIDReportDesc
+                0x0000000000002208       0x22 /tmp/ccQ7Oia6.o
+                0x0000000000002208                MyHIDReportDesc
+ *fill*         0x000000000000222a        0x2 
+ .rodata.MyManuInfo
+                0x000000000000222c        0xe /tmp/ccQ7Oia6.o
+                0x000000000000222c                MyManuInfo
+ *fill*         0x000000000000223a        0x2 
+ .rodata.MyProdInfo
+                0x000000000000223c       0x20 /tmp/ccQ7Oia6.o
+                0x000000000000223c                MyProdInfo
+ .rodata.MySerNumInfo
+                0x000000000000225c       0x16 /tmp/ccQ7Oia6.o
+                0x000000000000225c                MySerNumInfo
+ *fill*         0x0000000000002272        0x2 
+ .rodata.USBFS_IRQHandler_C
+                0x0000000000002274       0x5c /tmp/cc5uT9TW.o
+ .rodata.DAP_ProcessCommand
+                0x00000000000022d0       0x78 /tmp/cci61e8s.o
+                0x0000000000002348                . = ALIGN (0x4)
 
 .rela.dyn       0x0000000000002348        0x0
- .rela.init     0x0000000000002348        0x0 /tmp/ccbm93EM.o
- .rela.vector   0x0000000000002348        0x0 /tmp/ccbm93EM.o
+ .rela.init     0x0000000000002348        0x0 /tmp/ccEatgdw.o
+ .rela.vector   0x0000000000002348        0x0 /tmp/ccEatgdw.o
  .rela.text.handle_reset
-                0x0000000000002348        0x0 /tmp/ccbm93EM.o
+                0x0000000000002348        0x0 /tmp/ccEatgdw.o
 
-.data           0x0000000020000000       0x28 load address 0x0000000000002346
+.data           0x0000000020000000       0x28 load address 0x0000000000002348
                 0x0000000020000000                . = ALIGN (0x4)
                 0x0000000020000000                _data_vma = .
  *(.data .data.*)
  .data.AHBPrescTable
-                0x0000000020000000       0x10 /tmp/cceMkGvE.o
+                0x0000000020000000       0x10 /tmp/ccumaZO7.o
                 0x0000000020000000                AHBPrescTable
  .data.APBAHBPrescTable
-                0x0000000020000010       0x10 /tmp/ccKuWmrr.o
+                0x0000000020000010       0x10 /tmp/cc2oK9rf.o
                 0x0000000020000820                __global_pointer$ = (. + 0x800)
  *(.sdata .sdata.* .srodata .srodata.*)
  .sdata.SystemCoreClock
-                0x0000000020000020        0x4 /tmp/cceMkGvE.o
+                0x0000000020000020        0x4 /tmp/ccumaZO7.o
                 0x0000000020000020                SystemCoreClock
  .sdata.ADCPrescTable
-                0x0000000020000024        0x4 /tmp/ccKuWmrr.o
+                0x0000000020000024        0x4 /tmp/cc2oK9rf.o
                 0x0000000020000028                . = ALIGN (0x4)
                 0x0000000020000028                _edata = .
-                0x0000000000002346                _data_lma = LOADADDR (.data)
+                0x0000000000002348                _data_lma = LOADADDR (.data)
 
-.bss            0x0000000020000028      0x1c4 load address 0x000000000000236e
+.bss            0x0000000020000028      0x1c4 load address 0x0000000000002370
                 0x0000000020000028                . = ALIGN (0x4)
                 0x0000000020000028                _sbss = .
- *(.sbss .sbss.* .bss .bss.* COMMON)
+ *(.sbss .sbss.* .sbss2 .sbss2.* .bss .bss.* COMMON)
  .bss.dap_ctrl_report
-                0x0000000020000028       0x40 /tmp/ccweCyYL.o
+                0x0000000020000028       0x40 /tmp/ccuJbBQn.o
  .bss.dap_request
-                0x0000000020000068       0x40 /tmp/ccweCyYL.o
+                0x0000000020000068       0x40 /tmp/ccuJbBQn.o
  .bss.dap_response
-                0x00000000200000a8       0x40 /tmp/ccweCyYL.o
+                0x00000000200000a8       0x40 /tmp/ccuJbBQn.o
  .sbss.dap_ctrl_report_len
-                0x00000000200000e8        0x2 /tmp/ccweCyYL.o
+                0x00000000200000e8        0x2 /tmp/ccuJbBQn.o
  *fill*         0x00000000200000ea        0x2 
  .bss.USBFS_EP0_Buf
-                0x00000000200000ec       0x40 /tmp/ccwqYiiW.o
+                0x00000000200000ec       0x40 /tmp/cc5uT9TW.o
                 0x00000000200000ec                USBFS_EP0_Buf
  .bss.USBFS_EP1_Buf
-                0x000000002000012c       0x40 /tmp/ccwqYiiW.o
+                0x000000002000012c       0x40 /tmp/cc5uT9TW.o
                 0x000000002000012c                USBFS_EP1_Buf
  .bss.USBFS_EP2_Buf
-                0x000000002000016c       0x40 /tmp/ccwqYiiW.o
+                0x000000002000016c       0x40 /tmp/cc5uT9TW.o
                 0x000000002000016c                USBFS_EP2_Buf
  .sbss.DAP_HID_RxLen
-                0x00000000200001ac        0x2 /tmp/ccwqYiiW.o
+                0x00000000200001ac        0x2 /tmp/cc5uT9TW.o
                 0x00000000200001ac                DAP_HID_RxLen
  .sbss.DAP_HID_RxReady
-                0x00000000200001ae        0x1 /tmp/ccwqYiiW.o
+                0x00000000200001ae        0x1 /tmp/cc5uT9TW.o
                 0x00000000200001ae                DAP_HID_RxReady
  .sbss.USBFS_DevAddr
-                0x00000000200001af        0x1 /tmp/ccwqYiiW.o
+                0x00000000200001af        0x1 /tmp/cc5uT9TW.o
                 0x00000000200001af                USBFS_DevAddr
  .sbss.USBFS_DevConfig
-                0x00000000200001b0        0x1 /tmp/ccwqYiiW.o
+                0x00000000200001b0        0x1 /tmp/cc5uT9TW.o
                 0x00000000200001b0                USBFS_DevConfig
  .sbss.USBFS_DevEnumStatus
-                0x00000000200001b1        0x1 /tmp/ccwqYiiW.o
+                0x00000000200001b1        0x1 /tmp/cc5uT9TW.o
                 0x00000000200001b1                USBFS_DevEnumStatus
  .sbss.USBFS_DevSleepStatus
-                0x00000000200001b2        0x1 /tmp/ccwqYiiW.o
+                0x00000000200001b2        0x1 /tmp/cc5uT9TW.o
                 0x00000000200001b2                USBFS_DevSleepStatus
  *fill*         0x00000000200001b3        0x1 
  .sbss.USBFS_Endp_Busy
-                0x00000000200001b4        0x8 /tmp/ccwqYiiW.o
+                0x00000000200001b4        0x8 /tmp/cc5uT9TW.o
                 0x00000000200001b4                USBFS_Endp_Busy
  .sbss.USBFS_HidIdle
-                0x00000000200001bc        0x1 /tmp/ccwqYiiW.o
+                0x00000000200001bc        0x1 /tmp/cc5uT9TW.o
                 0x00000000200001bc                USBFS_HidIdle
  .sbss.USBFS_HidProtocol
-                0x00000000200001bd        0x1 /tmp/ccwqYiiW.o
+                0x00000000200001bd        0x1 /tmp/cc5uT9TW.o
                 0x00000000200001bd                USBFS_HidProtocol
  .sbss.USBFS_SetupReqCode
-                0x00000000200001be        0x1 /tmp/ccwqYiiW.o
+                0x00000000200001be        0x1 /tmp/cc5uT9TW.o
                 0x00000000200001be                USBFS_SetupReqCode
  *fill*         0x00000000200001bf        0x1 
  .sbss.USBFS_SetupReqIndex
-                0x00000000200001c0        0x2 /tmp/ccwqYiiW.o
+                0x00000000200001c0        0x2 /tmp/cc5uT9TW.o
                 0x00000000200001c0                USBFS_SetupReqIndex
  .sbss.USBFS_SetupReqLen
-                0x00000000200001c2        0x2 /tmp/ccwqYiiW.o
+                0x00000000200001c2        0x2 /tmp/cc5uT9TW.o
                 0x00000000200001c2                USBFS_SetupReqLen
  .sbss.USBFS_SetupReqType
-                0x00000000200001c4        0x1 /tmp/ccwqYiiW.o
+                0x00000000200001c4        0x1 /tmp/cc5uT9TW.o
                 0x00000000200001c4                USBFS_SetupReqType
  *fill*         0x00000000200001c5        0x1 
  .sbss.USBFS_SetupReqValue
-                0x00000000200001c6        0x2 /tmp/ccwqYiiW.o
+                0x00000000200001c6        0x2 /tmp/cc5uT9TW.o
                 0x00000000200001c6                USBFS_SetupReqValue
  .sbss.pUSBFS_Descr
-                0x00000000200001c8        0x4 /tmp/ccwqYiiW.o
+                0x00000000200001c8        0x4 /tmp/cc5uT9TW.o
                 0x00000000200001c8                pUSBFS_Descr
- .bss.DAP_Data  0x00000000200001cc       0x1c /tmp/ccN9L0aE.o
+ .bss.DAP_Data  0x00000000200001cc       0x1c /tmp/cci61e8s.o
                 0x00000000200001cc                DAP_Data
  .sbss.DAP_TransferAbort
-                0x00000000200001e8        0x1 /tmp/ccN9L0aE.o
+                0x00000000200001e8        0x1 /tmp/cci61e8s.o
                 0x00000000200001e8                DAP_TransferAbort
                 0x00000000200001ec                . = ALIGN (0x4)
  *fill*         0x00000000200001e9        0x3 
@@ -1047,255 +1043,256 @@ END GROUP
  *fill*         0x0000000020007800      0x800 
                 0x0000000020008000                _eusrstack = .
                 0x0000000000000001                ASSERT ((_ebss <= _susrstack), RAM overflow)
+                0x0000000000000001                ASSERT (((_data_lma & 0x3) == 0x0), .data load address is not 4-byte aligned)
 OUTPUT(build/reimu_dap.elf elf32-littleriscv)
 
 .debug_info     0x0000000000000000     0x96eb
- .debug_info    0x0000000000000000      0xcbf /tmp/ccbm93EM.o
- .debug_info    0x0000000000000cbf     0x1114 /tmp/ccweCyYL.o
- .debug_info    0x0000000000001dd3      0xa1a /tmp/ccbs8Ixf.o
- .debug_info    0x00000000000027ed     0x195f /tmp/ccwqYiiW.o
- .debug_info    0x000000000000414c     0x2090 /tmp/ccN9L0aE.o
- .debug_info    0x00000000000061dc      0xc20 /tmp/ccq9ZP0t.o
- .debug_info    0x0000000000006dfc      0x21c /tmp/ccgEmoPg.o
- .debug_info    0x0000000000007018      0x119 /tmp/ccKmVeX3.o
- .debug_info    0x0000000000007131      0x2d4 /tmp/cceMkGvE.o
- .debug_info    0x0000000000007405      0x8bd /tmp/cc3XRN9I.o
- .debug_info    0x0000000000007cc2      0x9a9 /tmp/ccKuWmrr.o
- .debug_info    0x000000000000866b       0x22 /tmp/ccLCI5Yg.o
+ .debug_info    0x0000000000000000      0xcbf /tmp/ccEatgdw.o
+ .debug_info    0x0000000000000cbf     0x1114 /tmp/ccuJbBQn.o
+ .debug_info    0x0000000000001dd3      0xa1a /tmp/ccQ7Oia6.o
+ .debug_info    0x00000000000027ed     0x195f /tmp/cc5uT9TW.o
+ .debug_info    0x000000000000414c     0x2090 /tmp/cci61e8s.o
+ .debug_info    0x00000000000061dc      0xc20 /tmp/ccNJs4Oo.o
+ .debug_info    0x0000000000006dfc      0x21c /tmp/cccgqu3j.o
+ .debug_info    0x0000000000007018      0x119 /tmp/ccZkXi9w.o
+ .debug_info    0x0000000000007131      0x2d4 /tmp/ccumaZO7.o
+ .debug_info    0x0000000000007405      0x8bd /tmp/ccIolyRB.o
+ .debug_info    0x0000000000007cc2      0x9a9 /tmp/cc2oK9rf.o
+ .debug_info    0x000000000000866b       0x22 /tmp/ccyrg6D7.o
  .debug_info    0x000000000000868d     0x105e /home/Sighthesia/.platformio/packages/toolchain-riscv32-esp/bin/../lib/gcc/riscv32-esp-elf/8.4.0/../../../../riscv32-esp-elf/lib/rv32imc/ilp32/libg_nano.a(lib_a-memcpy.o)
 
 .debug_abbrev   0x0000000000000000     0x1c33
- .debug_abbrev  0x0000000000000000      0x220 /tmp/ccbm93EM.o
- .debug_abbrev  0x0000000000000220      0x284 /tmp/ccweCyYL.o
- .debug_abbrev  0x00000000000004a4      0x18a /tmp/ccbs8Ixf.o
- .debug_abbrev  0x000000000000062e      0x3b9 /tmp/ccwqYiiW.o
- .debug_abbrev  0x00000000000009e7      0x4ac /tmp/ccN9L0aE.o
- .debug_abbrev  0x0000000000000e93      0x32a /tmp/ccq9ZP0t.o
- .debug_abbrev  0x00000000000011bd       0xfa /tmp/ccgEmoPg.o
- .debug_abbrev  0x00000000000012b7       0xc3 /tmp/ccKmVeX3.o
- .debug_abbrev  0x000000000000137a      0x1a6 /tmp/cceMkGvE.o
- .debug_abbrev  0x0000000000001520      0x258 /tmp/cc3XRN9I.o
- .debug_abbrev  0x0000000000001778      0x27f /tmp/ccKuWmrr.o
- .debug_abbrev  0x00000000000019f7       0x12 /tmp/ccLCI5Yg.o
+ .debug_abbrev  0x0000000000000000      0x220 /tmp/ccEatgdw.o
+ .debug_abbrev  0x0000000000000220      0x284 /tmp/ccuJbBQn.o
+ .debug_abbrev  0x00000000000004a4      0x18a /tmp/ccQ7Oia6.o
+ .debug_abbrev  0x000000000000062e      0x3b9 /tmp/cc5uT9TW.o
+ .debug_abbrev  0x00000000000009e7      0x4ac /tmp/cci61e8s.o
+ .debug_abbrev  0x0000000000000e93      0x32a /tmp/ccNJs4Oo.o
+ .debug_abbrev  0x00000000000011bd       0xfa /tmp/cccgqu3j.o
+ .debug_abbrev  0x00000000000012b7       0xc3 /tmp/ccZkXi9w.o
+ .debug_abbrev  0x000000000000137a      0x1a6 /tmp/ccumaZO7.o
+ .debug_abbrev  0x0000000000001520      0x258 /tmp/ccIolyRB.o
+ .debug_abbrev  0x0000000000001778      0x27f /tmp/cc2oK9rf.o
+ .debug_abbrev  0x00000000000019f7       0x12 /tmp/ccyrg6D7.o
  .debug_abbrev  0x0000000000001a09      0x22a /home/Sighthesia/.platformio/packages/toolchain-riscv32-esp/bin/../lib/gcc/riscv32-esp-elf/8.4.0/../../../../riscv32-esp-elf/lib/rv32imc/ilp32/libg_nano.a(lib_a-memcpy.o)
 
 .debug_aranges  0x0000000000000000      0x3d0
  .debug_aranges
-                0x0000000000000000       0x20 /tmp/ccbm93EM.o
+                0x0000000000000000       0x20 /tmp/ccEatgdw.o
  .debug_aranges
-                0x0000000000000020       0x30 /tmp/ccweCyYL.o
+                0x0000000000000020       0x30 /tmp/ccuJbBQn.o
  .debug_aranges
-                0x0000000000000050       0x18 /tmp/ccbs8Ixf.o
+                0x0000000000000050       0x18 /tmp/ccQ7Oia6.o
  .debug_aranges
-                0x0000000000000068       0x50 /tmp/ccwqYiiW.o
+                0x0000000000000068       0x50 /tmp/cc5uT9TW.o
  .debug_aranges
-                0x00000000000000b8       0x48 /tmp/ccN9L0aE.o
+                0x00000000000000b8       0x48 /tmp/cci61e8s.o
  .debug_aranges
-                0x0000000000000100       0x38 /tmp/ccq9ZP0t.o
+                0x0000000000000100       0x38 /tmp/ccNJs4Oo.o
  .debug_aranges
-                0x0000000000000138       0x20 /tmp/ccgEmoPg.o
+                0x0000000000000138       0x20 /tmp/cccgqu3j.o
  .debug_aranges
-                0x0000000000000158       0x20 /tmp/ccKmVeX3.o
+                0x0000000000000158       0x20 /tmp/ccZkXi9w.o
  .debug_aranges
-                0x0000000000000178       0x28 /tmp/cceMkGvE.o
+                0x0000000000000178       0x28 /tmp/ccumaZO7.o
  .debug_aranges
-                0x00000000000001a0       0xb0 /tmp/cc3XRN9I.o
+                0x00000000000001a0       0xb0 /tmp/ccIolyRB.o
  .debug_aranges
-                0x0000000000000250      0x130 /tmp/ccKuWmrr.o
+                0x0000000000000250      0x130 /tmp/cc2oK9rf.o
  .debug_aranges
-                0x0000000000000380       0x30 /tmp/ccLCI5Yg.o
+                0x0000000000000380       0x30 /tmp/ccyrg6D7.o
  .debug_aranges
                 0x00000000000003b0       0x20 /home/Sighthesia/.platformio/packages/toolchain-riscv32-esp/bin/../lib/gcc/riscv32-esp-elf/8.4.0/../../../../riscv32-esp-elf/lib/rv32imc/ilp32/libg_nano.a(lib_a-memcpy.o)
 
 .debug_ranges   0x0000000000000000      0x960
- .debug_ranges  0x0000000000000000       0x10 /tmp/ccbm93EM.o
- .debug_ranges  0x0000000000000010       0x20 /tmp/ccweCyYL.o
- .debug_ranges  0x0000000000000030       0x58 /tmp/ccwqYiiW.o
- .debug_ranges  0x0000000000000088      0x308 /tmp/ccN9L0aE.o
- .debug_ranges  0x0000000000000390      0x390 /tmp/ccq9ZP0t.o
- .debug_ranges  0x0000000000000720       0x10 /tmp/ccgEmoPg.o
- .debug_ranges  0x0000000000000730       0x10 /tmp/ccKmVeX3.o
- .debug_ranges  0x0000000000000740       0x38 /tmp/cceMkGvE.o
- .debug_ranges  0x0000000000000778       0xa0 /tmp/cc3XRN9I.o
- .debug_ranges  0x0000000000000818      0x120 /tmp/ccKuWmrr.o
- .debug_ranges  0x0000000000000938       0x28 /tmp/ccLCI5Yg.o
+ .debug_ranges  0x0000000000000000       0x10 /tmp/ccEatgdw.o
+ .debug_ranges  0x0000000000000010       0x20 /tmp/ccuJbBQn.o
+ .debug_ranges  0x0000000000000030       0x58 /tmp/cc5uT9TW.o
+ .debug_ranges  0x0000000000000088      0x308 /tmp/cci61e8s.o
+ .debug_ranges  0x0000000000000390      0x390 /tmp/ccNJs4Oo.o
+ .debug_ranges  0x0000000000000720       0x10 /tmp/cccgqu3j.o
+ .debug_ranges  0x0000000000000730       0x10 /tmp/ccZkXi9w.o
+ .debug_ranges  0x0000000000000740       0x38 /tmp/ccumaZO7.o
+ .debug_ranges  0x0000000000000778       0xa0 /tmp/ccIolyRB.o
+ .debug_ranges  0x0000000000000818      0x120 /tmp/cc2oK9rf.o
+ .debug_ranges  0x0000000000000938       0x28 /tmp/ccyrg6D7.o
 
 .debug_macro    0x0000000000000000     0x970a
- .debug_macro   0x0000000000000000      0x285 /tmp/ccbm93EM.o
- .debug_macro   0x0000000000000285      0x766 /tmp/ccbm93EM.o
- .debug_macro   0x00000000000009eb       0x79 /tmp/ccbm93EM.o
- .debug_macro   0x0000000000000a64      0x34e /tmp/ccbm93EM.o
- .debug_macro   0x0000000000000db2       0x46 /tmp/ccbm93EM.o
- .debug_macro   0x0000000000000df8     0x561f /tmp/ccbm93EM.o
- .debug_macro   0x0000000000006417      0x1c0 /tmp/ccbm93EM.o
- .debug_macro   0x00000000000065d7      0x32d /tmp/ccbm93EM.o
- .debug_macro   0x0000000000006904       0x22 /tmp/ccbm93EM.o
- .debug_macro   0x0000000000006926       0x64 /tmp/ccbm93EM.o
- .debug_macro   0x000000000000698a       0x19 /tmp/ccbm93EM.o
- .debug_macro   0x00000000000069a3       0xbe /tmp/ccbm93EM.o
- .debug_macro   0x0000000000006a61       0x50 /tmp/ccbm93EM.o
- .debug_macro   0x0000000000006ab1       0x34 /tmp/ccbm93EM.o
- .debug_macro   0x0000000000006ae5       0x16 /tmp/ccbm93EM.o
- .debug_macro   0x0000000000006afb       0x57 /tmp/ccbm93EM.o
- .debug_macro   0x0000000000006b52       0x97 /tmp/ccbm93EM.o
- .debug_macro   0x0000000000006be9      0x35c /tmp/ccbm93EM.o
- .debug_macro   0x0000000000006f45       0xf6 /tmp/ccbm93EM.o
- .debug_macro   0x000000000000703b       0x10 /tmp/ccbm93EM.o
- .debug_macro   0x000000000000704b       0x16 /tmp/ccbm93EM.o
- .debug_macro   0x0000000000007061       0x43 /tmp/ccbm93EM.o
- .debug_macro   0x00000000000070a4       0x34 /tmp/ccbm93EM.o
- .debug_macro   0x00000000000070d8       0x10 /tmp/ccbm93EM.o
- .debug_macro   0x00000000000070e8       0x58 /tmp/ccbm93EM.o
- .debug_macro   0x0000000000007140       0x71 /tmp/ccbm93EM.o
- .debug_macro   0x00000000000071b1       0x16 /tmp/ccbm93EM.o
- .debug_macro   0x00000000000071c7      0x12a /tmp/ccbm93EM.o
- .debug_macro   0x00000000000072f1       0x10 /tmp/ccbm93EM.o
- .debug_macro   0x0000000000007301       0x6a /tmp/ccbm93EM.o
- .debug_macro   0x000000000000736b       0x1c /tmp/ccbm93EM.o
- .debug_macro   0x0000000000007387       0x52 /tmp/ccbm93EM.o
- .debug_macro   0x00000000000073d9       0x22 /tmp/ccbm93EM.o
- .debug_macro   0x00000000000073fb       0x10 /tmp/ccbm93EM.o
- .debug_macro   0x000000000000740b       0x40 /tmp/ccbm93EM.o
- .debug_macro   0x000000000000744b       0xd5 /tmp/ccbm93EM.o
- .debug_macro   0x0000000000007520       0x1c /tmp/ccbm93EM.o
- .debug_macro   0x000000000000753c       0x57 /tmp/ccbm93EM.o
- .debug_macro   0x0000000000007593       0x16 /tmp/ccbm93EM.o
- .debug_macro   0x00000000000075a9      0x145 /tmp/ccbm93EM.o
- .debug_macro   0x00000000000076ee       0x34 /tmp/ccbm93EM.o
- .debug_macro   0x0000000000007722       0x16 /tmp/ccbm93EM.o
- .debug_macro   0x0000000000007738       0x35 /tmp/ccbm93EM.o
- .debug_macro   0x000000000000776d      0x646 /tmp/ccbm93EM.o
- .debug_macro   0x0000000000007db3       0x9a /tmp/ccbm93EM.o
- .debug_macro   0x0000000000007e4d       0xc4 /tmp/ccbm93EM.o
- .debug_macro   0x0000000000007f11      0x3d3 /tmp/ccbm93EM.o
- .debug_macro   0x00000000000082e4       0x40 /tmp/ccbm93EM.o
- .debug_macro   0x0000000000008324       0x12 /tmp/ccbm93EM.o
- .debug_macro   0x0000000000008336      0x28e /tmp/ccweCyYL.o
- .debug_macro   0x00000000000085c4       0xa6 /tmp/ccweCyYL.o
- .debug_macro   0x000000000000866a       0x34 /tmp/ccweCyYL.o
- .debug_macro   0x000000000000869e      0x21b /tmp/ccbs8Ixf.o
- .debug_macro   0x00000000000088b9       0x94 /tmp/ccbs8Ixf.o
- .debug_macro   0x000000000000894d      0x268 /tmp/ccwqYiiW.o
- .debug_macro   0x0000000000008bb5      0x196 /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000008d4b      0x16d /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000008eb8       0x10 /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000008ec8       0xa0 /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000008f68       0x3a /tmp/ccN9L0aE.o
- .debug_macro   0x0000000000008fa2       0xe7 /tmp/ccq9ZP0t.o
- .debug_macro   0x0000000000009089       0xa0 /tmp/ccgEmoPg.o
- .debug_macro   0x0000000000009129       0x6f /tmp/ccKmVeX3.o
- .debug_macro   0x0000000000009198       0x75 /tmp/cceMkGvE.o
- .debug_macro   0x000000000000920d       0x9d /tmp/cc3XRN9I.o
- .debug_macro   0x00000000000092aa      0x327 /tmp/cc3XRN9I.o
- .debug_macro   0x00000000000095d1      0x139 /tmp/ccKuWmrr.o
+ .debug_macro   0x0000000000000000      0x285 /tmp/ccEatgdw.o
+ .debug_macro   0x0000000000000285      0x766 /tmp/ccEatgdw.o
+ .debug_macro   0x00000000000009eb       0x79 /tmp/ccEatgdw.o
+ .debug_macro   0x0000000000000a64      0x34e /tmp/ccEatgdw.o
+ .debug_macro   0x0000000000000db2       0x46 /tmp/ccEatgdw.o
+ .debug_macro   0x0000000000000df8     0x561f /tmp/ccEatgdw.o
+ .debug_macro   0x0000000000006417      0x1c0 /tmp/ccEatgdw.o
+ .debug_macro   0x00000000000065d7      0x32d /tmp/ccEatgdw.o
+ .debug_macro   0x0000000000006904       0x22 /tmp/ccEatgdw.o
+ .debug_macro   0x0000000000006926       0x64 /tmp/ccEatgdw.o
+ .debug_macro   0x000000000000698a       0x19 /tmp/ccEatgdw.o
+ .debug_macro   0x00000000000069a3       0xbe /tmp/ccEatgdw.o
+ .debug_macro   0x0000000000006a61       0x50 /tmp/ccEatgdw.o
+ .debug_macro   0x0000000000006ab1       0x34 /tmp/ccEatgdw.o
+ .debug_macro   0x0000000000006ae5       0x16 /tmp/ccEatgdw.o
+ .debug_macro   0x0000000000006afb       0x57 /tmp/ccEatgdw.o
+ .debug_macro   0x0000000000006b52       0x97 /tmp/ccEatgdw.o
+ .debug_macro   0x0000000000006be9      0x35c /tmp/ccEatgdw.o
+ .debug_macro   0x0000000000006f45       0xf6 /tmp/ccEatgdw.o
+ .debug_macro   0x000000000000703b       0x10 /tmp/ccEatgdw.o
+ .debug_macro   0x000000000000704b       0x16 /tmp/ccEatgdw.o
+ .debug_macro   0x0000000000007061       0x43 /tmp/ccEatgdw.o
+ .debug_macro   0x00000000000070a4       0x34 /tmp/ccEatgdw.o
+ .debug_macro   0x00000000000070d8       0x10 /tmp/ccEatgdw.o
+ .debug_macro   0x00000000000070e8       0x58 /tmp/ccEatgdw.o
+ .debug_macro   0x0000000000007140       0x71 /tmp/ccEatgdw.o
+ .debug_macro   0x00000000000071b1       0x16 /tmp/ccEatgdw.o
+ .debug_macro   0x00000000000071c7      0x12a /tmp/ccEatgdw.o
+ .debug_macro   0x00000000000072f1       0x10 /tmp/ccEatgdw.o
+ .debug_macro   0x0000000000007301       0x6a /tmp/ccEatgdw.o
+ .debug_macro   0x000000000000736b       0x1c /tmp/ccEatgdw.o
+ .debug_macro   0x0000000000007387       0x52 /tmp/ccEatgdw.o
+ .debug_macro   0x00000000000073d9       0x22 /tmp/ccEatgdw.o
+ .debug_macro   0x00000000000073fb       0x10 /tmp/ccEatgdw.o
+ .debug_macro   0x000000000000740b       0x40 /tmp/ccEatgdw.o
+ .debug_macro   0x000000000000744b       0xd5 /tmp/ccEatgdw.o
+ .debug_macro   0x0000000000007520       0x1c /tmp/ccEatgdw.o
+ .debug_macro   0x000000000000753c       0x57 /tmp/ccEatgdw.o
+ .debug_macro   0x0000000000007593       0x16 /tmp/ccEatgdw.o
+ .debug_macro   0x00000000000075a9      0x145 /tmp/ccEatgdw.o
+ .debug_macro   0x00000000000076ee       0x34 /tmp/ccEatgdw.o
+ .debug_macro   0x0000000000007722       0x16 /tmp/ccEatgdw.o
+ .debug_macro   0x0000000000007738       0x35 /tmp/ccEatgdw.o
+ .debug_macro   0x000000000000776d      0x646 /tmp/ccEatgdw.o
+ .debug_macro   0x0000000000007db3       0x9a /tmp/ccEatgdw.o
+ .debug_macro   0x0000000000007e4d       0xc4 /tmp/ccEatgdw.o
+ .debug_macro   0x0000000000007f11      0x3d3 /tmp/ccEatgdw.o
+ .debug_macro   0x00000000000082e4       0x40 /tmp/ccEatgdw.o
+ .debug_macro   0x0000000000008324       0x12 /tmp/ccEatgdw.o
+ .debug_macro   0x0000000000008336      0x28e /tmp/ccuJbBQn.o
+ .debug_macro   0x00000000000085c4       0xa6 /tmp/ccuJbBQn.o
+ .debug_macro   0x000000000000866a       0x34 /tmp/ccuJbBQn.o
+ .debug_macro   0x000000000000869e      0x21b /tmp/ccQ7Oia6.o
+ .debug_macro   0x00000000000088b9       0x94 /tmp/ccQ7Oia6.o
+ .debug_macro   0x000000000000894d      0x268 /tmp/cc5uT9TW.o
+ .debug_macro   0x0000000000008bb5      0x196 /tmp/cci61e8s.o
+ .debug_macro   0x0000000000008d4b      0x16d /tmp/cci61e8s.o
+ .debug_macro   0x0000000000008eb8       0x10 /tmp/cci61e8s.o
+ .debug_macro   0x0000000000008ec8       0xa0 /tmp/cci61e8s.o
+ .debug_macro   0x0000000000008f68       0x3a /tmp/cci61e8s.o
+ .debug_macro   0x0000000000008fa2       0xe7 /tmp/ccNJs4Oo.o
+ .debug_macro   0x0000000000009089       0xa0 /tmp/cccgqu3j.o
+ .debug_macro   0x0000000000009129       0x6f /tmp/ccZkXi9w.o
+ .debug_macro   0x0000000000009198       0x75 /tmp/ccumaZO7.o
+ .debug_macro   0x000000000000920d       0x9d /tmp/ccIolyRB.o
+ .debug_macro   0x00000000000092aa      0x327 /tmp/ccIolyRB.o
+ .debug_macro   0x00000000000095d1      0x139 /tmp/cc2oK9rf.o
 
-.debug_line     0x0000000000000000     0xa3a8
- .debug_line    0x0000000000000000      0x618 /tmp/ccbm93EM.o
- .debug_line    0x0000000000000618      0x7b8 /tmp/ccweCyYL.o
- .debug_line    0x0000000000000dd0      0x51d /tmp/ccbs8Ixf.o
- .debug_line    0x00000000000012ed     0x1b9d /tmp/ccwqYiiW.o
- .debug_line    0x0000000000002e8a     0x2635 /tmp/ccN9L0aE.o
- .debug_line    0x00000000000054bf     0x191c /tmp/ccq9ZP0t.o
- .debug_line    0x0000000000006ddb      0x2b9 /tmp/ccgEmoPg.o
- .debug_line    0x0000000000007094      0x32a /tmp/ccKmVeX3.o
- .debug_line    0x00000000000073be      0x6de /tmp/cceMkGvE.o
- .debug_line    0x0000000000007a9c     0x1091 /tmp/cc3XRN9I.o
- .debug_line    0x0000000000008b2d     0x11c6 /tmp/ccKuWmrr.o
- .debug_line    0x0000000000009cf3      0x16c /tmp/ccLCI5Yg.o
- .debug_line    0x0000000000009e5f      0x549 /home/Sighthesia/.platformio/packages/toolchain-riscv32-esp/bin/../lib/gcc/riscv32-esp-elf/8.4.0/../../../../riscv32-esp-elf/lib/rv32imc/ilp32/libg_nano.a(lib_a-memcpy.o)
+.debug_line     0x0000000000000000     0x9c78
+ .debug_line    0x0000000000000000      0x560 /tmp/ccEatgdw.o
+ .debug_line    0x0000000000000560      0x700 /tmp/ccuJbBQn.o
+ .debug_line    0x0000000000000c60      0x465 /tmp/ccQ7Oia6.o
+ .debug_line    0x00000000000010c5     0x1ae5 /tmp/cc5uT9TW.o
+ .debug_line    0x0000000000002baa     0x25ab /tmp/cci61e8s.o
+ .debug_line    0x0000000000005155     0x1892 /tmp/ccNJs4Oo.o
+ .debug_line    0x00000000000069e7      0x22f /tmp/cccgqu3j.o
+ .debug_line    0x0000000000006c16      0x2a0 /tmp/ccZkXi9w.o
+ .debug_line    0x0000000000006eb6      0x654 /tmp/ccumaZO7.o
+ .debug_line    0x000000000000750a      0xfd9 /tmp/ccIolyRB.o
+ .debug_line    0x00000000000084e3     0x110e /tmp/cc2oK9rf.o
+ .debug_line    0x00000000000095f1      0x13e /tmp/ccyrg6D7.o
+ .debug_line    0x000000000000972f      0x549 /home/Sighthesia/.platformio/packages/toolchain-riscv32-esp/bin/../lib/gcc/riscv32-esp-elf/8.4.0/../../../../riscv32-esp-elf/lib/rv32imc/ilp32/libg_nano.a(lib_a-memcpy.o)
 
-.debug_str      0x0000000000000000    0x2b057
- .debug_str     0x0000000000000000    0x281f7 /tmp/ccbm93EM.o
+.debug_str      0x0000000000000000    0x2af9f
+ .debug_str     0x0000000000000000    0x281f7 /tmp/ccEatgdw.o
                                       0x284cd (size before relaxing)
- .debug_str     0x00000000000281f7      0x4b5 /tmp/ccweCyYL.o
+ .debug_str     0x00000000000281f7      0x4b5 /tmp/ccuJbBQn.o
                                       0x2891a (size before relaxing)
- .debug_str     0x00000000000286ac        0xf /tmp/ccbs8Ixf.o
+ .debug_str     0x00000000000286ac        0xf /tmp/ccQ7Oia6.o
                                       0x25869 (size before relaxing)
- .debug_str     0x00000000000286bb      0x6ea /tmp/ccwqYiiW.o
+ .debug_str     0x00000000000286bb      0x6ea /tmp/cc5uT9TW.o
                                       0x27dd6 (size before relaxing)
- .debug_str     0x0000000000028da5      0x64d /tmp/ccN9L0aE.o
+ .debug_str     0x0000000000028da5      0x64d /tmp/cci61e8s.o
                                       0x25c6c (size before relaxing)
- .debug_str     0x00000000000293f2      0xa55 /tmp/ccq9ZP0t.o
+ .debug_str     0x00000000000293f2      0xa55 /tmp/ccNJs4Oo.o
                                       0x22995 (size before relaxing)
- .debug_str     0x0000000000029e47       0x17 /tmp/ccgEmoPg.o
+ .debug_str     0x0000000000029e47       0x17 /tmp/cccgqu3j.o
                                       0x21e73 (size before relaxing)
- .debug_str     0x0000000000029e5e       0x2c /tmp/ccKmVeX3.o
+ .debug_str     0x0000000000029e5e       0x2c /tmp/ccZkXi9w.o
                                       0x20913 (size before relaxing)
- .debug_str     0x0000000000029e8a      0x16b /tmp/cceMkGvE.o
-                                      0x20a96 (size before relaxing)
- .debug_str     0x0000000000029ff5      0x3ab /tmp/cc3XRN9I.o
-                                      0x20e2f (size before relaxing)
- .debug_str     0x000000000002a3a0      0x881 /tmp/ccKuWmrr.o
-                                      0x21368 (size before relaxing)
- .debug_str     0x000000000002ac21       0x7a /tmp/ccLCI5Yg.o
-                                         0xd6 (size before relaxing)
- .debug_str     0x000000000002ac9b      0x3bc /home/Sighthesia/.platformio/packages/toolchain-riscv32-esp/bin/../lib/gcc/riscv32-esp-elf/8.4.0/../../../../riscv32-esp-elf/lib/rv32imc/ilp32/libg_nano.a(lib_a-memcpy.o)
+ .debug_str     0x0000000000029e8a      0x13d /tmp/ccumaZO7.o
+                                      0x20a68 (size before relaxing)
+ .debug_str     0x0000000000029fc7      0x37d /tmp/ccIolyRB.o
+                                      0x20e01 (size before relaxing)
+ .debug_str     0x000000000002a344      0x853 /tmp/cc2oK9rf.o
+                                      0x2133a (size before relaxing)
+ .debug_str     0x000000000002ab97       0x4c /tmp/ccyrg6D7.o
+                                         0xa8 (size before relaxing)
+ .debug_str     0x000000000002abe3      0x3bc /home/Sighthesia/.platformio/packages/toolchain-riscv32-esp/bin/../lib/gcc/riscv32-esp-elf/8.4.0/../../../../riscv32-esp-elf/lib/rv32imc/ilp32/libg_nano.a(lib_a-memcpy.o)
                                         0x921 (size before relaxing)
 
 .comment        0x0000000000000000       0x2c
- .comment       0x0000000000000000       0x2c /tmp/ccbm93EM.o
+ .comment       0x0000000000000000       0x2c /tmp/ccEatgdw.o
                                          0x2d (size before relaxing)
- .comment       0x000000000000002c       0x2d /tmp/ccweCyYL.o
- .comment       0x000000000000002c       0x2d /tmp/ccbs8Ixf.o
- .comment       0x000000000000002c       0x2d /tmp/ccwqYiiW.o
- .comment       0x000000000000002c       0x2d /tmp/ccN9L0aE.o
- .comment       0x000000000000002c       0x2d /tmp/ccq9ZP0t.o
- .comment       0x000000000000002c       0x2d /tmp/ccgEmoPg.o
- .comment       0x000000000000002c       0x2d /tmp/ccKmVeX3.o
- .comment       0x000000000000002c       0x2d /tmp/cceMkGvE.o
- .comment       0x000000000000002c       0x2d /tmp/cc3XRN9I.o
- .comment       0x000000000000002c       0x2d /tmp/ccKuWmrr.o
+ .comment       0x000000000000002c       0x2d /tmp/ccuJbBQn.o
+ .comment       0x000000000000002c       0x2d /tmp/ccQ7Oia6.o
+ .comment       0x000000000000002c       0x2d /tmp/cc5uT9TW.o
+ .comment       0x000000000000002c       0x2d /tmp/cci61e8s.o
+ .comment       0x000000000000002c       0x2d /tmp/ccNJs4Oo.o
+ .comment       0x000000000000002c       0x2d /tmp/cccgqu3j.o
+ .comment       0x000000000000002c       0x2d /tmp/ccZkXi9w.o
+ .comment       0x000000000000002c       0x2d /tmp/ccumaZO7.o
+ .comment       0x000000000000002c       0x2d /tmp/ccIolyRB.o
+ .comment       0x000000000000002c       0x2d /tmp/cc2oK9rf.o
  .comment       0x000000000000002c       0x2d /home/Sighthesia/.platformio/packages/toolchain-riscv32-esp/bin/../lib/gcc/riscv32-esp-elf/8.4.0/../../../../riscv32-esp-elf/lib/rv32imc/ilp32/libg_nano.a(lib_a-memcpy.o)
 
 .riscv.attributes
                 0x0000000000000000       0x2d
  .riscv.attributes
-                0x0000000000000000       0x29 /tmp/ccbm93EM.o
+                0x0000000000000000       0x29 /tmp/ccEatgdw.o
  .riscv.attributes
-                0x0000000000000029       0x29 /tmp/ccweCyYL.o
+                0x0000000000000029       0x29 /tmp/ccuJbBQn.o
  .riscv.attributes
-                0x0000000000000052       0x29 /tmp/ccbs8Ixf.o
+                0x0000000000000052       0x29 /tmp/ccQ7Oia6.o
  .riscv.attributes
-                0x000000000000007b       0x2d /tmp/ccwqYiiW.o
+                0x000000000000007b       0x2d /tmp/cc5uT9TW.o
  .riscv.attributes
-                0x00000000000000a8       0x29 /tmp/ccN9L0aE.o
+                0x00000000000000a8       0x29 /tmp/cci61e8s.o
  .riscv.attributes
-                0x00000000000000d1       0x29 /tmp/ccq9ZP0t.o
+                0x00000000000000d1       0x29 /tmp/ccNJs4Oo.o
  .riscv.attributes
-                0x00000000000000fa       0x29 /tmp/ccgEmoPg.o
+                0x00000000000000fa       0x29 /tmp/cccgqu3j.o
  .riscv.attributes
-                0x0000000000000123       0x29 /tmp/ccKmVeX3.o
+                0x0000000000000123       0x29 /tmp/ccZkXi9w.o
  .riscv.attributes
-                0x000000000000014c       0x29 /tmp/cceMkGvE.o
+                0x000000000000014c       0x29 /tmp/ccumaZO7.o
  .riscv.attributes
-                0x0000000000000175       0x29 /tmp/cc3XRN9I.o
+                0x0000000000000175       0x29 /tmp/ccIolyRB.o
  .riscv.attributes
-                0x000000000000019e       0x29 /tmp/ccKuWmrr.o
+                0x000000000000019e       0x29 /tmp/cc2oK9rf.o
  .riscv.attributes
-                0x00000000000001c7       0x2d /tmp/ccLCI5Yg.o
+                0x00000000000001c7       0x2d /tmp/ccyrg6D7.o
  .riscv.attributes
                 0x00000000000001f4       0x24 /home/Sighthesia/.platformio/packages/toolchain-riscv32-esp/bin/../lib/gcc/riscv32-esp-elf/8.4.0/../../../../riscv32-esp-elf/lib/rv32imc/ilp32/libg_nano.a(lib_a-memcpy.o)
 
 .debug_frame    0x0000000000000000      0x76c
- .debug_frame   0x0000000000000000       0x28 /tmp/ccbm93EM.o
- .debug_frame   0x0000000000000028       0x84 /tmp/ccweCyYL.o
- .debug_frame   0x00000000000000ac      0x104 /tmp/ccwqYiiW.o
- .debug_frame   0x00000000000001b0       0xf0 /tmp/ccN9L0aE.o
- .debug_frame   0x00000000000002a0       0x50 /tmp/ccq9ZP0t.o
- .debug_frame   0x00000000000002f0       0x20 /tmp/ccgEmoPg.o
- .debug_frame   0x0000000000000310       0x20 /tmp/ccKmVeX3.o
- .debug_frame   0x0000000000000330       0x54 /tmp/cceMkGvE.o
- .debug_frame   0x0000000000000384      0x178 /tmp/cc3XRN9I.o
- .debug_frame   0x00000000000004fc      0x250 /tmp/ccKuWmrr.o
+ .debug_frame   0x0000000000000000       0x28 /tmp/ccEatgdw.o
+ .debug_frame   0x0000000000000028       0x84 /tmp/ccuJbBQn.o
+ .debug_frame   0x00000000000000ac      0x104 /tmp/cc5uT9TW.o
+ .debug_frame   0x00000000000001b0       0xf0 /tmp/cci61e8s.o
+ .debug_frame   0x00000000000002a0       0x50 /tmp/ccNJs4Oo.o
+ .debug_frame   0x00000000000002f0       0x20 /tmp/cccgqu3j.o
+ .debug_frame   0x0000000000000310       0x20 /tmp/ccZkXi9w.o
+ .debug_frame   0x0000000000000330       0x54 /tmp/ccumaZO7.o
+ .debug_frame   0x0000000000000384      0x178 /tmp/ccIolyRB.o
+ .debug_frame   0x00000000000004fc      0x250 /tmp/cc2oK9rf.o
  .debug_frame   0x000000000000074c       0x20 /home/Sighthesia/.platformio/packages/toolchain-riscv32-esp/bin/../lib/gcc/riscv32-esp-elf/8.4.0/../../../../riscv32-esp-elf/lib/rv32imc/ilp32/libg_nano.a(lib_a-memcpy.o)
 
 .debug_loc      0x0000000000000000     0x3a73
- .debug_loc     0x0000000000000000       0xf8 /tmp/ccweCyYL.o
- .debug_loc     0x00000000000000f8      0x452 /tmp/ccwqYiiW.o
- .debug_loc     0x000000000000054a     0x18e9 /tmp/ccN9L0aE.o
- .debug_loc     0x0000000000001e33      0x9ed /tmp/ccq9ZP0t.o
- .debug_loc     0x0000000000002820       0x51 /tmp/ccgEmoPg.o
- .debug_loc     0x0000000000002871       0xc2 /tmp/cceMkGvE.o
- .debug_loc     0x0000000000002933      0x6ee /tmp/cc3XRN9I.o
- .debug_loc     0x0000000000003021      0x773 /tmp/ccKuWmrr.o
+ .debug_loc     0x0000000000000000       0xf8 /tmp/ccuJbBQn.o
+ .debug_loc     0x00000000000000f8      0x452 /tmp/cc5uT9TW.o
+ .debug_loc     0x000000000000054a     0x18e9 /tmp/cci61e8s.o
+ .debug_loc     0x0000000000001e33      0x9ed /tmp/ccNJs4Oo.o
+ .debug_loc     0x0000000000002820       0x51 /tmp/cccgqu3j.o
+ .debug_loc     0x0000000000002871       0xc2 /tmp/ccumaZO7.o
+ .debug_loc     0x0000000000002933      0x6ee /tmp/ccIolyRB.o
+ .debug_loc     0x0000000000003021      0x773 /tmp/cc2oK9rf.o
  .debug_loc     0x0000000000003794      0x2df /home/Sighthesia/.platformio/packages/toolchain-riscv32-esp/bin/../lib/gcc/riscv32-esp-elf/8.4.0/../../../../riscv32-esp-elf/lib/rv32imc/ilp32/libg_nano.a(lib_a-memcpy.o)
