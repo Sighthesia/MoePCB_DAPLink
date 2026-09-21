@@ -8,7 +8,15 @@
 前置：先跑一次 `sudo firmware/tools/enable_dap_access.sh`，否则 hidraw 节点
 权限是 root-only，会 PermissionError。
 
-CMSIS-DAP over HID：请求/响应都是 64 字节报告，走 EP1 OUT(0x01) / EP2 IN(0x82)。
+CMSIS-DAP over HID：64 字节 DAP 包走 EP1 OUT(0x01) / EP2 IN(0x82)。
+
+注意 Linux hidraw 写语义（血泪教训）：write 缓冲区首字节被内核当作
+Report ID。本设备报告描述符无编号报告，ID 恒为 0x00，所以每次必须写
+65 字节 = [0x00, 64B DAP包]，内核剥掉首字节后把 64B 发往设备。
+若直接写 64 字节且 DAP 命令号恰为 0x00（DAP_Info），首字节会被剥掉，
+设备看到错位命令（曾误判为固件吞零，实为脚本帧错误；libusb 纯中断
+传输已证明固件端协议完全正确）。读侧：设备发短包（实际响应长度），
+hidraw 直接返回实际字节，无前缀。
 """
 import argparse
 import os
@@ -49,41 +57,52 @@ class DapLink:
         os.close(self.fd)
 
     def cmd(self, req, timeout=1.5):
-        """发一条命令，返回 64 字节响应（超时返回 None）。"""
-        os.write(self.fd, bytes(req) + b"\x00" * (REPORT - len(req)))
+        """发一条 DAP 命令，返回响应字节（超时返回 None）。
+
+        hidraw 写固定 65 字节：[ReportID=0x00, 64B DAP包]。
+        """
+        if len(req) > REPORT:
+            raise ValueError(f"请求 {len(req)}B 超过 {REPORT}B")
+        os.write(self.fd, b"\x00" + bytes(req) + b"\x00" * (REPORT - len(req)))
         ready, _, _ = select.select([self.fd], [], [], timeout)
         if not ready:
             return None
         return os.read(self.fd, REPORT)
 
 
-# DAP_Info 查询项（DAP_ID_*）
+# DAP_Info 查询项：(DAP_ID_*, 名称)，命令号 ID_DAP_Info = 0x00
 INFO_ITEMS = [
-    (0x01, "Capabilities"),
+    (0x01, "Vendor"),
     (0x02, "Product"),
     (0x03, "Serial"),
     (0x04, "FW Version"),
-    (0xF0, "Packet Count"),
-    (0xF1, "Packet Size"),
+    (0xF0, "Capabilities"),
+    (0xFE, "Packet Count"),
+    (0xFF, "Packet Size"),
 ]
 
 
 def run_info(dap):
-    print("== DAP_Info ==")
+    print("== DAP_Info (命令 0x00) ==")
     ok = 0
     for info_id, name in INFO_ITEMS:
-        r = dap.cmd([0x04, info_id])
+        r = dap.cmd([0x00, info_id])
         if r is None:
             print(f"  {name:<14} 超时无响应")
             continue
-        if r[0] != 0x04:
+        if len(r) < 2 or r[0] != 0x00:
             print(f"  {name:<14} 响应异常: {r.hex()}")
             continue
         n = r[1]
         payload = r[2:2 + n]
-        if name in ("Packet Count", "Packet Size"):
-            val = int.from_bytes(payload[:2], "little") if n >= 2 else payload[0]
+        if name == "Packet Count":
+            print(f"  {name:<14} {payload[0] if payload else '?'}")
+        elif name == "Packet Size":
+            val = int.from_bytes(payload[:2], "little") if len(payload) >= 2 else "?"
             print(f"  {name:<14} {val}")
+        elif name == "Capabilities":
+            print(f"  {name:<14} 0x{payload.hex() if payload else '?'} "
+                  f"(bit0=SWD, bit1=JTAG, bit4=Atomic)")
         else:
             print(f"  {name:<14} {payload.decode('latin1')!r} ({n} 字节)")
         ok += 1
@@ -95,22 +114,25 @@ def run_swd(dap):
     """SWD 线序自检：只发线序不碰目标，验证 SWJ 层能跑。"""
     print("\n== SWD 线序自检 ==")
 
-    # DAP_SWJ_Sequence: 发 8 个 SWD 线时钟（JTAG->SWD 切换序列的一部分）
-    r = dap.cmd([0x12, 0x01, 0xFF])
-    print(f"  DAP_SWJ_Sequence(1 bit=0xFF) -> {(r.hex() if r else '超时')}")
+    # DAP_Connect(SWD)：期望回 02 01
+    r = dap.cmd([0x02, 0x01])
+    print(f"  DAP_Connect(SWD)           -> {(r.hex() if r else '超时')}")
 
-    # DAP_SWJ_Pins: 把 nRESET 拉低再拉高（bit7=1 低电平, value=0），再读回
-    r = dap.cmd([0x10, 0x00, 0x00, 0x00])   # Pin Output=0, Pin Select=0, Pin Wait=0
-    print(f"  DAP_SWJ_Pins(空闲)          -> {(r.hex() if r else '超时')}")
-
-    # DAP_TransferConfigure: 拿回读的重试次数与超时
-    r = dap.cmd([0x04, 0x05])              # 先看 Packet Size
-    r = dap.cmd([0x06, 0x00, 0x00, 0x64, 0x00, 0x00])
-    print(f"  DAP_TransferConfigure      -> {(r.hex() if r else '超时')}")
-
-    # DAP_SWJ_Clock: 设置 1MHz SWD 时钟
+    # DAP_SWJ_Clock: 设置 1MHz SWD 时钟，期望回 11 00
     r = dap.cmd([0x11] + list((1000000).to_bytes(4, "little")))
     print(f"  DAP_SWJ_Clock(1MHz)        -> {(r.hex() if r else '超时')}")
+
+    # DAP_SWJ_Sequence: 发序列，期望回 12 00
+    r = dap.cmd([0x12, 0x01, 0xFF])
+    print(f"  DAP_SWJ_Sequence           -> {(r.hex() if r else '超时')}")
+
+    # DAP_SWJ_Pins: 空闲读回引脚输入
+    r = dap.cmd([0x10, 0x00, 0x00, 0x00])
+    print(f"  DAP_SWJ_Pins(空闲)          -> {(r.hex() if r else '超时')}")
+
+    # DAP_Disconnect：期望回 03 00
+    r = dap.cmd([0x03])
+    print(f"  DAP_Disconnect             -> {(r.hex() if r else '超时')}")
 
 
 def main():
