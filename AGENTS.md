@@ -83,6 +83,8 @@ GCC 的 RISC-V 后端默认把 **≤8 字节的 `const` 数组**放进 `.sdata2`
 - 实机确认：`reimu_usb_dap_native.bin` 可枚举 VID `0x1A86`、PID `0x8019`，产品 `CH32V20x`，序列号 `0123456789`
 - `usb-dap-native-runtime` 复用该已验证镜像的 USBFS 驱动、描述符、端点 DMA 和 ISR；EP1 OUT 使用 4 槽请求环，主循环执行 `DAP_ExecuteCommand`，EP2 IN 受 busy 状态保护，并支持 HID `SET_REPORT`/`GET_REPORT`
 - **已定位并修复 `usb-dap-native-runtime` 无法枚举的根因**：不是 DAP 代码、镜像尺寸、RAM 布局或时钟源，而是 `.sdata2` 孤儿节把 `.data` 载地址挤成非 4 字节对齐，startup 的 `lw`/`sw` 拷贝对 flash 做非对齐访问，在 `csrw mtvec` 之前就陷入异常。详见上文「链接脚本陷阱」。修复后 17 个目标全部链接通过且 `.data` 载地址对齐；待上板复测 `usb-dap-native-runtime`
+- **实机确认（2026-09-21）**：`reimu_usb_dap_native_runtime.bin`（10240 字节，11 个 flash 扇区）烧录后**枚举成功**，VID/PID `0x1A86:0x8019`、产品 `CH32V20x`、序列号 `0123456789`，HID 接口 0 带 EP1 OUT(0x01)/EP2 IN(0x82) 两个 64 字节中断端点，与已验证的原生镜像身份一致。根因诊断得到闭环验证
+- **烧录注意事项**：`wchisp` 与 CH32V208 bootloader 的握手是「一次会话」制——每次 USB 复位后只能成功执行一个操作（probe/flash 都算）。若遇到 `Operation timed out`，需先用 pyusb 做 `libusb_reset_device()` 再**直接** flash（中间不要插 probe）。`50-wchisp.rules` 只给 `4348:55e0` 开了 0666，运行态的 `1a86:8019` 是 HID 类、hidraw 节点归 root，非 root 用户无法访问
 - 网表引脚已核对：USB PB6/PB7；QFN-68 的 SWD 输出为 U2.36=PB13、U2.38=PB15；U2.18=`DIR_O` 暂不驱动；BOOT 按键 U7/U9、WS2812 灯带 DI=U2.48
 - 未安装烧录工具（wchisp/wlink/probe-rs），首次烧录仍需用户手动操作
 
