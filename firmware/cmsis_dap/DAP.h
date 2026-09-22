@@ -328,8 +328,14 @@ extern void     DAP_Setup (void);
 #endif
 #if defined(__CC_ARM)
 __STATIC_FORCEINLINE void PIN_DELAY_SLOW (uint32_t delay) {
-  uint32_t count = delay;
-  while (--count);
+  /* Reimu: 'count' MUST be volatile. Plain 'while (--count);' has no
+   * observable side effects, so GCC (-Os/-O2) deletes the loop entirely,
+   * making every "slow" SWD speed run at GPIO max (~6.6 MHz here) with
+   * violated setup/hold times. Observed on riscv32-esp-elf-gcc 8.4.0. */
+  volatile uint32_t count = delay;
+  while (count-- > 0U) {
+    __NOP();
+  }
 }
 #else
 __STATIC_FORCEINLINE void PIN_DELAY_SLOW (uint32_t delay) {
