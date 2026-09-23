@@ -170,14 +170,14 @@ __STATIC_FORCEINLINE void PIN_SWDIO_OUT (uint32_t bit) {
 }
 
 __STATIC_FORCEINLINE void PIN_SWDIO_OUT_ENABLE (void) {
-  /* PB15: CFGHR MODE15=push-pull output (0x3), CNF15=00 */
+  /* PB15: open-drain output (MODE=0x3, CNF=01). */
   volatile uint32_t *cfgh = &SWDIO_GPIO->CFGHR;
   uint32_t shift = (SWDIO_PIN_NUM - 8U) * 4U;
-  *cfgh = (*cfgh & ~(0xFU << shift)) | (0x3U << shift);
+  *cfgh = (*cfgh & ~(0xFU << shift)) | (0x7U << shift);
 }
 
 __STATIC_FORCEINLINE void PIN_SWDIO_OUT_DISABLE (void) {
-  /* PB6: floating input, CNF=01 MODE=00 */
+  /* PB15: floating input, CNF=01 MODE=00. */
   volatile uint32_t *cfgh = &SWDIO_GPIO->CFGHR;
   uint32_t shift = (SWDIO_PIN_NUM - 8U) * 4U;
   *cfgh = (*cfgh & ~(0xFU << shift)) | (0x4U << shift);
