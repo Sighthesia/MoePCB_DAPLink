@@ -88,7 +88,7 @@ GCC 的 RISC-V 后端默认把 **≤8 字节的 `const` 数组**放进 `.sdata2`
 - **主机侧 hidraw 帧格式陷阱（曾误判为固件吞零）**：Linux 内核把 hidraw `write` 的首字节当 Report ID。本设备报告描述符无编号报告（ID 恒 0x00），主机每次必须写 65 字节 `[0x00, 64B DAP包]`，内核剥掉首字节后再发往设备；若直接写 64 字节且 DAP 命令号恰为 `0x00`（DAP_Info），首字节会被剥掉、设备看到错位命令（`[00,10,…]`→按 `SWJ_Pins` 回 `10a2`，`[00,F0]`→按无效命令回 `FF`）。libusb 纯中断传输（绕过 HID）已证明固件端协议完全正确（`[00,F0]`→`00 02 11 00`）。读侧设备发短包（实际响应长度），hidraw 直接返回实际字节。`firmware/tools/dap_probe.py` 已按 65 字节封装；pyOCD/OpenOCD 经 hidapi 自动处理，无需担心。
 - **SWD 实测进展（2026-09-22）**：`DAP_Info` 7/7、`Connect`/`SWJ_*` 全对；`DAP_SWD_Sequence` 帧为 `[1D, 序列数N, info, data…]`（漏 N 会执行垃圾序列卡死，已踩坑）。对 STM32F103 的 IDCODE 读数始终 `ACK=0b111`（三种序列×两种时钟×复位保持×BOOT0=1 锁死均静默）。DIO_O 对地短接回环使响应变为 `05 00 00`，证明 tristate 释放+采样链路正常，固件 SWD 引擎无问题；线缆电压跟随正常、目标已上电 → 怀疑目标芯片硬件故障，待换片验证。
 - pyOCD 认不出：产品字符串 `CH32V20x` 不含 `CMSIS-DAP`，且 `1a86:8019` 不在其已知列表（仅 `1a86:8011` WCH-Link）。改产品字符串需重烧录（用户按 BOOT 进 bootloader），待定；OpenOCD 按 VID:PID 直连不受影响。
-- 网表引脚已核对：USB PB6/PB7；QFN-68 的 SWD 输出为 U2.21=PA5（CLK_O）、U2.23=PA7（DIO_O）；目标复位未接出，U2.8=NRST 是主控复位；BOOT 按键 U7/U9、WS2812 灯带 DI=U2.36（左）/U2.16（右）
+- 网表引脚已核对：USB PB6/PB7；QFN-68 的 SWD 输出为 U2.21=PA5（CLK_O）、U2.23=PA7（DIO_O）；目标复位未接出，U2.8=NRST 是主控复位；BOOT 按键 U7/U9；WS2812 左路 DI=U2.36/PB13（5 颗），右路 DI=U2.16/PA2（7 颗）
 - 未安装烧录工具（wchisp/wlink/probe-rs），首次烧录仍需用户手动操作
 
 ## 架构参考

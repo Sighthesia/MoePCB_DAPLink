@@ -42,6 +42,7 @@ DAP_SOURCES := $(DAP_DIR)/daplink_main.c \
                $(DAP_DIR)/usb_hid_dap.c \
                $(DAP_DIR)/usb_desc.c \
                $(DAP_DIR)/ch32v20x_usbfs_device.c \
+               $(DAP_DIR)/ws2812.c \
                $(CMSIS_DIR)/DAP.c \
                $(CMSIS_DIR)/SW_DP.c \
                $(CMSIS_DIR)/JTAG_DP.c \
@@ -181,6 +182,7 @@ $(USB_DAP_ISOLATION_TARGET).bin: $(USB_DAP_ISOLATION_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
 USB_DAP_NATIVE_SOURCES := $(DAP_DIR)/usb_dap_native_main.c \
+                          $(DAP_DIR)/ws2812.c \
                           $(DAP_DIR)/usb_hid_probe_device.c \
                           $(DAP_DIR)/usb_hid_probe_desc.c \
                           $(CMSIS_DIR)/DAP.c \
@@ -204,6 +206,7 @@ $(USB_DAP_NATIVE_TARGET).bin: $(USB_DAP_NATIVE_TARGET).elf
 
 USB_DAP_NATIVE_RUNTIME_SOURCES := $(DAP_DIR)/usb_dap_native_runtime_main.c \
                                   $(DAP_DIR)/usb_dap_native_runtime.c \
+                                  $(DAP_DIR)/ws2812.c \
                                   $(DAP_DIR)/usb_hid_probe_device.c \
                                   $(DAP_DIR)/usb_hid_probe_desc.c \
                                   $(CMSIS_DIR)/DAP.c \

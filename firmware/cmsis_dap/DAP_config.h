@@ -6,12 +6,14 @@
  * Pin mapping (from Netlist_ReimuMoePCB_DAPLink_2026-09-23.txt):
  *   SWCLK = U2.21/PA5 (CLK_O, via R10)
  *   SWDIO = U2.23/PA7 (DIO_O, via R12)
+ *   WS2812 left/right data = U2.36/PB13 and U2.16/PA2
  *   Target nRESET is not connected; U2.8/NRST resets this MCU only.
  */
 #ifndef __DAP_CONFIG_H__
 #define __DAP_CONFIG_H__
 
 #include "ch32v20x.h"
+#include "ws2812.h"
 
 /* CMSIS-style inline macros (WCH core_riscv.h uses RV_STATIC_INLINE) */
 #ifndef __STATIC_INLINE
@@ -193,6 +195,7 @@ __STATIC_INLINE uint32_t TIMESTAMP_GET (void) { return 0U; }
 
 __STATIC_INLINE void DAP_SETUP (void) {
   PORT_SWD_SETUP();
+  WS2812_Init();
 }
 
 __STATIC_INLINE uint8_t RESET_TARGET (void) {
