@@ -6,8 +6,8 @@
  * Pin mapping (from Netlist_FS_2026-09-17.txt):
  *   SWCLK = U2.36 (CLK_O, via R10)
  *   SWDIO = U2.38 (DIO_O, via R12)
- *   DIR_O = U2.18 - external level shifter direction, intentionally not driven
- *   nRESET: not wired to target reset, software reset only
+ *   nRESET = PA8/U2.43 via R11 to U6.6 (target reset output)
+ *   DIR_O = U2.18/U6.11 - separate network, not used for target reset
  */
 #ifndef __DAP_CONFIG_H__
 #define __DAP_CONFIG_H__
@@ -63,6 +63,10 @@
 #define SWDIO_PIN               GPIO_Pin_15
 #define SWDIO_PIN_NUM           15U
 
+/* Target nRESET is routed to U6.6 through R11 (100 ohm). */
+#define RESET_GPIO              GPIOA
+#define RESET_PIN               GPIO_Pin_8
+
 __STATIC_INLINE uint8_t DAP_GetVendorString (char *str) {
   (void)str; return 0U;
 }
@@ -93,7 +97,8 @@ __STATIC_INLINE uint8_t DAP_GetProductFirmwareVersionString (char *str) {
 __STATIC_INLINE void PORT_SWD_SETUP (void) {
   GPIO_InitTypeDef g = {0};
 
-  RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOB | RCC_APB2Periph_AFIO, ENABLE);
+  RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA | RCC_APB2Periph_GPIOB |
+                         RCC_APB2Periph_AFIO, ENABLE);
   GPIO_ResetBits(SWCLK_GPIO, SWCLK_PIN);
   g.GPIO_Pin   = SWCLK_PIN;
   g.GPIO_Speed = GPIO_Speed_50MHz;
@@ -104,6 +109,13 @@ __STATIC_INLINE void PORT_SWD_SETUP (void) {
   g.GPIO_Pin  = SWDIO_PIN;
   g.GPIO_Mode = GPIO_Mode_Out_OD;
   GPIO_Init(SWDIO_GPIO, &g);
+
+  GPIO_SetBits(RESET_GPIO, RESET_PIN);
+  GPIO_InitTypeDef reset = {0};
+  reset.GPIO_Pin = RESET_PIN;
+  reset.GPIO_Speed = GPIO_Speed_50MHz;
+  reset.GPIO_Mode = GPIO_Mode_Out_OD;
+  GPIO_Init(RESET_GPIO, &reset);
 }
 
 __STATIC_INLINE void PORT_JTAG_SETUP (void) {}
@@ -115,6 +127,9 @@ __STATIC_INLINE void PORT_OFF (void) {
   g.GPIO_Speed = GPIO_Speed_2MHz;
   g.GPIO_Mode  = GPIO_Mode_IN_FLOATING;
   GPIO_Init(SWCLK_GPIO, &g);
+
+  g.GPIO_Pin = RESET_PIN;
+  GPIO_Init(RESET_GPIO, &g);
 }
 
 /* --- SWCLK/TCK ----------------------------------------------------------- */
@@ -170,8 +185,17 @@ __STATIC_FORCEINLINE void PIN_SWDIO_OUT_DISABLE (void) {
 
 /* --- nRESET -------------------------------------------------------------- */
 
-__STATIC_FORCEINLINE uint32_t PIN_nRESET_IN (void) { (void)0; return 1U; }
-__STATIC_FORCEINLINE void PIN_nRESET_OUT (uint32_t bit) { (void)bit; }
+__STATIC_FORCEINLINE uint32_t PIN_nRESET_IN (void) {
+  return (RESET_GPIO->INDR & RESET_PIN) ? 1U : 0U;
+}
+
+__STATIC_FORCEINLINE void PIN_nRESET_OUT (uint32_t bit) {
+  if (bit) {
+    GPIO_SetBits(RESET_GPIO, RESET_PIN);
+  } else {
+    GPIO_ResetBits(RESET_GPIO, RESET_PIN);
+  }
+}
 
 __STATIC_FORCEINLINE uint32_t PIN_TDI_IN (void) { return 0U; }
 __STATIC_FORCEINLINE void PIN_TDI_OUT (uint32_t bit) { (void)bit; }
@@ -195,7 +219,12 @@ __STATIC_INLINE void DAP_SETUP (void) {
 }
 
 __STATIC_INLINE uint8_t RESET_TARGET (void) {
-  return 0U;
+  PIN_nRESET_OUT(0U);
+  for (volatile uint32_t delay = 0U; delay < 96000U; ++delay) {
+    __NOP();
+  }
+  PIN_nRESET_OUT(1U);
+  return 1U;
 }
 
 #endif /* __DAP_CONFIG_H__ */
