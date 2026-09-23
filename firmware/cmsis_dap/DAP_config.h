@@ -3,11 +3,10 @@
  * Based on ARM CMSIS_5 CMSIS/DAP/Firmware/Config/DAP_config.h (Apache-2.0)
  * https://github.com/ARM-software/CMSIS_5
  *
- * Pin mapping (from Netlist_FS_2026-09-17.txt):
- *   SWCLK = U2.36 (CLK_O, via R10)
- *   SWDIO = U2.38 (DIO_O, via R12)
- *   nRESET = PA8/U2.43 via R11 to U6.6 (target reset output)
- *   DIR_O = U2.18/U6.11 - separate network, not used for target reset
+ * Pin mapping (from Netlist_ReimuMoePCB_DAPLink_2026-09-23.txt):
+ *   SWCLK = U2.21/PA5 (CLK_O, via R10)
+ *   SWDIO = U2.23/PA7 (DIO_O, via R12)
+ *   Target nRESET is not connected; U2.8/NRST resets this MCU only.
  */
 #ifndef __DAP_CONFIG_H__
 #define __DAP_CONFIG_H__
@@ -54,18 +53,14 @@
 
 /* --- GPIO helpers ------------------------------------------------------- */
 
-/* SWCLK on U2.36 = PB13 (CH32V208WBU6 QFN68 pinout) */
-#define SWCLK_GPIO              GPIOB
-#define SWCLK_PIN               GPIO_Pin_13
+/* SWCLK on U2.21 = PA5 (CH32V208WBU6 QFN68 pinout) */
+#define SWCLK_GPIO              GPIOA
+#define SWCLK_PIN               GPIO_Pin_5
 
-/* SWDIO on U2.38 = PB15 (CH32V208WBU6 QFN68 pinout) */
-#define SWDIO_GPIO              GPIOB
-#define SWDIO_PIN               GPIO_Pin_15
-#define SWDIO_PIN_NUM           15U
-
-/* Target nRESET is routed to U6.6 through R11 (100 ohm). */
-#define RESET_GPIO              GPIOA
-#define RESET_PIN               GPIO_Pin_8
+/* SWDIO on U2.23 = PA7 (CH32V208WBU6 QFN68 pinout) */
+#define SWDIO_GPIO              GPIOA
+#define SWDIO_PIN               GPIO_Pin_7
+#define SWDIO_PIN_NUM           7U
 
 __STATIC_INLINE uint8_t DAP_GetVendorString (char *str) {
   (void)str; return 0U;
@@ -97,8 +92,7 @@ __STATIC_INLINE uint8_t DAP_GetProductFirmwareVersionString (char *str) {
 __STATIC_INLINE void PORT_SWD_SETUP (void) {
   GPIO_InitTypeDef g = {0};
 
-  RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA | RCC_APB2Periph_GPIOB |
-                         RCC_APB2Periph_AFIO, ENABLE);
+  RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA | RCC_APB2Periph_AFIO, ENABLE);
   GPIO_ResetBits(SWCLK_GPIO, SWCLK_PIN);
   g.GPIO_Pin   = SWCLK_PIN;
   g.GPIO_Speed = GPIO_Speed_50MHz;
@@ -110,12 +104,6 @@ __STATIC_INLINE void PORT_SWD_SETUP (void) {
   g.GPIO_Mode = GPIO_Mode_Out_OD;
   GPIO_Init(SWDIO_GPIO, &g);
 
-  GPIO_SetBits(RESET_GPIO, RESET_PIN);
-  GPIO_InitTypeDef reset = {0};
-  reset.GPIO_Pin = RESET_PIN;
-  reset.GPIO_Speed = GPIO_Speed_50MHz;
-  reset.GPIO_Mode = GPIO_Mode_Out_OD;
-  GPIO_Init(RESET_GPIO, &reset);
 }
 
 __STATIC_INLINE void PORT_JTAG_SETUP (void) {}
@@ -128,8 +116,6 @@ __STATIC_INLINE void PORT_OFF (void) {
   g.GPIO_Mode  = GPIO_Mode_IN_FLOATING;
   GPIO_Init(SWCLK_GPIO, &g);
 
-  g.GPIO_Pin = RESET_PIN;
-  GPIO_Init(RESET_GPIO, &g);
 }
 
 /* --- SWCLK/TCK ----------------------------------------------------------- */
@@ -170,32 +156,23 @@ __STATIC_FORCEINLINE void PIN_SWDIO_OUT (uint32_t bit) {
 }
 
 __STATIC_FORCEINLINE void PIN_SWDIO_OUT_ENABLE (void) {
-  /* PB15: open-drain output (MODE=0x3, CNF=01). */
-  volatile uint32_t *cfgh = &SWDIO_GPIO->CFGHR;
-  uint32_t shift = (SWDIO_PIN_NUM - 8U) * 4U;
-  *cfgh = (*cfgh & ~(0xFU << shift)) | (0x7U << shift);
+  /* Open-drain output (MODE=0x3, CNF=01). */
+  volatile uint32_t *cfg = &SWDIO_GPIO->CFGLR;
+  uint32_t shift = SWDIO_PIN_NUM * 4U;
+  *cfg = (*cfg & ~(0xFU << shift)) | (0x7U << shift);
 }
 
 __STATIC_FORCEINLINE void PIN_SWDIO_OUT_DISABLE (void) {
-  /* PB15: floating input, CNF=01 MODE=00. */
-  volatile uint32_t *cfgh = &SWDIO_GPIO->CFGHR;
-  uint32_t shift = (SWDIO_PIN_NUM - 8U) * 4U;
-  *cfgh = (*cfgh & ~(0xFU << shift)) | (0x4U << shift);
+  /* Floating input, CNF=01 MODE=00. */
+  volatile uint32_t *cfg = &SWDIO_GPIO->CFGLR;
+  uint32_t shift = SWDIO_PIN_NUM * 4U;
+  *cfg = (*cfg & ~(0xFU << shift)) | (0x4U << shift);
 }
 
 /* --- nRESET -------------------------------------------------------------- */
 
-__STATIC_FORCEINLINE uint32_t PIN_nRESET_IN (void) {
-  return (RESET_GPIO->INDR & RESET_PIN) ? 1U : 0U;
-}
-
-__STATIC_FORCEINLINE void PIN_nRESET_OUT (uint32_t bit) {
-  if (bit) {
-    GPIO_SetBits(RESET_GPIO, RESET_PIN);
-  } else {
-    GPIO_ResetBits(RESET_GPIO, RESET_PIN);
-  }
-}
+__STATIC_FORCEINLINE uint32_t PIN_nRESET_IN (void) { return 1U; }
+__STATIC_FORCEINLINE void PIN_nRESET_OUT (uint32_t bit) { (void)bit; }
 
 __STATIC_FORCEINLINE uint32_t PIN_TDI_IN (void) { return 0U; }
 __STATIC_FORCEINLINE void PIN_TDI_OUT (uint32_t bit) { (void)bit; }
@@ -219,12 +196,7 @@ __STATIC_INLINE void DAP_SETUP (void) {
 }
 
 __STATIC_INLINE uint8_t RESET_TARGET (void) {
-  PIN_nRESET_OUT(0U);
-  for (volatile uint32_t delay = 0U; delay < 96000U; ++delay) {
-    __NOP();
-  }
-  PIN_nRESET_OUT(1U);
-  return 1U;
+  return 0U;
 }
 
 #endif /* __DAP_CONFIG_H__ */
