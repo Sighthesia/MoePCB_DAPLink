@@ -48,10 +48,6 @@ static void ws2812_send_byte(GPIO_TypeDef *gpio, uint16_t pin, uint8_t value)
 static void ws2812_send(GPIO_TypeDef *gpio, uint16_t pin,
                         const WS2812_Color *pixels, uint8_t count)
 {
-    uint32_t interrupt_state;
-
-    __asm__ volatile ("csrr %0, mstatus" : "=r" (interrupt_state) : : "memory");
-    __asm__ volatile ("csrci mstatus, 8" : : : "memory");
     for (uint8_t i = 0U; i < count; ++i) {
         ws2812_send_byte(gpio, pin, pixels[i].green);
         ws2812_send_byte(gpio, pin, pixels[i].red);
@@ -61,9 +57,6 @@ static void ws2812_send(GPIO_TypeDef *gpio, uint16_t pin,
     gpio->BCR = pin;
     for (volatile uint32_t i = 0U; i < 12000U; ++i) {
         __NOP();
-    }
-    if ((interrupt_state & 8U) != 0U) {
-        __asm__ volatile ("csrsi mstatus, 8" : : : "memory");
     }
 }
 

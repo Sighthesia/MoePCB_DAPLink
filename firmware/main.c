@@ -1,6 +1,5 @@
 #include "ch32v20x.h"
 #include "ws2812.h"
-
 static void Delay250Ms(void)
 {
     SysTick->CTLR = 0;
