@@ -51,6 +51,7 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<toolchain-prefix> usb
 - USB：PB6=D-、PB7=D+，不是 PA11/PA12。
 - SWD 输出：`CLK_O`=PA5/U2.21，经 R10；`DIO_O`=PA7/U2.23，经 R12。目标复位未连接，`U2.8/NRST` 只复位探针主控。
 - H1 测量点：H1.7=CLK_O、H1.9=DIO_O、H1.5=GND。
+- 待记录的 MoePCB 风格触摸输入：裙子=PC3、饰品=PC2、胸部=PC4、头部=PC5；当前待机光效固件暂不初始化、读取或响应这些引脚。
 - 目标 ARM 芯片不使用 WCH RISC-V 调试协议。
 - 通过 USB ISP 烧录时让芯片进入 `4348:55e0` bootloader；`wchisp` 每次 USB 会话只执行一个操作，已进入 bootloader 后直接 `wchisp -u flash firmware/build/reimu_usb_dap_native_runtime.bin`，不要先执行 `probe`。
 
