@@ -50,6 +50,8 @@ static volatile uint16_t      dap_rt_ctrl_resp_len;
 static volatile uint32_t      dap_rt_req_dropped;
 static volatile uint32_t      dap_rt_resp_dropped;
 static volatile uint32_t      dap_rt_ctrl_dropped;
+static volatile uint32_t      dap_rt_generation;
+static volatile uint8_t       dap_rt_reset_pending;
 
 /* ---- single-producer/single-consumer ring buffer ------------------------ */
 
@@ -93,6 +95,17 @@ static uint8_t dap_rt_ring_pop(dap_rt_ring_t *r, uint8_t *out, uint16_t *len)
 
 uint8_t USB_HID_Probe_OnEp1Out(const uint8_t *buf, uint16_t len)
 {
+    if (dap_rt_reset_pending)
+    {
+        return 1;
+    }
+    if (len != 0U && buf[0] == ID_DAP_TransferAbort)
+    {
+        /* CMSIS-DAP defines this as an out-of-band command. It must reach the
+         * active SWD loop immediately instead of waiting behind the ring. */
+        DAP_TransferAbort = 1U;
+        return 1;
+    }
     if (dap_rt_ring_push(&dap_rt_req, buf, len) == 0)
     {
         dap_rt_req_dropped++; /* queue full: drop, EP1 is re-armed regardless */
@@ -100,8 +113,28 @@ uint8_t USB_HID_Probe_OnEp1Out(const uint8_t *buf, uint16_t len)
     return 1; /* report consumed in place, driver re-arms EP1 at buffer start */
 }
 
+void USB_HID_Probe_OnBusReset(void)
+{
+    /* The hook runs from USBFS_IRQHandler. Only publish small scalar state
+     * here; the main loop owns the ring memory and performs the cleanup. */
+    DAP_TransferAbort = 1U;
+    dap_rt_generation++;
+    dap_rt_reset_pending = 1U;
+}
+
 void USB_HID_Probe_OnSetupReport(const uint8_t *buf, uint16_t len)
 {
+    if (dap_rt_reset_pending)
+    {
+        return;
+    }
+    if (len != 0U && buf[0] == ID_DAP_TransferAbort)
+    {
+        DAP_TransferAbort = 1U;
+        dap_rt_ctrl_resp_len = 0;
+        return;
+    }
+
     /* Keep the single control slot stable until the main loop copies it. */
     if (dap_rt_ctrl_req_ready)
     {
@@ -168,11 +201,40 @@ void DAP_Native_Runtime_Service(void)
     uint32_t ret;
     uint16_t out_len;
     uint8_t  ctrl_req[DAP_PACKET_SIZE];
+    uint32_t generation;
+
+    if (!USBFS_DevEnumStatus)
+    {
+        return;
+    }
+
+    if (dap_rt_reset_pending)
+    {
+        uint32_t reset_generation = dap_rt_generation;
+
+        /* Hooks reject new reports while this flag is set, so resetting the
+         * scalar queue state cannot race an ISR producer. Data bytes need not
+         * be cleared because head/tail and the length flags make them stale. */
+        dap_rt_req.head = 0U;
+        dap_rt_req.tail = 0U;
+        dap_rt_resp.head = 0U;
+        dap_rt_resp.tail = 0U;
+        dap_rt_ctrl_req_len = 0;
+        dap_rt_ctrl_req_ready = 0;
+        dap_rt_ctrl_resp_len = 0;
+
+        if (reset_generation == dap_rt_generation)
+        {
+            dap_rt_reset_pending = 0U;
+        }
+        return;
+    }
 
     /* Control SET_REPORT request first, since the matching GET_REPORT usually
      * follows immediately and reads the control response slot. */
     if (dap_rt_ctrl_req_ready)
     {
+        generation = dap_rt_generation;
         uint8_t rlen = dap_rt_ctrl_req_len;
         if (rlen > DAP_PACKET_SIZE)
         {
@@ -187,20 +249,25 @@ void DAP_Native_Runtime_Service(void)
         {
             out_len = DAP_PACKET_SIZE;
         }
-        DAP_RT_BARRIER();
-        dap_rt_ctrl_resp_len = out_len;
+        if (generation == dap_rt_generation && USBFS_DevEnumStatus)
+        {
+            DAP_RT_BARRIER();
+            dap_rt_ctrl_resp_len = out_len;
+        }
     }
 
     /* Interrupt EP1 OUT requests. */
     if (dap_rt_ring_pop(&dap_rt_req, req, &len))
     {
+        generation = dap_rt_generation;
         ret = DAP_ExecuteCommand(req, resp);
         out_len = (uint16_t)(ret & 0xFFFFU);
         if (out_len > DAP_PACKET_SIZE)
         {
             out_len = DAP_PACKET_SIZE;
         }
-        if (dap_rt_ring_push(&dap_rt_resp, resp, out_len) == 0)
+        if (generation == dap_rt_generation && USBFS_DevEnumStatus &&
+            dap_rt_ring_push(&dap_rt_resp, resp, out_len) == 0)
         {
             dap_rt_resp_dropped++;
         }

@@ -26,6 +26,15 @@ void DAP_HID_SetReport(const uint8_t *buf, uint16_t len)
     memcpy(dap_ctrl_report, buf, len);
     dap_ctrl_report_len = len;
 
+    if (len != 0U && buf[0] == ID_DAP_TransferAbort)
+    {
+        /* TransferAbort is asynchronous and must not wait behind a command
+         * currently running from the main loop. */
+        DAP_TransferAbort = 1U;
+        dap_ctrl_report_len = 0;
+        return;
+    }
+
     /* treat Set_Report as a DAP command: run it and stash response for
      * the following Get_Report (OpenOCD compatible control-transfer mode) */
     DAP_ExecuteCommand(buf, dap_ctrl_report);
@@ -46,6 +55,7 @@ uint16_t DAP_HID_GetReport(uint8_t *buf, uint16_t max_len)
 void DAP_HID_Service(void)
 {
     if (!DAP_HID_RxReady) return;
+    if (USBFS_Endp_Busy[DEF_UEP2]) return;
 
     uint16_t len = DAP_HID_RxLen;
     DAP_HID_RxReady = 0;

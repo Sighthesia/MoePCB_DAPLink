@@ -109,6 +109,14 @@ int main(void)
         }
 #endif
 #else
+        if (!USBFS_DevEnumStatus)
+        {
+            /* A bus reset clears the USB configuration. The next
+             * SET_CONFIGURATION must run DAP_Setup() again. */
+            dap_started = 0;
+            continue;
+        }
+
         /* Configure the SWD pins only after the host has configured the device,
          * keeping the verified USB enumeration timing untouched. */
         if (!dap_started && USBFS_DevEnumStatus)

@@ -12,6 +12,7 @@
 
 #include "ch32v20x_usbfs_device.h"
 #include "usb_hid_dap.h"
+#include "DAP.h"
 /*******************************************************************************/
 /* Variable Definition */
 
@@ -52,14 +53,78 @@ volatile uint16_t DAP_HID_RxLen = 0;
 /* Function declarations */
 /* The PlatformIO RISC-V GCC does not implement WCH's interrupt attribute.
  * Keep the vector entry as a naked wrapper so the CH32 interrupt frame is
- * returned with MRET instead of the normal RET used by C functions. */
+ * returned with MRET instead of the normal RET used by C functions.  The
+ * wrapper also preserves every non-zero GPR touched by the C handler; unlike
+ * a normal call, an interrupt may preempt code that owns caller-saved regs. */
 void USBFS_IRQHandler_C(void);
 void USBFS_IRQHandler(void) __attribute__((naked));
 
 void USBFS_IRQHandler(void)
 {
     __asm volatile(
+        "addi sp, sp, -128\n"
+        "sw x1,   0(sp)\n"
+        "sw x3,   4(sp)\n"
+        "sw x4,   8(sp)\n"
+        "sw x5,  12(sp)\n"
+        "sw x6,  16(sp)\n"
+        "sw x7,  20(sp)\n"
+        "sw x8,  24(sp)\n"
+        "sw x9,  28(sp)\n"
+        "sw x10, 32(sp)\n"
+        "sw x11, 36(sp)\n"
+        "sw x12, 40(sp)\n"
+        "sw x13, 44(sp)\n"
+        "sw x14, 48(sp)\n"
+        "sw x15, 52(sp)\n"
+        "sw x16, 56(sp)\n"
+        "sw x17, 60(sp)\n"
+        "sw x18, 64(sp)\n"
+        "sw x19, 68(sp)\n"
+        "sw x20, 72(sp)\n"
+        "sw x21, 76(sp)\n"
+        "sw x22, 80(sp)\n"
+        "sw x23, 84(sp)\n"
+        "sw x24, 88(sp)\n"
+        "sw x25, 92(sp)\n"
+        "sw x26, 96(sp)\n"
+        "sw x27,100(sp)\n"
+        "sw x28,104(sp)\n"
+        "sw x29,108(sp)\n"
+        "sw x30,112(sp)\n"
+        "sw x31,116(sp)\n"
         "call USBFS_IRQHandler_C\n"
+        "lw x1,   0(sp)\n"
+        "lw x3,   4(sp)\n"
+        "lw x4,   8(sp)\n"
+        "lw x5,  12(sp)\n"
+        "lw x6,  16(sp)\n"
+        "lw x7,  20(sp)\n"
+        "lw x8,  24(sp)\n"
+        "lw x9,  28(sp)\n"
+        "lw x10, 32(sp)\n"
+        "lw x11, 36(sp)\n"
+        "lw x12, 40(sp)\n"
+        "lw x13, 44(sp)\n"
+        "lw x14, 48(sp)\n"
+        "lw x15, 52(sp)\n"
+        "lw x16, 56(sp)\n"
+        "lw x17, 60(sp)\n"
+        "lw x18, 64(sp)\n"
+        "lw x19, 68(sp)\n"
+        "lw x20, 72(sp)\n"
+        "lw x21, 76(sp)\n"
+        "lw x22, 80(sp)\n"
+        "lw x23, 84(sp)\n"
+        "lw x24, 88(sp)\n"
+        "lw x25, 92(sp)\n"
+        "lw x26, 96(sp)\n"
+        "lw x27,100(sp)\n"
+        "lw x28,104(sp)\n"
+        "lw x29,108(sp)\n"
+        "lw x30,112(sp)\n"
+        "lw x31,116(sp)\n"
+        "addi sp, sp, 128\n"
         "mret\n"
     );
 }
@@ -372,7 +437,9 @@ void USBFS_IRQHandler_C( void )
                                         switch( USBFS_SetupReqCode )
                                         {
                                             case HID_SET_REPORT:
-                                                DAP_HID_SetReport(USBFS_EP0_Buf, DEF_USBD_UEP0_SIZE);
+                                                DAP_HID_SetReport(USBFS_EP0_Buf,
+                                                                  (USBFS_SetupReqLen > DEF_USBD_UEP0_SIZE) ?
+                                                                  DEF_USBD_UEP0_SIZE : USBFS_SetupReqLen);
                                                 USBFSD->UEP0_TX_CTRL = USBFS_UEP_T_TOG | USBFS_UEP_T_RES_NAK;
                                                 break;
                                             default:
@@ -396,8 +463,17 @@ void USBFS_IRQHandler_C( void )
                             /* Write In Buffer */
                             USBFSD->UEP1_RX_CTRL ^= USBFS_UEP_R_TOG;
                             DAP_HID_RxLen = USBFSD->RX_LEN;
-                            DAP_HID_RxReady = 1;
-                            USBFSD->UEP1_RX_CTRL = (USBFSD->UEP1_RX_CTRL & ~USBFS_UEP_R_RES_MASK) | USBFS_UEP_R_RES_NAK;
+                            if (DAP_HID_RxLen != 0U && USBFS_EP1_Buf[0] == ID_DAP_TransferAbort)
+                            {
+                                DAP_TransferAbort = 1U;
+                                DAP_HID_RxReady = 0;
+                                USBFSD->UEP1_RX_CTRL = (USBFSD->UEP1_RX_CTRL & ~USBFS_UEP_R_RES_MASK) | USBFS_UEP_R_RES_ACK;
+                            }
+                            else
+                            {
+                                DAP_HID_RxReady = 1;
+                                USBFSD->UEP1_RX_CTRL = (USBFSD->UEP1_RX_CTRL & ~USBFS_UEP_R_RES_MASK) | USBFS_UEP_R_RES_NAK;
+                            }
                         }
                         break;
                     default:

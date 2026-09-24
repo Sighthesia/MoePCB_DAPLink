@@ -66,6 +66,10 @@ __attribute__((weak)) uint16_t USB_HID_Probe_OnGetReport(uint8_t *buf, uint16_t 
     return 0;
 }
 
+__attribute__((weak)) void USB_HID_Probe_OnBusReset(void)
+{
+}
+
 /******************************************************************************/
 /* Function declarations */
 void USBFS_IRQHandler_C(void);
@@ -74,7 +78,69 @@ void USBFS_IRQHandler(void) __attribute__((naked));
 void USBFS_IRQHandler(void)
 {
     __asm volatile(
+        "addi sp, sp, -128\n"
+        "sw x1,   0(sp)\n"
+        "sw x3,   4(sp)\n"
+        "sw x4,   8(sp)\n"
+        "sw x5,  12(sp)\n"
+        "sw x6,  16(sp)\n"
+        "sw x7,  20(sp)\n"
+        "sw x8,  24(sp)\n"
+        "sw x9,  28(sp)\n"
+        "sw x10, 32(sp)\n"
+        "sw x11, 36(sp)\n"
+        "sw x12, 40(sp)\n"
+        "sw x13, 44(sp)\n"
+        "sw x14, 48(sp)\n"
+        "sw x15, 52(sp)\n"
+        "sw x16, 56(sp)\n"
+        "sw x17, 60(sp)\n"
+        "sw x18, 64(sp)\n"
+        "sw x19, 68(sp)\n"
+        "sw x20, 72(sp)\n"
+        "sw x21, 76(sp)\n"
+        "sw x22, 80(sp)\n"
+        "sw x23, 84(sp)\n"
+        "sw x24, 88(sp)\n"
+        "sw x25, 92(sp)\n"
+        "sw x26, 96(sp)\n"
+        "sw x27,100(sp)\n"
+        "sw x28,104(sp)\n"
+        "sw x29,108(sp)\n"
+        "sw x30,112(sp)\n"
+        "sw x31,116(sp)\n"
         "call USBFS_IRQHandler_C\n"
+        "lw x1,   0(sp)\n"
+        "lw x3,   4(sp)\n"
+        "lw x4,   8(sp)\n"
+        "lw x5,  12(sp)\n"
+        "lw x6,  16(sp)\n"
+        "lw x7,  20(sp)\n"
+        "lw x8,  24(sp)\n"
+        "lw x9,  28(sp)\n"
+        "lw x10, 32(sp)\n"
+        "lw x11, 36(sp)\n"
+        "lw x12, 40(sp)\n"
+        "lw x13, 44(sp)\n"
+        "lw x14, 48(sp)\n"
+        "lw x15, 52(sp)\n"
+        "lw x16, 56(sp)\n"
+        "lw x17, 60(sp)\n"
+        "lw x18, 64(sp)\n"
+        "lw x19, 68(sp)\n"
+        "lw x20, 72(sp)\n"
+        "lw x21, 76(sp)\n"
+        "lw x22, 80(sp)\n"
+        "lw x23, 84(sp)\n"
+        "lw x24, 88(sp)\n"
+        "lw x25, 92(sp)\n"
+        "lw x26, 96(sp)\n"
+        "lw x27,100(sp)\n"
+        "lw x28,104(sp)\n"
+        "lw x29,108(sp)\n"
+        "lw x30,112(sp)\n"
+        "lw x31,116(sp)\n"
+        "addi sp, sp, 128\n"
         "mret\n"
     );
 }
@@ -862,6 +928,7 @@ void USBFS_IRQHandler_C( void )
 
         USBFSD->DEV_ADDR = 0;
         USBFS_Device_Endp_Init( );
+        USB_HID_Probe_OnBusReset();
         USBFSD->INT_FG = USBFS_UIF_BUS_RST;
     }
     else if( intflag & USBFS_UIF_SUSPEND )

@@ -103,7 +103,7 @@ __STATIC_INLINE void PORT_SWD_SETUP (void) {
 
   GPIO_SetBits(SWDIO_GPIO, SWDIO_PIN);
   g.GPIO_Pin  = SWDIO_PIN;
-  g.GPIO_Mode = GPIO_Mode_Out_OD;
+  g.GPIO_Mode = GPIO_Mode_Out_PP;
   GPIO_Init(SWDIO_GPIO, &g);
 
 }
@@ -158,17 +158,18 @@ __STATIC_FORCEINLINE void PIN_SWDIO_OUT (uint32_t bit) {
 }
 
 __STATIC_FORCEINLINE void PIN_SWDIO_OUT_ENABLE (void) {
-  /* Open-drain output (MODE=0x3, CNF=01). */
+  /* Push-pull output (50 MHz). Direction is released before target ACK/data. */
   volatile uint32_t *cfg = &SWDIO_GPIO->CFGLR;
   uint32_t shift = SWDIO_PIN_NUM * 4U;
-  *cfg = (*cfg & ~(0xFU << shift)) | (0x7U << shift);
+  *cfg = (*cfg & ~(0xFU << shift)) | (0x3U << shift);
 }
 
 __STATIC_FORCEINLINE void PIN_SWDIO_OUT_DISABLE (void) {
-  /* Floating input, CNF=01 MODE=00. */
+  /* Input pull-up, CNF=10 MODE=00. The target may still pull SWDIO low. */
+  SWDIO_GPIO->BSHR = SWDIO_PIN;
   volatile uint32_t *cfg = &SWDIO_GPIO->CFGLR;
   uint32_t shift = SWDIO_PIN_NUM * 4U;
-  *cfg = (*cfg & ~(0xFU << shift)) | (0x4U << shift);
+  *cfg = (*cfg & ~(0xFU << shift)) | (0x8U << shift);
 }
 
 /* --- nRESET -------------------------------------------------------------- */

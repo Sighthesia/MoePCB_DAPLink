@@ -120,6 +120,7 @@ extern void USBFS_Send_Resume(void);
 extern uint8_t  USB_HID_Probe_OnEp1Out(const uint8_t *buf, uint16_t len);
 extern void     USB_HID_Probe_OnSetupReport(const uint8_t *buf, uint16_t len);
 extern uint16_t USB_HID_Probe_OnGetReport(uint8_t *buf, uint16_t max_len);
+extern void     USB_HID_Probe_OnBusReset(void);
 
 #ifdef __cplusplus
 }
