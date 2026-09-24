@@ -34,7 +34,7 @@ CPPFLAGS := -DCH32V20x_D8W -I. -I$(DAP_DIR) -I$(CMSIS_DIR) -I$(DEBUG) -I$(SRC)/P
 CFLAGS := -march=rv32imac -mabi=ilp32 -std=gnu99 -Os -g3 -ffreestanding -fno-common -ffunction-sections -fdata-sections -Wall -Wextra -Werror
 DAP_CFLAGS := $(filter-out -Werror,$(CFLAGS)) -Wno-unused-parameter -Wno-attributes
 LDFLAGS := -march=rv32imac -mabi=ilp32 -nostdlib -TLink.ld -Wl,--gc-sections,-Map=$(TARGET).map
-SOURCES := main.c $(EXAMPLE)/system_ch32v20x.c $(SRC)/Peripheral/src/ch32v20x_gpio.c $(SRC)/Peripheral/src/ch32v20x_rcc.c
+SOURCES := main.c $(DAP_DIR)/ws2812.c $(EXAMPLE)/system_ch32v20x.c $(SRC)/Peripheral/src/ch32v20x_gpio.c $(SRC)/Peripheral/src/ch32v20x_rcc.c
 STARTUP := $(SRC)/Startup/startup_ch32v20x_D8W.S
 HEADERS := ch32v20x_conf.h $(wildcard $(SRC)/Peripheral/inc/*.h $(SRC)/Core/*.h $(EXAMPLE)/*.h)
 

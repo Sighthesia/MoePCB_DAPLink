@@ -1,4 +1,5 @@
 #include "ch32v20x.h"
+#include "ws2812.h"
 
 static void Delay250Ms(void)
 {
@@ -15,21 +16,42 @@ static void Delay250Ms(void)
 
 int main(void)
 {
-    GPIO_InitTypeDef gpio = {0};
+    static const uint8_t colors[][3] = {
+        {255U, 0U, 0U},
+        {0U, 255U, 0U},
+        {0U, 0U, 255U}
+    };
+    WS2812_Strip strip = WS2812_STRIP_LEFT;
+    uint8_t pixel = 0U;
+    uint8_t color = 0U;
 
     SystemCoreClockUpdate();
-    RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA, ENABLE);
-    GPIO_ResetBits(GPIOA, GPIO_Pin_0);
-    gpio.GPIO_Pin = GPIO_Pin_0;
-    gpio.GPIO_Speed = GPIO_Speed_2MHz;
-    gpio.GPIO_Mode = GPIO_Mode_Out_PP;
-    GPIO_Init(GPIOA, &gpio);
+    WS2812_Init();
+    WS2812_Clear(WS2812_STRIP_LEFT);
+    WS2812_Clear(WS2812_STRIP_RIGHT);
+    WS2812_ShowAll();
 
     while(1)
     {
-        GPIO_SetBits(GPIOA, GPIO_Pin_0);
+        WS2812_Clear(WS2812_STRIP_LEFT);
+        WS2812_Clear(WS2812_STRIP_RIGHT);
+        WS2812_SetPixel(strip, pixel,
+                        colors[color][0], colors[color][1], colors[color][2]);
+        WS2812_ShowAll();
         Delay250Ms();
-        GPIO_ResetBits(GPIOA, GPIO_Pin_0);
-        Delay250Ms();
+
+        ++color;
+        if (color >= (uint8_t)(sizeof(colors) / sizeof(colors[0])))
+        {
+            color = 0U;
+            ++pixel;
+            if ((strip == WS2812_STRIP_LEFT && pixel >= WS2812_LEFT_COUNT) ||
+                (strip == WS2812_STRIP_RIGHT && pixel >= WS2812_RIGHT_COUNT))
+            {
+                pixel = 0U;
+                strip = (strip == WS2812_STRIP_LEFT) ?
+                        WS2812_STRIP_RIGHT : WS2812_STRIP_LEFT;
+            }
+        }
     }
 }
