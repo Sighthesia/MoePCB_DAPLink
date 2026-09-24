@@ -59,3 +59,10 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<toolchain-prefix> usb
 - SWD 目标访问的有效 ACK 是 `0b001`；`0b111` 是无效/无目标响应，不能当作 IDCODE 成功。
 - `DAP_SWD_Sequence` 请求格式必须包含命令号、序列数量、每个 sequence info 和数据；常见错误是漏掉序列数量字节。
 - SWD 波形采集固定使用 CH0=SWCLK、CH1=SWDIO、CH2=RST；目标复位未接出时 CH2 没有有效目标复位波形。
+
+## WS2812 调试约束
+
+- WS2812 数据输出使用 `firmware/dap/ws2812.c` 的裸机 RISC-V 汇编时序；当前 CH32V208 启动环境中，不要在发送函数内读写 `mstatus` CSR。实测这会使程序在第一个数据位输出前停住，PB13/PA2 保持低电平。
+- 发送修复后的实测波形约为 `800 kHz`、高电平约 `340 ns`，可作为逻辑分析仪的基本判据。
+- 排查时先烧录持续重复的固定红色帧，再判断数据线是否有波形；只在启动阶段发送一帧容易因错过触发而误判为无输出。
+- 若 PB13/PA2 无 WS2812 波形，先用同一引脚输出低频方波验证 GPIO、时钟和引脚映射，再继续调整 WS2812 时序。
