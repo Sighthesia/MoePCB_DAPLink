@@ -1,12 +1,15 @@
 #include "ch32v20x.h"
 #include "ws2812.h"
 
-#define WS2812_BASE_RED       25U
-#define WS2812_BASE_GREEN     24U
-#define WS2812_BASE_BLUE      22U
+#define WS2812_BASE_RED       3U
+#define WS2812_BASE_GREEN     3U
+#define WS2812_BASE_BLUE      2U
 #define WS2812_TOTAL_COUNT    (WS2812_LEFT_COUNT + WS2812_RIGHT_COUNT)
-#define WS2812_SPARKLE_MAX    150U
-#define WS2812_SPARKLE_DECAY  10U
+#define WS2812_SPARKLE_MIN    23U
+#define WS2812_SPARKLE_MAX    48U
+#define WS2812_SPARKLE_DECAY  2U
+#define WS2812_EVENT_MIN_FRAMES 40U
+#define WS2812_EVENT_MAX_FRAMES 80U
 
 static void Delay10Ms(void)
 {
@@ -58,7 +61,10 @@ static void SetLogicalPixel(uint8_t logical_pixel, uint8_t red,
 static void StartRipple(uint8_t *sparkle, uint8_t center, uint8_t mode,
                         uint16_t random_value)
 {
-    uint8_t amount = WS2812_SPARKLE_MAX;
+    uint8_t amount = (uint8_t)(WS2812_SPARKLE_MIN +
+                               (random_value %
+                                (WS2812_SPARKLE_MAX - WS2812_SPARKLE_MIN +
+                                 1U)));
     uint8_t neighbor;
 
     sparkle[center] = amount;
@@ -67,10 +73,17 @@ static void StartRipple(uint8_t *sparkle, uint8_t center, uint8_t mode,
         return;
     }
 
-    neighbor = (uint8_t)(center + 1U);
-    if ((random_value & 1U) != 0U)
+    if ((random_value & 1U) != 0U && center > 0U)
     {
         neighbor = (uint8_t)(center - 1U);
+    }
+    else if (center + 1U < WS2812_TOTAL_COUNT)
+    {
+        neighbor = (uint8_t)(center + 1U);
+    }
+    else
+    {
+        return;
     }
     if (neighbor < WS2812_TOTAL_COUNT)
     {
@@ -98,7 +111,7 @@ int main(void)
     uint16_t random_state = 0xA57BU;
     uint8_t sparkle[WS2812_TOTAL_COUNT] = {0};
     uint8_t logical_pixel;
-    uint8_t event;
+    uint8_t event_wait = WS2812_EVENT_MIN_FRAMES;
 
     SystemCoreClockUpdate();
     WS2812_Init();
@@ -131,13 +144,20 @@ int main(void)
                                                  sparkle[logical_pixel] / 8U)));
         }
 
-        event = (uint8_t)(NextRandom(&random_state) & 0x3FU);
-        if (event == 0U)
+        if (event_wait > 0U)
+        {
+            --event_wait;
+        }
+        else
         {
             StartRipple(sparkle, (uint8_t)(NextRandom(&random_state) %
                                            WS2812_TOTAL_COUNT),
                         (uint8_t)(NextRandom(&random_state) % 3U),
                         random_state);
+            event_wait = (uint8_t)(WS2812_EVENT_MIN_FRAMES +
+                                   (NextRandom(&random_state) %
+                                    (WS2812_EVENT_MAX_FRAMES -
+                                     WS2812_EVENT_MIN_FRAMES + 1U)));
         }
 
         WS2812_ShowAll();
