@@ -44,7 +44,7 @@ Review findings addressed:
 - P1: added the shared `USB_DAP_NATIVE_RUNTIME_HEADERS` dependency variable and applied it to every runtime/debug `.elf` rule using `USB_DAP_NATIVE_RUNTIME_SOURCES` or `USB_DAP_DEBUG_HSI_SOURCES`, including HSI debug images.
 - P2: corrected the implementation commit reference from `4bf69b1` to `af684f5`.
 
-Fix commit: `2f1555d` (`fix(build): track led header in runtime variants`).
+Fix commit: `229c7e0` (`fix(build): track led header in runtime variants`).
 
 Commands and results:
 
@@ -53,3 +53,7 @@ Commands and results:
 
 2. `git diff --check`
    - Passed for the source and report changes; generated build artifacts were not staged.
+
+## Metadata Correction
+
+Corrected commit metadata in `.superpowers/sdd/2026-09-26-unified-daplink-led-firmware/combined-task-report.md`; this note makes no behavior claim.
