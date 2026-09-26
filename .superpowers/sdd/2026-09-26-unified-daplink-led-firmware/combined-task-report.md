@@ -13,7 +13,7 @@ Implemented the unified `usb-dap-native-runtime` firmware image. The native CMSI
 - `firmware/Makefile`: includes the shared module in LED-only and native runtime builds and tracks its header dependency.
 - `AGENTS.md`: documents the unified image and shared animation ownership.
 
-Commit: `4bf69b1` (`feat(firmware): unify daplink and led runtime`)
+Implementation commit: `af684f5` (`feat(firmware): unify daplink and led runtime`)
 
 ## Commands and Outputs
 
@@ -36,3 +36,20 @@ Commit: `4bf69b1` (`feat(firmware): unify daplink and led runtime`)
 ## Hardware Verification
 
 Physical hardware verification was not available in this session. USB HID enumeration, `dap_probe.py --swd`, SWD waveform capture, and WS2812 waveform capture were not run. No hardware result is being reported as passed.
+
+## Fix Round
+
+Review findings addressed:
+
+- P1: added the shared `USB_DAP_NATIVE_RUNTIME_HEADERS` dependency variable and applied it to every runtime/debug `.elf` rule using `USB_DAP_NATIVE_RUNTIME_SOURCES` or `USB_DAP_DEBUG_HSI_SOURCES`, including HSI debug images.
+- P2: corrected the implementation commit reference from `4bf69b1` to `af684f5`.
+
+Fix commit: `2f1555d` (`fix(build): track led header in runtime variants`).
+
+Commands and results:
+
+1. `make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=/home/Sighthesia/.platformio/packages/toolchain-riscv32-esp/bin/riscv32-esp-elf- usb-dap-native-runtime usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c usb-dap-debug-i usb-dap-debug-j usb-dap-debug-k usb-dap-debug-l usb-dap-debug-n`
+   - Passed. Production runtime, representative normal debug variants, both HSI variants, and the remaining source-list variants linked successfully.
+
+2. `git diff --check`
+   - Passed for the source and report changes; generated build artifacts were not staged.

@@ -218,9 +218,13 @@ USB_DAP_NATIVE_RUNTIME_SOURCES := $(DAP_DIR)/usb_dap_native_runtime_main.c \
                                   $(EXAMPLE)/system_ch32v20x.c \
                                   $(SRC)/Peripheral/src/ch32v20x_gpio.c \
                                   $(SRC)/Peripheral/src/ch32v20x_rcc.c \
-                                  $(SRC)/Peripheral/src/ch32v20x_misc.c
+                                   $(SRC)/Peripheral/src/ch32v20x_misc.c
 
-$(USB_DAP_NATIVE_RUNTIME_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_DIR)/led_animation.h $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) $(wildcard $(CMSIS_DIR)/*.h) Link.ld Makefile | $(BUILD) check-sdk
+USB_DAP_NATIVE_RUNTIME_HEADERS := $(DAP_DIR)/led_animation.h \
+                                  $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) \
+                                  $(wildcard $(CMSIS_DIR)/*.h)
+
+$(USB_DAP_NATIVE_RUNTIME_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_NATIVE_RUNTIME_TARGET).map -o $@
 	$(SIZE) $@
 
@@ -230,7 +234,7 @@ $(USB_DAP_NATIVE_RUNTIME_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_TARGET).elf
 $(USB_DAP_NATIVE_RUNTIME_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
-$(USB_DAP_DEBUG_A_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) $(wildcard $(CMSIS_DIR)/*.h) Link.ld Makefile | $(BUILD) check-sdk
+$(USB_DAP_DEBUG_A_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DREIMU_RT_NO_DAP $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_DEBUG_A_TARGET).map -o $@
 	$(SIZE) $@
 
@@ -240,7 +244,7 @@ $(USB_DAP_DEBUG_A_TARGET).hex: $(USB_DAP_DEBUG_A_TARGET).elf
 $(USB_DAP_DEBUG_A_TARGET).bin: $(USB_DAP_DEBUG_A_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
-$(USB_DAP_DEBUG_B_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) $(wildcard $(CMSIS_DIR)/*.h) Link.ld Makefile | $(BUILD) check-sdk
+$(USB_DAP_DEBUG_B_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DREIMU_RT_SETUP_ONLY $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_DEBUG_B_TARGET).map -o $@
 	$(SIZE) $@
 
@@ -250,7 +254,7 @@ $(USB_DAP_DEBUG_B_TARGET).hex: $(USB_DAP_DEBUG_B_TARGET).elf
 $(USB_DAP_DEBUG_B_TARGET).bin: $(USB_DAP_DEBUG_B_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
-$(USB_DAP_DEBUG_C_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) $(wildcard $(CMSIS_DIR)/*.h) Link.ld Makefile | $(BUILD) check-sdk
+$(USB_DAP_DEBUG_C_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DREIMU_RT_SERVICE_ONLY $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_DEBUG_C_TARGET).map -o $@
 	$(SIZE) $@
 
@@ -260,7 +264,7 @@ $(USB_DAP_DEBUG_C_TARGET).hex: $(USB_DAP_DEBUG_C_TARGET).elf
 $(USB_DAP_DEBUG_C_TARGET).bin: $(USB_DAP_DEBUG_C_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
-$(USB_DAP_DEBUG_D_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) $(wildcard $(CMSIS_DIR)/*.h) Link.ld Makefile | $(BUILD) check-sdk
+$(USB_DAP_DEBUG_D_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DREIMU_RT_NO_DAP -DREIMU_RT_LINK_CORE $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_DEBUG_D_TARGET).map -o $@
 	$(SIZE) $@
 
@@ -270,7 +274,7 @@ $(USB_DAP_DEBUG_D_TARGET).hex: $(USB_DAP_DEBUG_D_TARGET).elf
 $(USB_DAP_DEBUG_D_TARGET).bin: $(USB_DAP_DEBUG_D_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
-$(USB_DAP_DEBUG_E_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) $(wildcard $(CMSIS_DIR)/*.h) Link.ld Makefile | $(BUILD) check-sdk
+$(USB_DAP_DEBUG_E_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DREIMU_RT_NO_DAP -DREIMU_RT_PAD_FLASH $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_DEBUG_E_TARGET).map -o $@
 	$(SIZE) $@
 
@@ -280,7 +284,7 @@ $(USB_DAP_DEBUG_E_TARGET).hex: $(USB_DAP_DEBUG_E_TARGET).elf
 $(USB_DAP_DEBUG_E_TARGET).bin: $(USB_DAP_DEBUG_E_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
-$(USB_DAP_DEBUG_F_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) $(wildcard $(CMSIS_DIR)/*.h) Link.ld Makefile | $(BUILD) check-sdk
+$(USB_DAP_DEBUG_F_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DREIMU_RT_NO_DAP -DREIMU_RT_PAD_RAM $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_DEBUG_F_TARGET).map -o $@
 	$(SIZE) $@
 
@@ -290,7 +294,7 @@ $(USB_DAP_DEBUG_F_TARGET).hex: $(USB_DAP_DEBUG_F_TARGET).elf
 $(USB_DAP_DEBUG_F_TARGET).bin: $(USB_DAP_DEBUG_F_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
-$(USB_DAP_DEBUG_G_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) $(wildcard $(CMSIS_DIR)/*.h) Link.ld Makefile | $(BUILD) check-sdk
+$(USB_DAP_DEBUG_G_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DREIMU_RT_NO_DAP -DREIMU_RT_BLINK $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_DEBUG_G_TARGET).map -o $@
 	$(SIZE) $@
 
@@ -300,7 +304,7 @@ $(USB_DAP_DEBUG_G_TARGET).hex: $(USB_DAP_DEBUG_G_TARGET).elf
 $(USB_DAP_DEBUG_G_TARGET).bin: $(USB_DAP_DEBUG_G_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
-$(USB_DAP_DEBUG_H_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) $(wildcard $(CMSIS_DIR)/*.h) Link.ld Makefile | $(BUILD) check-sdk
+$(USB_DAP_DEBUG_H_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DREIMU_RT_NO_DAP -DREIMU_RT_LINK_CORE -DREIMU_RT_BLINK $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_DEBUG_H_TARGET).map -o $@
 	$(SIZE) $@
 
@@ -313,7 +317,7 @@ $(USB_DAP_DEBUG_H_TARGET).bin: $(USB_DAP_DEBUG_H_TARGET).elf
 # HSI-clocked runtime sources: same list, SDK system file swapped for HSI.
 USB_DAP_DEBUG_HSI_SOURCES := $(filter-out $(EXAMPLE)/system_ch32v20x.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) $(DAP_DIR)/system_ch32v20x_hsi.c
 
-$(USB_DAP_DEBUG_I_TARGET).elf: $(USB_DAP_DEBUG_HSI_SOURCES) $(STARTUP) $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) $(wildcard $(CMSIS_DIR)/*.h) Link.ld Makefile | $(BUILD) check-sdk
+$(USB_DAP_DEBUG_I_TARGET).elf: $(USB_DAP_DEBUG_HSI_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DREIMU_RT_NO_DAP -DREIMU_RT_BLINK $(USB_DAP_DEBUG_HSI_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_DEBUG_I_TARGET).map -o $@
 	$(SIZE) $@
 
@@ -323,7 +327,7 @@ $(USB_DAP_DEBUG_I_TARGET).hex: $(USB_DAP_DEBUG_I_TARGET).elf
 $(USB_DAP_DEBUG_I_TARGET).bin: $(USB_DAP_DEBUG_I_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
-$(USB_DAP_DEBUG_J_TARGET).elf: $(USB_DAP_DEBUG_HSI_SOURCES) $(STARTUP) $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) $(wildcard $(CMSIS_DIR)/*.h) Link.ld Makefile | $(BUILD) check-sdk
+$(USB_DAP_DEBUG_J_TARGET).elf: $(USB_DAP_DEBUG_HSI_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DREIMU_RT_NO_DAP -DREIMU_RT_LINK_CORE -DREIMU_RT_BLINK $(USB_DAP_DEBUG_HSI_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_DEBUG_J_TARGET).map -o $@
 	$(SIZE) $@
 
@@ -337,7 +341,7 @@ usb-dap-debug-i: $(USB_DAP_DEBUG_I_TARGET).hex $(USB_DAP_DEBUG_I_TARGET).bin
 
 usb-dap-debug-j: $(USB_DAP_DEBUG_J_TARGET).hex $(USB_DAP_DEBUG_J_TARGET).bin
 
-$(USB_DAP_DEBUG_K_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) $(wildcard $(CMSIS_DIR)/*.h) Link.ld Makefile | $(BUILD) check-sdk
+$(USB_DAP_DEBUG_K_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DREIMU_RT_NO_DAP -DREIMU_RT_PAD_BIG $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_DEBUG_K_TARGET).map -o $@
 	$(SIZE) $@
 
@@ -352,7 +356,7 @@ usb-dap-debug-k: $(USB_DAP_DEBUG_K_TARGET).hex $(USB_DAP_DEBUG_K_TARGET).bin
 # -O2 reshuffle of the d image: same sources/flags except optimization.
 DAP_CFLAGS_O2 := $(filter-out -Os,$(DAP_CFLAGS)) -O2
 
-$(USB_DAP_DEBUG_L_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) $(wildcard $(CMSIS_DIR)/*.h) Link.ld Makefile | $(BUILD) check-sdk
+$(USB_DAP_DEBUG_L_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS_O2) -DREIMU_RT_NO_DAP -DREIMU_RT_LINK_CORE $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_DEBUG_L_TARGET).map -o $@
 	$(SIZE) $@
 
@@ -364,7 +368,7 @@ $(USB_DAP_DEBUG_L_TARGET).bin: $(USB_DAP_DEBUG_L_TARGET).elf
 
 usb-dap-debug-l: $(USB_DAP_DEBUG_L_TARGET).hex $(USB_DAP_DEBUG_L_TARGET).bin
 
-$(USB_DAP_DEBUG_N_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) $(wildcard $(CMSIS_DIR)/*.h) Link.ld Makefile | $(BUILD) check-sdk
+$(USB_DAP_DEBUG_N_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DREIMU_RT_NO_DAP -DREIMU_RT_PAD_HUGE $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_DEBUG_N_TARGET).map -o $@
 	$(SIZE) $@
 
