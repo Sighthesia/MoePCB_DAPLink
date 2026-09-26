@@ -15,6 +15,7 @@
 #include "usb_dap_native_runtime.h"
 #include "DAP_config.h"
 #include "DAP.h"
+#include "led_animation.h"
 
 #if defined(REIMU_RT_PAD_FLASH) || defined(REIMU_RT_PAD_BIG) || defined(REIMU_RT_PAD_HUGE)
 /* Bisection debug-e/k/n: grow flash usage with inert padding while keeping
@@ -122,7 +123,12 @@ int main(void)
         if (!dap_started && USBFS_DevEnumStatus)
         {
 #if !defined(REIMU_RT_SERVICE_ONLY)
+#if !defined(REIMU_RT_SETUP_ONLY)
             DAP_Setup();
+            LED_Animation_Init();
+#else
+            DAP_Setup();
+#endif
 #endif
             dap_started = 1;
         }
@@ -133,6 +139,9 @@ int main(void)
         {
 #if !defined(REIMU_RT_SETUP_ONLY)
             DAP_Native_Runtime_Service();
+#if !defined(REIMU_RT_SERVICE_ONLY)
+            LED_Animation_Service();
+#endif
 #endif
         }
 #endif

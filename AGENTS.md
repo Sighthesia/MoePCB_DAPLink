@@ -5,6 +5,8 @@ CH32V208WBU6 PCB 调试器固件，目标是通过 USB HID 提供 ARM CMSIS-DAP/
 ## 结构
 
 - `firmware/dap/`：WCH USBFS/HID 驱动和 DAP 传输适配层；`usb-dap-native-runtime` 是主验证路径。
+- `usb-dap-native-runtime` 是同时提供 CMSIS-DAP/SWD 和 WS2812 动画的统一烧录镜像；共享动画由 `firmware/dap/led_animation.c/.h` 持有。
+- `firmware/main.c` 仅保留 LED-only 诊断入口，不是统一运行态入口。
 - `firmware/cmsis_dap/`：CMSIS-DAP 核心及本板 `DAP_config.h`；SWD 只启用 PA5/PA7。
 - `firmware/tools/`：Linux hidraw 探测和 SWD 波形触发脚本。
 - `firmware/build/`：Make 生成的 `.bin/.hex/.elf/.map`，不要手工编辑。

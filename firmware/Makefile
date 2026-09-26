@@ -34,9 +34,9 @@ CPPFLAGS := -DCH32V20x_D8W -I. -I$(DAP_DIR) -I$(CMSIS_DIR) -I$(DEBUG) -I$(SRC)/P
 CFLAGS := -march=rv32imac -mabi=ilp32 -std=gnu99 -Os -g3 -ffreestanding -fno-common -ffunction-sections -fdata-sections -Wall -Wextra -Werror
 DAP_CFLAGS := $(filter-out -Werror,$(CFLAGS)) -Wno-unused-parameter -Wno-attributes
 LDFLAGS := -march=rv32imac -mabi=ilp32 -nostdlib -TLink.ld -Wl,--gc-sections,-Map=$(TARGET).map
-SOURCES := main.c $(DAP_DIR)/ws2812.c $(EXAMPLE)/system_ch32v20x.c $(SRC)/Peripheral/src/ch32v20x_gpio.c $(SRC)/Peripheral/src/ch32v20x_rcc.c
+SOURCES := main.c $(DAP_DIR)/led_animation.c $(DAP_DIR)/ws2812.c $(EXAMPLE)/system_ch32v20x.c $(SRC)/Peripheral/src/ch32v20x_gpio.c $(SRC)/Peripheral/src/ch32v20x_rcc.c
 STARTUP := $(SRC)/Startup/startup_ch32v20x_D8W.S
-HEADERS := ch32v20x_conf.h $(wildcard $(SRC)/Peripheral/inc/*.h $(SRC)/Core/*.h $(EXAMPLE)/*.h)
+HEADERS := ch32v20x_conf.h $(DAP_DIR)/led_animation.h $(wildcard $(SRC)/Peripheral/inc/*.h $(SRC)/Core/*.h $(EXAMPLE)/*.h)
 
 DAP_SOURCES := $(DAP_DIR)/daplink_main.c \
                $(DAP_DIR)/usb_hid_dap.c \
@@ -205,8 +205,9 @@ $(USB_DAP_NATIVE_TARGET).bin: $(USB_DAP_NATIVE_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
 USB_DAP_NATIVE_RUNTIME_SOURCES := $(DAP_DIR)/usb_dap_native_runtime_main.c \
-                                  $(DAP_DIR)/usb_dap_native_runtime.c \
-                                  $(DAP_DIR)/ws2812.c \
+                                   $(DAP_DIR)/usb_dap_native_runtime.c \
+                                   $(DAP_DIR)/led_animation.c \
+                                   $(DAP_DIR)/ws2812.c \
                                   $(DAP_DIR)/usb_hid_probe_device.c \
                                   $(DAP_DIR)/usb_hid_probe_desc.c \
                                   $(CMSIS_DIR)/DAP.c \
@@ -219,7 +220,7 @@ USB_DAP_NATIVE_RUNTIME_SOURCES := $(DAP_DIR)/usb_dap_native_runtime_main.c \
                                   $(SRC)/Peripheral/src/ch32v20x_rcc.c \
                                   $(SRC)/Peripheral/src/ch32v20x_misc.c
 
-$(USB_DAP_NATIVE_RUNTIME_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) $(wildcard $(CMSIS_DIR)/*.h) Link.ld Makefile | $(BUILD) check-sdk
+$(USB_DAP_NATIVE_RUNTIME_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_DIR)/led_animation.h $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) $(wildcard $(CMSIS_DIR)/*.h) Link.ld Makefile | $(BUILD) check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_NATIVE_RUNTIME_TARGET).map -o $@
 	$(SIZE) $@
 
