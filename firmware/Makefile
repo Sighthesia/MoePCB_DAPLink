@@ -9,25 +9,25 @@ SRC := $(SDK_DIR)/EVT/EXAM/SRC
 DEBUG := $(SDK_DIR)/EVT/EXAM/SRC/Debug
 EXAMPLE := $(SDK_DIR)/EVT/EXAM/GPIO/GPIO_Toggle/User
 BUILD := build
-TARGET := $(BUILD)/reimu_gpio_test
-DAP_TARGET := $(BUILD)/reimu_dap
-USB_HID_PROBE_TARGET := $(BUILD)/reimu_usb_hid_probe
-USB_DAP_ISOLATION_TARGET := $(BUILD)/reimu_usb_dap_isolation
-USB_DAP_NATIVE_TARGET := $(BUILD)/reimu_usb_dap_native
-USB_DAP_NATIVE_RUNTIME_TARGET := $(BUILD)/reimu_usb_dap_native_runtime
-USB_DAP_DEBUG_A_TARGET := $(BUILD)/reimu_usb_dap_debug_a
-USB_DAP_DEBUG_B_TARGET := $(BUILD)/reimu_usb_dap_debug_b
-USB_DAP_DEBUG_C_TARGET := $(BUILD)/reimu_usb_dap_debug_c
-USB_DAP_DEBUG_D_TARGET := $(BUILD)/reimu_usb_dap_debug_d
-USB_DAP_DEBUG_E_TARGET := $(BUILD)/reimu_usb_dap_debug_e
-USB_DAP_DEBUG_F_TARGET := $(BUILD)/reimu_usb_dap_debug_f
-USB_DAP_DEBUG_G_TARGET := $(BUILD)/reimu_usb_dap_debug_g
-USB_DAP_DEBUG_H_TARGET := $(BUILD)/reimu_usb_dap_debug_h
-USB_DAP_DEBUG_I_TARGET := $(BUILD)/reimu_usb_dap_debug_i
-USB_DAP_DEBUG_J_TARGET := $(BUILD)/reimu_usb_dap_debug_j
-USB_DAP_DEBUG_K_TARGET := $(BUILD)/reimu_usb_dap_debug_k
-USB_DAP_DEBUG_L_TARGET := $(BUILD)/reimu_usb_dap_debug_l
-USB_DAP_DEBUG_N_TARGET := $(BUILD)/reimu_usb_dap_debug_n
+TARGET := $(BUILD)/cirno_gpio_test
+DAP_TARGET := $(BUILD)/cirno_dap
+USB_HID_PROBE_TARGET := $(BUILD)/cirno_usb_hid_probe
+USB_DAP_ISOLATION_TARGET := $(BUILD)/cirno_usb_dap_isolation
+USB_DAP_NATIVE_TARGET := $(BUILD)/cirno_usb_dap_native
+USB_DAP_NATIVE_RUNTIME_TARGET := $(BUILD)/cirno_usb_dap_native_runtime
+USB_DAP_DEBUG_A_TARGET := $(BUILD)/cirno_usb_dap_debug_a
+USB_DAP_DEBUG_B_TARGET := $(BUILD)/cirno_usb_dap_debug_b
+USB_DAP_DEBUG_C_TARGET := $(BUILD)/cirno_usb_dap_debug_c
+USB_DAP_DEBUG_D_TARGET := $(BUILD)/cirno_usb_dap_debug_d
+USB_DAP_DEBUG_E_TARGET := $(BUILD)/cirno_usb_dap_debug_e
+USB_DAP_DEBUG_F_TARGET := $(BUILD)/cirno_usb_dap_debug_f
+USB_DAP_DEBUG_G_TARGET := $(BUILD)/cirno_usb_dap_debug_g
+USB_DAP_DEBUG_H_TARGET := $(BUILD)/cirno_usb_dap_debug_h
+USB_DAP_DEBUG_I_TARGET := $(BUILD)/cirno_usb_dap_debug_i
+USB_DAP_DEBUG_J_TARGET := $(BUILD)/cirno_usb_dap_debug_j
+USB_DAP_DEBUG_K_TARGET := $(BUILD)/cirno_usb_dap_debug_k
+USB_DAP_DEBUG_L_TARGET := $(BUILD)/cirno_usb_dap_debug_l
+USB_DAP_DEBUG_N_TARGET := $(BUILD)/cirno_usb_dap_debug_n
 DAP_DIR := dap
 CMSIS_DIR := cmsis_dap
 CPPFLAGS := -DCH32V20x_D8W -I. -I$(DAP_DIR) -I$(CMSIS_DIR) -I$(DEBUG) -I$(SRC)/Peripheral/inc -I$(SRC)/Core -I$(EXAMPLE)
@@ -101,7 +101,7 @@ usb-dap-debug-g: $(USB_DAP_DEBUG_G_TARGET).hex $(USB_DAP_DEBUG_G_TARGET).bin
 usb-dap-debug-h: $(USB_DAP_DEBUG_H_TARGET).hex $(USB_DAP_DEBUG_H_TARGET).bin
 
 clean:
-	rm -f $(BUILD)/reimu_gpio_test.* $(BUILD)/reimu_dap.* $(BUILD)/reimu_usb_hid_probe.* $(BUILD)/reimu_usb_dap_isolation.* $(BUILD)/reimu_usb_dap_native.* $(BUILD)/reimu_usb_dap_native_runtime.* $(BUILD)/reimu_usb_dap_debug_*.*
+	rm -f $(BUILD)/cirno_gpio_test.* $(BUILD)/cirno_dap.* $(BUILD)/cirno_usb_hid_probe.* $(BUILD)/cirno_usb_dap_isolation.* $(BUILD)/cirno_usb_dap_native.* $(BUILD)/cirno_usb_dap_native_runtime.* $(BUILD)/cirno_usb_dap_debug_*.*
 
 check-sdk:
 	@test -f "$(SDK_DIR)/.git/HEAD" && test "$$(git -C "$(SDK_DIR)" rev-parse HEAD)" = "$(SDK_REVISION)" || \
@@ -150,7 +150,7 @@ $(USB_HID_PROBE_TARGET).bin: $(USB_HID_PROBE_TARGET).elf
 
 # HSI-clocked probe for crystal-failure triage: identical application to
 # usb-hid-probe, only the system clock source differs (no HSE needed).
-USB_HSI_PROBE_TARGET := $(BUILD)/reimu_usb_hsi_probe
+USB_HSI_PROBE_TARGET := $(BUILD)/cirno_usb_hsi_probe
 USB_HSI_PROBE_SOURCES := $(DAP_DIR)/usb_hid_probe_main.c \
                          $(DAP_DIR)/usb_hid_probe_device.c \
                          $(DAP_DIR)/usb_hid_probe_desc.c \

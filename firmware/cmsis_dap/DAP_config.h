@@ -3,10 +3,10 @@
  * Based on ARM CMSIS_5 CMSIS/DAP/Firmware/Config/DAP_config.h (Apache-2.0)
  * https://github.com/ARM-software/CMSIS_5
  *
- * Pin mapping (from Netlist_ReimuMoePCB_DAPLink_2026-09-23.txt):
+ * Pin mapping (Cirno branch; see Netlist_CirnoMoePCB_DAPLink_2026-09-26.txt):
  *   SWCLK = U2.21/PA5 (CLK_O, via R10)
  *   SWDIO = U2.23/PA7 (DIO_O, via R12)
- *   WS2812 left/right data = U2.36/PB13 and U2.16/PA2
+ *   WS2812 data = PB12/U2.35 through the Cirno external connection
  *   Target nRESET is not connected; U2.8/NRST resets this MCU only.
  */
 #ifndef __DAP_CONFIG_H__

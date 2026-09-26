@@ -1,6 +1,6 @@
 # ReimuMoePCB DAPLink
 
-CH32V208WBU6 PCB 调试器固件，目标是通过 USB HID 提供 ARM CMSIS-DAP/SWD 探针；`firmware/` 是可执行代码入口，PCB 网表和图案转换脚本位于仓库根目录。
+CH32V208WBU6 PCB 调试器固件，目标是通过 USB HID 提供 ARM CMSIS-DAP/SWD 探针；`firmware/` 是可执行代码入口，PCB 网表和图案转换脚本位于仓库根目录。`reimu` 与 `cirno` 分支对应不同的 WS2812 硬件变体。
 
 ## 结构
 
@@ -10,7 +10,8 @@ CH32V208WBU6 PCB 调试器固件，目标是通过 USB HID 提供 ARM CMSIS-DAP/
 - `firmware/cmsis_dap/`：CMSIS-DAP 核心及本板 `DAP_config.h`；SWD 只启用 PA5/PA7。
 - `firmware/tools/`：Linux hidraw 探测和 SWD 波形触发脚本。
 - `firmware/build/`：Make 生成的 `.bin/.hex/.elf/.map`，不要手工编辑。
-- `Netlist_ReimuMoePCB_DAPLink_2026-09-23.txt`：最新引脚事实来源；旧网表不要覆盖它。
+- `Netlist_ReimuMoePCB_DAPLink_2026-09-23.txt`：`reimu` 分支引脚事实来源；旧网表不要覆盖它。
+- `Netlist_CirnoMoePCB_DAPLink_2026-09-26.txt`：`cirno` 分支网表事实来源；本分支通过外部连接使用 PB12 驱动单条 12 灯链。
 
 ## 固件构建
 
@@ -55,7 +56,7 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<toolchain-prefix> usb
 - H1 测量点：H1.7=CLK_O、H1.9=DIO_O、H1.5=GND。
 - 待记录的 MoePCB 风格触摸输入：裙子=PC3、饰品=PC2、胸部=PC4、头部=PC5；当前待机光效固件暂不初始化、读取或响应这些引脚。
 - 目标 ARM 芯片不使用 WCH RISC-V 调试协议。
-- 通过 USB ISP 烧录时让芯片进入 `4348:55e0` bootloader；`wchisp` 每次 USB 会话只执行一个操作，已进入 bootloader 后直接 `wchisp -u flash firmware/build/reimu_usb_dap_native_runtime.bin`，不要先执行 `probe`。
+- 通过 USB ISP 烧录时让芯片进入 `4348:55e0` bootloader；`wchisp` 每次 USB 会话只执行一个操作，已进入 bootloader 后直接烧录对应分支镜像：`reimu` 使用 `firmware/build/reimu_usb_dap_native_runtime.bin`，`cirno` 使用 `firmware/build/cirno_usb_dap_native_runtime.bin`，不要先执行 `probe`。
 
 ## 诊断边界
 
@@ -65,7 +66,7 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<toolchain-prefix> usb
 
 ## WS2812 调试约束
 
-- WS2812 数据输出使用 `firmware/dap/ws2812.c` 的裸机 RISC-V 汇编时序；当前 CH32V208 启动环境中，不要在发送函数内读写 `mstatus` CSR。实测这会使程序在第一个数据位输出前停住，PB13/PA2 保持低电平。
+- WS2812 数据输出使用 `firmware/dap/ws2812.c` 的裸机 RISC-V 汇编时序；当前 CH32V208 启动环境中，不要在发送函数内读写 `mstatus` CSR。实测这会使程序在第一个数据位输出前停住。
 - 发送修复后的实测波形约为 `800 kHz`、高电平约 `340 ns`，可作为逻辑分析仪的基本判据。
 - 排查时先烧录持续重复的固定红色帧，再判断数据线是否有波形；只在启动阶段发送一帧容易因错过触发而误判为无输出。
-- 若 PB13/PA2 无 WS2812 波形，先用同一引脚输出低频方波验证 GPIO、时钟和引脚映射，再继续调整 WS2812 时序。
+- `reimu` 使用 PB13/PA2 双路输出；`cirno` 使用 PB12 单路输出。若无波形，先用对应引脚输出低频方波验证 GPIO、时钟和外部连接，再继续调整 WS2812 时序。
