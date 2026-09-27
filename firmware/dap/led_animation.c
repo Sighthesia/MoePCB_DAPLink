@@ -15,11 +15,14 @@
 #define CIRNO_HUE_STEPS          1536U
 #define CIRNO_HUE_DEGREES        360U
 
-/* Fixed blue base: a narrow band that deepens along the chain. */
-#define CIRNO_BASE_VALUE         15U
-#define CIRNO_BASE_SATURATION    200U
-#define CIRNO_BASE_HUE_DEG       186U
-#define CIRNO_BASE_HUE_STEP_DEG  10U
+/* Fixed base: a low-saturation cool white so the LEDs read as their own
+ * inherent colour with a blue bias, per the Cirno MoePCB look. The hue band is
+ * subtle at this saturation; it only keeps the six slots from being
+ * perfectly identical. */
+#define CIRNO_BASE_VALUE         14U
+#define CIRNO_BASE_SATURATION    45U
+#define CIRNO_BASE_HUE_DEG       195U
+#define CIRNO_BASE_HUE_STEP_DEG  8U
 
 /* Sparkle ripple. */
 #define CIRNO_FLASH_MIN          30U
@@ -218,21 +221,53 @@ static void DecayFlash(void)
     }
 }
 
+/* Blend a sparkle over the resting colour. A hard switch back to the base
+ * colour made every sparkle end in a visible pop, so the flash amount drives a
+ * continuous mix of both brightness and hue back down to the resting state. */
+static void RenderSparkle(uint8_t index)
+{
+    uint8_t base_red;
+    uint8_t base_green;
+    uint8_t base_blue;
+    uint8_t flash_red;
+    uint8_t flash_green;
+    uint8_t flash_blue;
+    uint8_t amount = flash[index];
+    uint8_t mix;
+    int32_t span;
+
+    if (amount == 0U)
+    {
+        ColorFromHue(CirnoBaseHue(index), CIRNO_BASE_SATURATION,
+                     CIRNO_BASE_VALUE, &base_red, &base_green, &base_blue);
+        WS2812_SetPixel(index, base_red, base_green, base_blue);
+        return;
+    }
+
+    mix = (uint8_t)(((uint32_t)amount * 255U) / CIRNO_FLASH_MAX);
+
+    ColorFromHue(CirnoBaseHue(index), CIRNO_BASE_SATURATION,
+                 CIRNO_BASE_VALUE, &base_red, &base_green, &base_blue);
+    ColorFromHue(flash_hue[index], CIRNO_FLASH_SATURATION, amount,
+                 &flash_red, &flash_green, &flash_blue);
+
+    span = (int32_t)flash_red - (int32_t)base_red;
+    base_red = (uint8_t)((int32_t)base_red + (span * (int32_t)mix) / 255);
+    span = (int32_t)flash_green - (int32_t)base_green;
+    base_green = (uint8_t)((int32_t)base_green + (span * (int32_t)mix) / 255);
+    span = (int32_t)flash_blue - (int32_t)base_blue;
+    base_blue = (uint8_t)((int32_t)base_blue + (span * (int32_t)mix) / 255);
+
+    WS2812_SetPixel(index, base_red, base_green, base_blue);
+}
+
 static void RenderRipple(void)
 {
     uint8_t i;
-    uint8_t red;
-    uint8_t green;
-    uint8_t blue;
 
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
-        ColorFromHue(flash[i] == 0U ? CirnoBaseHue(i) : flash_hue[i],
-                     flash[i] == 0U ? CIRNO_BASE_SATURATION :
-                                      CIRNO_FLASH_SATURATION,
-                     flash[i] == 0U ? CIRNO_BASE_VALUE : flash[i],
-                     &red, &green, &blue);
-        WS2812_SetPixel(i, red, green, blue);
+        RenderSparkle(i);
     }
 }
 
