@@ -2,13 +2,14 @@
 #include "ws2812.h"
 #include "led_animation.h"
 
-/* Standby is the Reimu-branch sparkle ripple, re-targeted at the Cirno single
- * chain: a faint fixed colour base, randomly timed sparkle events that walk the
- * chain, and a full per-LED sweep after every six events. The only difference
- * from Reimu is the palette, which is pinned to the strip's inherent cyan-blue
- * so resting, sparkling and sweeping all read as the same colour.
+/* Standby reproduces KNMK-0002A_Cirduino_Basic pattern mode 0: every front LED
+ * sits at the icy base level and a single randomly chosen LED flares to the
+ * twinkle level, never the same one twice in a row.
  *
- * Palette reference (MoePCB::icy uses the cool half of the wheel):
+ * The previous Reimu-style walking ripple is still available: build with
+ * -DCIRNO_STANDBY_RIPPLE to select it instead.
+ *
+ * Reference (MoePCB::icy sub-mode A):
  * https://github.com/MizuhasiYukkie/MoePCB
  */
 
@@ -24,6 +25,19 @@
 #define CIRNO_BASE_SATURATION    60U
 #define CIRNO_BASE_HUE_DEG       180U
 #define CIRNO_BASE_HUE_SPAN_DEG  40U
+
+/* MoePCB::icy sub-mode A values at the default brightness level (_brightness
+ * == 1): icy_brightnessTable[1] = 10, icy_twinkleTable[1] = 65, and a flare
+ * chance of 1 in 200 per LED per frame. */
+#define CIRNO_ICY_BASE_VALUE     10U
+#define CIRNO_ICY_FLARE_VALUE    65U
+#define CIRNO_ICY_FLARE_SAT      255U
+#define CIRNO_ICY_FLARE_ODDS     200U
+#define CIRNO_ICY_HUE_MIN_DEG    140U
+#define CIRNO_ICY_HUE_SPAN_DEG   110U
+#define CIRNO_ICY_ACCENT_HUE_DEG 42U
+#define CIRNO_ICY_ACCENT_SAT     180U
+#define CIRNO_ICY_ACCENT_ODDS    5U /* 5% of 0..99 draws */
 
 /* Sparkle ripple. */
 #define CIRNO_FLASH_MIN          30U
@@ -80,6 +94,13 @@ static const uint8_t cirno_diag_slots[] = { 0U, 2U, 5U };
 static uint16_t random_state;
 static uint8_t flash[WS2812_LED_COUNT];
 static uint16_t flash_hue[WS2812_LED_COUNT];
+static uint8_t flash_sat[WS2812_LED_COUNT];
+static uint8_t boot_frames;
+static uint8_t icy_last_led;
+static uint32_t elapsed_ms;
+static uint32_t next_frame_ms;
+
+#ifdef CIRNO_STANDBY_RIPPLE
 static uint8_t decay_phase;
 static uint8_t event_wait;
 static uint8_t ripple_head;
@@ -90,9 +111,7 @@ static uint8_t ripple_events;
 static uint8_t sweep_active;
 static uint8_t sweep_index;
 static uint8_t sweep_wait;
-static uint8_t boot_frames;
-static uint32_t elapsed_ms;
-static uint32_t next_frame_ms;
+#endif
 
 /* ---- frame pacing -------------------------------------------------------- */
 
@@ -148,11 +167,13 @@ static uint16_t CirnoBaseHue(uint8_t index)
 }
 
 /* Sparkles stay inside the same band so the strip never shifts off-colour. */
+#ifdef CIRNO_STANDBY_RIPPLE
 static uint16_t CirnoSparkleHue(void)
 {
     return HueFromDegrees(CIRNO_BASE_HUE_DEG +
                           (NextRandom() % (CIRNO_BASE_HUE_SPAN_DEG + 1U)));
 }
+#endif
 
 static void ColorFromHue(uint16_t hue, uint8_t saturation, uint8_t value,
                          uint8_t *red, uint8_t *green, uint8_t *blue)
@@ -203,6 +224,7 @@ static void ColorFromHue(uint16_t hue, uint8_t saturation, uint8_t value,
     }
 }
 
+#ifdef CIRNO_STANDBY_RIPPLE
 /* ---- ripple state machine (identical in structure to the Reimu branch) --- */
 
 static void DecayFlash(void)
@@ -410,6 +432,93 @@ static void AdvanceRippleMode(void)
                                 CIRNO_EVENT_MIN_FRAMES + 1U)));
     }
 }
+#endif /* CIRNO_STANDBY_RIPPLE */
+
+/* ---- icy standby (KNMK-0002A_Cirduino_Basic pattern mode 0) -------------- */
+
+/* MoePCB ramps V_raw toward the commanded V every frame, so a flare rises and
+ * falls smoothly without any explicit decay step. A plain "amount" counter
+ * that decays while blending gives the same read: the resting LED holds the
+ * icy base, and a flare climbs to the twinkle level then sinks back. */
+static void AdvanceIcyMode(void)
+{
+    uint8_t i;
+    uint8_t target;
+
+    /* Age every flare first, then consider at most one new flare per frame,
+     * which keeps the 1-in-200 chance per LED while never doubling up. */
+    for (i = 0U; i < WS2812_LED_COUNT; ++i)
+    {
+        if (flash[i] > CIRNO_ICY_BASE_VALUE)
+        {
+            --flash[i];
+        }
+    }
+
+    if ((NextRandom() % CIRNO_ICY_FLARE_ODDS) != 0U)
+    {
+        return;
+    }
+
+    target = (uint8_t)(NextRandom() % WS2812_LED_COUNT);
+    if (target == icy_last_led)
+    {
+        return; /* never flare the same LED twice in a row */
+    }
+    icy_last_led = target;
+
+    flash[target] = CIRNO_ICY_FLARE_VALUE;
+    if ((NextRandom() % 100U) < CIRNO_ICY_ACCENT_ODDS)
+    {
+        flash_hue[target] = HueFromDegrees(CIRNO_ICY_ACCENT_HUE_DEG);
+        flash_sat[target] = CIRNO_ICY_ACCENT_SAT;
+    }
+    else
+    {
+        flash_hue[target] = HueFromDegrees(CIRNO_ICY_HUE_MIN_DEG +
+                                           (NextRandom() %
+                                            (CIRNO_ICY_HUE_SPAN_DEG + 1U)));
+        flash_sat[target] = CIRNO_ICY_FLARE_SAT;
+    }
+}
+
+static void RenderIcyMode(void)
+{
+    uint8_t i;
+    uint8_t red;
+    uint8_t green;
+    uint8_t blue;
+    uint8_t amount;
+    uint8_t mix;
+    int32_t span;
+
+    for (i = 0U; i < WS2812_LED_COUNT; ++i)
+    {
+        ColorFromHue(CirnoBaseHue(i), CIRNO_BASE_SATURATION,
+                     CIRNO_BASE_VALUE, &red, &green, &blue);
+
+        amount = flash[i];
+        if (amount > CIRNO_ICY_BASE_VALUE)
+        {
+            uint8_t flash_red;
+            uint8_t flash_green;
+            uint8_t flash_blue;
+
+            mix = (uint8_t)(((uint32_t)(amount - CIRNO_ICY_BASE_VALUE) * 255U) /
+                            (CIRNO_ICY_FLARE_VALUE - CIRNO_ICY_BASE_VALUE));
+            ColorFromHue(flash_hue[i], flash_sat[i], amount,
+                         &flash_red, &flash_green, &flash_blue);
+            span = (int32_t)flash_red - (int32_t)red;
+            red = (uint8_t)((int32_t)red + (span * (int32_t)mix) / 255);
+            span = (int32_t)flash_green - (int32_t)green;
+            green = (uint8_t)((int32_t)green + (span * (int32_t)mix) / 255);
+            span = (int32_t)flash_blue - (int32_t)blue;
+            blue = (uint8_t)((int32_t)blue + (span * (int32_t)mix) / 255);
+        }
+
+        WS2812_SetPixel(i, red, green, blue);
+    }
+}
 
 /* ---- rendering ----------------------------------------------------------- */
 
@@ -439,10 +548,17 @@ static void RenderFrame(void)
     {
         RenderBootWipe();
     }
+#ifdef CIRNO_STANDBY_RIPPLE
     else
     {
         RenderRipple();
     }
+#else
+    else
+    {
+        RenderIcyMode();
+    }
+#endif
     WS2812_Show();
 }
 
@@ -452,10 +568,17 @@ static void AdvanceFrame(void)
     {
         ++boot_frames;
     }
+#ifdef CIRNO_STANDBY_RIPPLE
     else
     {
         AdvanceRippleMode();
     }
+#else
+    else
+    {
+        AdvanceIcyMode();
+    }
+#endif
     RenderFrame();
 }
 
@@ -479,6 +602,9 @@ void LED_Animation_Init(void)
     return;
 #else
     random_state = 0xA57BU;
+    boot_frames = 0U;
+    icy_last_led = WS2812_LED_COUNT - 1U;
+#ifdef CIRNO_STANDBY_RIPPLE
     event_wait = 4U; /* first sparkle lands almost immediately */
     ripple_head = 0U;
     ripple_direction = 1U;
@@ -488,12 +614,13 @@ void LED_Animation_Init(void)
     sweep_active = 0U;
     sweep_index = 0U;
     sweep_wait = 0U;
-    boot_frames = 0U;
     decay_phase = 0U;
+#endif
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
-        flash[i] = 0U;
+        flash[i] = CIRNO_ICY_BASE_VALUE;
         flash_hue[i] = CirnoBaseHue(i);
+        flash_sat[i] = CIRNO_ICY_FLARE_SAT;
     }
     RenderFrame();
     elapsed_ms = 0U;

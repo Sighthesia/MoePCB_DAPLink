@@ -221,6 +221,15 @@ $(USB_DAP_NATIVE_TARGET).hex: $(USB_DAP_NATIVE_TARGET).elf
 $(USB_DAP_NATIVE_TARGET).bin: $(USB_DAP_NATIVE_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
+# Standby effect selection: unset (default) = MoePCB icy single-LED flares.
+# Set STANDBY=ripple for the Reimu-style walking ripple instead.
+STANDBY ?=
+ifeq ($(STANDBY),ripple)
+STANDBY_DEFS := -DCIRNO_STANDBY_RIPPLE
+else
+STANDBY_DEFS :=
+endif
+
 USB_DAP_NATIVE_RUNTIME_SOURCES := $(DAP_DIR)/usb_dap_native_runtime_main.c \
                                    $(DAP_DIR)/usb_dap_native_runtime.c \
                                    $(DAP_DIR)/led_animation.c \
@@ -242,7 +251,7 @@ USB_DAP_NATIVE_RUNTIME_HEADERS := $(DAP_DIR)/led_animation.h \
                                   $(wildcard $(CMSIS_DIR)/*.h)
 
 $(USB_DAP_NATIVE_RUNTIME_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
-	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_NATIVE_RUNTIME_TARGET).map -o $@
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(STANDBY_DEFS) $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_NATIVE_RUNTIME_TARGET).map -o $@
 	$(SIZE) $@
 
 $(USB_DAP_NATIVE_RUNTIME_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_TARGET).elf
