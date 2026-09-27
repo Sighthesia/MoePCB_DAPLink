@@ -19,12 +19,12 @@
 #define CIRNO_ICY_HUE            ((190U * CIRNO_HUE_STEPS) / CIRNO_HUE_DEGREES)
 
 /* Fixed spectrum base: one hue per LED, evenly spread over the color wheel. */
-#define CIRNO_BASE_VALUE         8U
+#define CIRNO_BASE_VALUE         15U
 #define CIRNO_BASE_SATURATION    128U
 
 /* Sparkle ripple. */
-#define CIRNO_FLASH_MIN          26U
-#define CIRNO_FLASH_MAX          51U
+#define CIRNO_FLASH_MIN          30U
+#define CIRNO_FLASH_MAX          60U
 #define CIRNO_FLASH_SATURATION   220U
 #define CIRNO_FLASH_DECAY        1U
 #define CIRNO_EVENT_MIN_FRAMES   80U
@@ -44,9 +44,16 @@
 /* How long each interlude runs before the ripple resumes. */
 #define CIRNO_INTERLUDE_FRAMES   1500U
 
+/* Boot wipe: light each LED once in sequence at a visible level. Without it the
+ * first sparkle is ~8 s away (event_wait counts down at 10 fps) and the strip
+ * looks frozen to anyone watching right after power-up. */
+#define CIRNO_BOOT_FRAMES        (WS2812_LED_COUNT * 3U)
+#define CIRNO_BOOT_VALUE         90U
+
 static uint16_t random_state;
 static uint8_t mode;
 static uint16_t mode_frame;
+static uint8_t boot_frames;
 
 static uint8_t flash[WS2812_LED_COUNT];
 static uint8_t event_wait;
@@ -497,9 +504,41 @@ static void AdvanceInterludeMode(void)
     }
 }
 
+static void RenderBootWipe(void)
+{
+    uint8_t index = (uint8_t)(boot_frames / 3U);
+    uint8_t phase = (uint8_t)(boot_frames % 3U);
+    uint8_t i;
+    uint8_t red;
+    uint8_t green;
+    uint8_t blue;
+    uint8_t value = (phase == 2U) ? 0U : CIRNO_BOOT_VALUE;
+
+    for (i = 0U; i < WS2812_LED_COUNT; ++i)
+    {
+        if (i == index)
+        {
+            red = value;
+            green = value;
+            blue = value;
+        }
+        else
+        {
+            red = 0U;
+            green = 0U;
+            blue = 0U;
+        }
+        WS2812_SetPixel(i, red, green, blue);
+    }
+}
+
 static void RenderFrame(void)
 {
-    if (mode == CIRNO_MODE_RIPPLE)
+    if (boot_frames < CIRNO_BOOT_FRAMES)
+    {
+        RenderBootWipe();
+    }
+    else if (mode == CIRNO_MODE_RIPPLE)
     {
         RenderRipple();
     }
@@ -516,7 +555,11 @@ static void RenderFrame(void)
 
 static void AdvanceFrame(void)
 {
-    if (mode == CIRNO_MODE_RIPPLE)
+    if (boot_frames < CIRNO_BOOT_FRAMES)
+    {
+        ++boot_frames;
+    }
+    else if (mode == CIRNO_MODE_RIPPLE)
     {
         AdvanceRippleMode();
     }
@@ -549,7 +592,9 @@ void LED_Animation_Init(void)
     random_state = 0xA57BU;
     mode = CIRNO_MODE_RIPPLE;
     mode_frame = 0U;
-    event_wait = CIRNO_EVENT_MIN_FRAMES;
+    boot_frames = 0U;
+    /* First sparkle lands almost immediately instead of after event_wait. */
+    event_wait = 4U;
     ripple_head = 0U;
     ripple_direction = 1U;
     ripple_remaining = 0U;
