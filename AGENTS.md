@@ -10,6 +10,7 @@ CH32V208WBU6 PCB 调试器固件，目标是通过 USB HID 提供 ARM CMSIS-DAP/
 - `firmware/cmsis_dap/`：CMSIS-DAP 核心及本板 `DAP_config.h`；SWD 只启用 PA5/PA7。
 - `firmware/tools/`：Linux hidraw 探测和 SWD 波形触发脚本。
 - `firmware/build/`：Make 生成的 `.bin/.hex/.elf/.map`，不要手工编辑。
+- `.agents/skills/`：项目内技能。改灯效前先看索引表。
 - `Netlist_ReimuMoePCB_DAPLink_2026-09-23.txt`：`reimu` 分支引脚事实来源；旧网表不要覆盖它。
 - `Netlist_CirnoMoePCB_DAPLink_2026-09-27.txt`：`cirno` 分支网表事实来源；板上只有 6 颗 WS2812（`LED3~LED8`），串联顺序为 `LED6 → LED7 → LED8 → LED5 → LED4 → LED3`。旧文件 `..._2026-09-26.txt` 记录的 12 颗是错的，不要再引用。
 - `cirno` 灯带数据线实测接在 PA2（网表 `DI` 标的是 PA13/U2.48，与实物不一致，以实测为准）。
@@ -66,8 +67,15 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<toolchain-prefix> usb
 - `DAP_SWD_Sequence` 请求格式必须包含命令号、序列数量、每个 sequence info 和数据；常见错误是漏掉序列数量字节。
 - SWD 波形采集固定使用 CH0=SWCLK、CH1=SWDIO、CH2=RST；目标复位未接出时 CH2 没有有效目标复位波形。
 
+## 技能
+
+| 技能 | 何时加载 |
+|---|---|
+| [moepcb-led-patterns](.agents/skills/moepcb-led-patterns/SKILL.md) | 改灯效、加光效、调相位/亮度/情绪层、排查动画不对；先读它再动 `led_animation.c` |
+
 ## WS2812 调试约束
 
+- 光效设计范式（相位扇、样式族、全局 morph、时序常量）见技能 `moepcb-led-patterns`。
 - WS2812 数据输出使用 `firmware/dap/ws2812.c` 的裸机 RISC-V 汇编时序；当前 CH32V208 启动环境中，不要在发送函数内读写 `mstatus` CSR。实测这会使程序在第一个数据位输出前停住。
 - 发送修复后的实测波形约为 `800 kHz`、高电平约 `340 ns`，可作为逻辑分析仪的基本判据。
 - WCH QingKe V4 的 SysTick 轮询计时必须置 `STK_CTLR` 的 `STRE`（bit3，自动重装载）。`STRE=0` 时计数器越过 `CMP` 后继续递增，`CNTIF` 只置位一次，非阻塞计时会永久停在第一帧；重写 `CMP` 无法重启已在运行的计数器，只有 `INIT`（bit5）能重新装载 `CNT`。SDK 参考：https://github.com/openwch/ch32v20x ；寄存器参考：QingKe V4 Microprocessor Manual System Timer 章节。
