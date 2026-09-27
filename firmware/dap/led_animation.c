@@ -18,14 +18,25 @@
 #define CIRNO_HUE_DEGREES        360U
 #define CIRNO_ICY_HUE            ((190U * CIRNO_HUE_STEPS) / CIRNO_HUE_DEGREES)
 
-/* Fixed spectrum base: one hue per LED, evenly spread over the color wheel. */
+/* Cirno MoePCB standby is blue: MoePCB::icy() twinkles at H = 140..250
+ * (cyan through blue) with a 5% chance of a yellow accent. Keep the whole
+ * standby inside that palette instead of spreading a full rainbow.
+ * Reference: https://github.com/MizuhasiYukkie/MoePCB */
 #define CIRNO_BASE_VALUE         15U
-#define CIRNO_BASE_SATURATION    128U
+#define CIRNO_BASE_SATURATION    200U
+#define CIRNO_BASE_HUE_DEG       186U
+#define CIRNO_BASE_HUE_STEP_DEG  10U
 
 /* Sparkle ripple. */
 #define CIRNO_FLASH_MIN          30U
 #define CIRNO_FLASH_MAX          60U
-#define CIRNO_FLASH_SATURATION   220U
+#define CIRNO_FLASH_SATURATION   235U
+#define CIRNO_ICY_HUE_MIN_DEG    140U
+#define CIRNO_ICY_HUE_MAX_DEG    250U
+#define CIRNO_ICY_HUE_SPAN_DEG   (CIRNO_ICY_HUE_MAX_DEG - CIRNO_ICY_HUE_MIN_DEG)
+#define CIRNO_ACCENT_HUE_DEG     42U
+#define CIRNO_ACCENT_HUE_CHANCE  20U /* 5% of 0..99 draws */
+#define CIRNO_ACCENT_SATURATION  180U
 #define CIRNO_FLASH_DECAY        1U
 #define CIRNO_EVENT_MIN_FRAMES   80U
 #define CIRNO_EVENT_MAX_FRAMES   160U
@@ -34,12 +45,20 @@
 #define CIRNO_RIPPLE_SEQUENCES   3U
 #define CIRNO_SWEEP_HOLD_FRAMES  12U
 
-/* MoePCB breath(): general_cnt/3 peaks at 84, so mirror that range. */
+/* MoePCB breath(): general_cnt/3 peaks at 84, so mirror that range. A faint
+ * tint keeps the breathing LED inside the Cirno blue palette. */
 #define CIRNO_BREATH_MAX         85U
+#define CIRNO_BREATH_HUE_DEG     200U
+#define CIRNO_BREATH_SATURATION  30U
 #define CIRNO_ICY_BASE           10U
 #define CIRNO_ICY_TWINKLE_MIN    40U
 #define CIRNO_ICY_TWINKLE_MAX    65U
+
+/* Gaming interlude: MoePCB::gaming() sweeps the full wheel, which would put
+ * pink and red on a Cirno board. Restrict the sweep to cyan..violet. */
 #define CIRNO_GAMING_VALUE       65U
+#define CIRNO_GAMING_HUE_BASE_DEG 170U
+#define CIRNO_GAMING_HUE_SPAN_DEG 100U
 
 /* How long each interlude runs before the ripple resumes. */
 #define CIRNO_INTERLUDE_FRAMES   1500U
@@ -56,6 +75,7 @@ static uint16_t mode_frame;
 static uint8_t boot_frames;
 
 static uint8_t flash[WS2812_LED_COUNT];
+static uint16_t flash_hue[WS2812_LED_COUNT];
 static uint8_t event_wait;
 static uint8_t ripple_head;
 static uint8_t ripple_direction;
@@ -198,9 +218,29 @@ static void ColorFromHue(uint16_t hue, uint8_t saturation, uint8_t value,
     }
 }
 
-static uint16_t LogicalHue(uint8_t index)
+static uint16_t HueFromDegrees(uint32_t degrees)
 {
-    return (uint16_t)((uint32_t)index * CIRNO_HUE_STEPS / WS2812_LED_COUNT);
+    return (uint16_t)((degrees * CIRNO_HUE_STEPS) / CIRNO_HUE_DEGREES);
+}
+
+/* Standby base hue: a narrow band of blue that deepens along the chain. */
+static uint16_t CirnoBaseHue(uint8_t index)
+{
+    return HueFromDegrees(CIRNO_BASE_HUE_DEG +
+                          (uint32_t)index * CIRNO_BASE_HUE_STEP_DEG);
+}
+
+/* MoePCB::icy() sparkle hue: mostly cyan-blue, rarely a yellow accent. */
+static uint16_t NextIcyHue(void)
+{
+    uint16_t value = NextRandom();
+
+    if ((value % 100U) < CIRNO_ACCENT_HUE_CHANCE)
+    {
+        return HueFromDegrees(CIRNO_ACCENT_HUE_DEG);
+    }
+    return HueFromDegrees(CIRNO_ICY_HUE_MIN_DEG +
+                          (NextRandom() % (CIRNO_ICY_HUE_SPAN_DEG + 1U)));
 }
 
 /* ---- sparkle ripple (Reimu standby) -------------------------------------- */
@@ -225,7 +265,7 @@ static void RenderRipple(void)
 
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
-        ColorFromHue(LogicalHue(i),
+        ColorFromHue(flash[i] == 0U ? CirnoBaseHue(i) : flash_hue[i],
                      flash[i] == 0U ? CIRNO_BASE_SATURATION :
                                       CIRNO_FLASH_SATURATION,
                      flash[i] == 0U ? CIRNO_BASE_VALUE : flash[i],
@@ -249,6 +289,7 @@ static void StartRipple(void)
     ripple_direction = ((value & 3U) == 0U) ? 0U : 1U;
     ripple_remaining = (uint8_t)(1U + ((value >> 3U) & 3U));
     flash[ripple_head] = RandomFlashValue((uint16_t)(value >> 5U));
+    flash_hue[ripple_head] = NextIcyHue();
 }
 
 static void AdvanceRipple(uint16_t random_value)
@@ -281,6 +322,7 @@ static void AdvanceRipple(uint16_t random_value)
 
     ripple_head = next;
     flash[next] = RandomFlashValue(random_value);
+    flash_hue[next] = NextIcyHue();
     --ripple_remaining;
 }
 
@@ -313,6 +355,7 @@ static void AdvanceSweep(uint16_t random_value)
     if (sweep_index < WS2812_LED_COUNT)
     {
         flash[sweep_index] = RandomFlashValue(random_value);
+        flash_hue[sweep_index] = CirnoBaseHue(sweep_index);
         ++sweep_index;
         sweep_wait = CIRNO_SWEEP_HOLD_FRAMES;
     }
@@ -457,7 +500,8 @@ static void RenderBreath(void)
     uint8_t breath_value = (uint8_t)((uint16_t)Triangular(general_counter) *
                                      CIRNO_BREATH_MAX / 127U);
 
-    ColorFromHue(0U, 0U, breath_value, &red, &green, &blue);
+    ColorFromHue(HueFromDegrees(CIRNO_BREATH_HUE_DEG), CIRNO_BREATH_SATURATION,
+                 breath_value, &red, &green, &blue);
     WS2812_SetPixel(0U, red, green, blue);
 
     for (i = 1U; i < WS2812_LED_COUNT; ++i)
@@ -481,8 +525,9 @@ static void RenderGaming(void)
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
         uint8_t phase_counter = (uint8_t)(gaming_counter - (uint8_t)(i * 20U));
-        uint16_t hue = (uint16_t)((uint16_t)phase_counter *
-                                  CIRNO_HUE_STEPS / 255U);
+        uint16_t hue = HueFromDegrees(CIRNO_GAMING_HUE_BASE_DEG +
+                                      ((uint32_t)phase_counter *
+                                       CIRNO_GAMING_HUE_SPAN_DEG) / 255U);
 
         ColorFromHue(hue, 255U, CIRNO_GAMING_VALUE, &red, &green, &blue);
         WS2812_SetPixel(i, red, green, blue);
@@ -626,6 +671,7 @@ void LED_Animation_Init(void)
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
         flash[i] = 0U;
+        flash_hue[i] = CirnoBaseHue(i);
     }
     ResetInterludeState();
     RenderFrame();
