@@ -3,9 +3,24 @@
  * Based on ARM CMSIS_5 CMSIS/DAP/Firmware/Config/DAP_config.h (Apache-2.0)
  * https://github.com/ARM-software/CMSIS_5
  *
- * Pin mapping (Cirno branch; see Netlist_CirnoMoePCB_DAPLink_2026-09-26.txt):
- *   SWCLK = U2.21/PA5 (CLK_O, via R10)
- *   SWDIO = U2.23/PA7 (DIO_O, via R12)
+ * Pin mapping. Two candidate routings exist and they disagree, so both are
+ * selectable at build time, and firmware/tools/swd_selftest_check.py is the
+ * bench test that tells them apart:
+ *
+ *   default          SWCLK = U2.21/PA5 (CLK_O, via R10)
+ *                    SWDIO = U2.23/PA7 (DIO_O, via R12)
+ *                    The pair the reimu netlist routes this way, and the pair
+ *                    every image built so far has assumed.
+ *
+ *   -DSWD_PINS_CIRNO SWCLK = U2.36/PB13 (CLK_O, via R10)
+ *                    SWDIO = U2.38/PB15 (DIO_O, via R12)
+ *                    The pair Netlist_CirnoMoePCB_DAPLink_2026-09-27.txt
+ *                    actually wires to the H1 pads (H1.7 = CLK_O, H1.9 =
+ *                    DIO_O). On the cirno board U2.21/U2.23 are unconnected
+ *                    single-pin nets, so the default pair cannot reach the
+ *                    header at all. Package pins per the CH32V208 datasheet:
+ *                    PB12=35 PB13=36 PB14=37 PB15=38, PA13/SWDIO=48.
+ *
  *   WS2812 data = PA2/U2.16 through the Cirno external connection
  *   Target nRESET is not connected; U2.8/NRST resets this MCU only.
  */
@@ -55,14 +70,34 @@
 
 /* --- GPIO helpers ------------------------------------------------------- */
 
-/* SWCLK on U2.21 = PA5 (CH32V208WBU6 QFN68 pinout) */
+/* --- SWD pin pair -------------------------------------------------------- */
+
+#if defined(SWD_PINS_CIRNO)
+#define SWCLK_GPIO              GPIOB
+#define SWCLK_PIN               GPIO_Pin_13
+#define SWDIO_GPIO              GPIOB
+#define SWDIO_PIN               GPIO_Pin_15
+#define SWDIO_PIN_NUM           15U
+#define SWD_GPIO_CLOCKS         (RCC_APB2Periph_GPIOB | RCC_APB2Periph_AFIO)
+#else
 #define SWCLK_GPIO              GPIOA
 #define SWCLK_PIN               GPIO_Pin_5
-
-/* SWDIO on U2.23 = PA7 (CH32V208WBU6 QFN68 pinout) */
 #define SWDIO_GPIO              GPIOA
 #define SWDIO_PIN               GPIO_Pin_7
 #define SWDIO_PIN_NUM           7U
+#define SWD_GPIO_CLOCKS         (RCC_APB2Periph_GPIOA | RCC_APB2Periph_AFIO)
+#endif
+
+/* The DIO direction switch has to reach the right half of the GPIO config
+ * register: pins 0-7 live in CFGLR, pins 8-15 in CFGHR. With the cirno pair
+ * (PB15) that difference decides whether the pin ever becomes an output. */
+#if (SWDIO_PIN_NUM < 8U)
+#define SWDIO_CFG_REG           SWDIO_GPIO->CFGLR
+#define SWDIO_CFG_SHIFT()       (SWDIO_PIN_NUM * 4U)
+#else
+#define SWDIO_CFG_REG           SWDIO_GPIO->CFGHR
+#define SWDIO_CFG_SHIFT()       ((SWDIO_PIN_NUM - 8U) * 4U)
+#endif
 
 __STATIC_INLINE uint8_t DAP_GetVendorString (char *str) {
   (void)str; return 0U;
@@ -94,7 +129,7 @@ __STATIC_INLINE uint8_t DAP_GetProductFirmwareVersionString (char *str) {
 __STATIC_INLINE void PORT_SWD_SETUP (void) {
   GPIO_InitTypeDef g = {0};
 
-  RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA | RCC_APB2Periph_AFIO, ENABLE);
+  RCC_APB2PeriphClockCmd(SWD_GPIO_CLOCKS, ENABLE);
   GPIO_ResetBits(SWCLK_GPIO, SWCLK_PIN);
   g.GPIO_Pin   = SWCLK_PIN;
   g.GPIO_Speed = GPIO_Speed_50MHz;
@@ -159,16 +194,16 @@ __STATIC_FORCEINLINE void PIN_SWDIO_OUT (uint32_t bit) {
 
 __STATIC_FORCEINLINE void PIN_SWDIO_OUT_ENABLE (void) {
   /* Push-pull output (50 MHz). Direction is released before target ACK/data. */
-  volatile uint32_t *cfg = &SWDIO_GPIO->CFGLR;
-  uint32_t shift = SWDIO_PIN_NUM * 4U;
+  volatile uint32_t *cfg = &SWDIO_CFG_REG;
+  uint32_t shift = SWDIO_CFG_SHIFT();
   *cfg = (*cfg & ~(0xFU << shift)) | (0x3U << shift);
 }
 
 __STATIC_FORCEINLINE void PIN_SWDIO_OUT_DISABLE (void) {
   /* Input pull-up, CNF=10 MODE=00. The target may still pull SWDIO low. */
   SWDIO_GPIO->BSHR = SWDIO_PIN;
-  volatile uint32_t *cfg = &SWDIO_GPIO->CFGLR;
-  uint32_t shift = SWDIO_PIN_NUM * 4U;
+  volatile uint32_t *cfg = &SWDIO_CFG_REG;
+  uint32_t shift = SWDIO_CFG_SHIFT();
   *cfg = (*cfg & ~(0xFU << shift)) | (0x8U << shift);
 }
 

@@ -28,6 +28,8 @@ USB_DAP_DEBUG_J_TARGET := $(BUILD)/cirno_usb_dap_debug_j
 USB_DAP_DEBUG_K_TARGET := $(BUILD)/cirno_usb_dap_debug_k
 USB_DAP_DEBUG_L_TARGET := $(BUILD)/cirno_usb_dap_debug_l
 USB_DAP_DEBUG_N_TARGET := $(BUILD)/cirno_usb_dap_debug_n
+SWD_SELFTEST_TARGET := $(BUILD)/cirno_swd_selftest
+SWD_SELFTEST_NETLIST_TARGET := $(BUILD)/cirno_swd_selftest_netlist
 DAP_DIR := dap
 CMSIS_DIR := cmsis_dap
 CPPFLAGS := -DCH32V20x_D8W -I. -I$(DAP_DIR) -I$(CMSIS_DIR) -I$(DEBUG) -I$(SRC)/Peripheral/inc -I$(SRC)/Core -I$(EXAMPLE)
@@ -54,7 +56,7 @@ DAP_SOURCES := $(DAP_DIR)/daplink_main.c \
                $(SRC)/Peripheral/src/ch32v20x_misc.c
 DAP_LDFLAGS := -march=rv32imac -mabi=ilp32 -nostartfiles -TLink.ld -Wl,--gc-sections --specs=nano.specs --specs=nosys.specs
 
-.PHONY: all check check-sdk clean daplink usb-hid-probe usb-hsi-probe usb-dap-isolation usb-dap-native usb-dap-native-runtime usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c usb-dap-debug-d usb-dap-debug-e usb-dap-debug-f usb-dap-debug-g usb-dap-debug-h usb-dap-debug-i usb-dap-debug-j usb-dap-debug-k usb-dap-debug-l usb-dap-debug-n
+.PHONY: all check check-sdk clean daplink usb-hid-probe usb-hsi-probe usb-dap-isolation usb-dap-native usb-dap-native-runtime usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c usb-dap-debug-d usb-dap-debug-e usb-dap-debug-f usb-dap-debug-g usb-dap-debug-h usb-dap-debug-i usb-dap-debug-j usb-dap-debug-k usb-dap-debug-l usb-dap-debug-n swd-selftest swd-selftest-netlist
 all: $(TARGET).hex $(TARGET).bin
 
 daplink: $(DAP_TARGET).hex $(DAP_TARGET).bin
@@ -100,8 +102,19 @@ usb-dap-debug-g: $(USB_DAP_DEBUG_G_TARGET).hex $(USB_DAP_DEBUG_G_TARGET).bin
 
 usb-dap-debug-h: $(USB_DAP_DEBUG_H_TARGET).hex $(USB_DAP_DEBUG_H_TARGET).bin
 
+# SWD self-test images: power-up traffic, no USB, no host. These exist to tell a
+# wiring fault from a logic-analyzer fault; see firmware/tools/SWD_SELFTEST.md.
+#   swd-selftest         SWCLK/SWDIO on PA5/PA7  -- what every other image uses
+#   swd-selftest-netlist SWCLK/SWDIO on PB13/PB15 -- what the cirno netlist
+#                        actually routes through R10/R12 to H1.7/H1.9
+# Flash one, capture, compare: whichever image puts the A5 5A A5 A5 signature on
+# the pads is the pair the board is wired for.
+swd-selftest: $(SWD_SELFTEST_TARGET).hex $(SWD_SELFTEST_TARGET).bin
+
+swd-selftest-netlist: $(SWD_SELFTEST_NETLIST_TARGET).hex $(SWD_SELFTEST_NETLIST_TARGET).bin
+
 clean:
-	rm -f $(BUILD)/cirno_gpio_test.* $(BUILD)/cirno_dap.* $(BUILD)/cirno_usb_hid_probe.* $(BUILD)/cirno_usb_dap_isolation.* $(BUILD)/cirno_usb_dap_native.* $(BUILD)/cirno_usb_dap_native_runtime.* $(BUILD)/cirno_usb_dap_debug_*.*
+	rm -f $(BUILD)/cirno_gpio_test.* $(BUILD)/cirno_dap.* $(BUILD)/cirno_usb_hid_probe.* $(BUILD)/cirno_usb_dap_isolation.* $(BUILD)/cirno_usb_dap_native.* $(BUILD)/cirno_usb_dap_native_runtime.* $(BUILD)/cirno_usb_dap_debug_*.* $(BUILD)/cirno_swd_selftest*.*
 
 check-sdk:
 	@test -f "$(SDK_DIR)/.git/HEAD" && test "$$(git -C "$(SDK_DIR)" rev-parse HEAD)" = "$(SDK_REVISION)" || \
@@ -436,8 +449,61 @@ $(USB_DAP_DEBUG_N_TARGET).bin: $(USB_DAP_DEBUG_N_TARGET).elf
 
 usb-dap-debug-n: $(USB_DAP_DEBUG_N_TARGET).hex $(USB_DAP_DEBUG_N_TARGET).bin
 
+# SWD clock for the self-test images. 100 kHz is the default so that even a
+# 1 MS/s analyzer gets ten samples per clock; raise it to match a real DAPLink
+# session once the wiring is known to be good.
+SWDCLOCK ?= 100000
+ifneq ($(words $(SWDCLOCK)),1)
+$(error SWDCLOCK must be a single number of Hz -- got '$(SWDCLOCK)')
+endif
+ifneq ($(filter $(SWDCLOCK),$(shell echo $(SWDCLOCK) | tr -cd '0-9')),$(SWDCLOCK))
+$(error SWDCLOCK must be a decimal number of Hz -- got '$(SWDCLOCK)')
+endif
+ifneq ($(shell test '$(SWDCLOCK)' -gt 0 2>/dev/null && echo ok),ok)
+$(error SWDCLOCK must be greater than zero -- got '$(SWDCLOCK)')
+endif
+SWD_SELFTEST_CLOCK_DEFS := -DSWD_SELFTEST_CLOCK=$(SWDCLOCK)U
+
+# No USB driver, no LED animation, no host: the DAP core plus the GPIO and
+# clock sources, which is all the self-test drives.
+SWD_SELFTEST_SOURCES := $(DAP_DIR)/swd_selftest_main.c \
+                       $(DAP_DIR)/ws2812.c \
+                       $(CMSIS_DIR)/DAP.c \
+                       $(CMSIS_DIR)/SW_DP.c \
+                       $(CMSIS_DIR)/JTAG_DP.c \
+                       $(CMSIS_DIR)/DAP_vendor.c \
+                       $(DAP_DIR)/dap_util.c \
+                       $(EXAMPLE)/system_ch32v20x.c \
+                       $(SRC)/Peripheral/src/ch32v20x_gpio.c \
+                       $(SRC)/Peripheral/src/ch32v20x_rcc.c \
+                       $(SRC)/Peripheral/src/ch32v20x_misc.c
+
+SWD_SELFTEST_HEADERS := $(DAP_DIR)/ws2812.h $(wildcard $(CMSIS_DIR)/*.h)
+
+$(SWD_SELFTEST_TARGET).elf: $(SWD_SELFTEST_SOURCES) $(STARTUP) $(SWD_SELFTEST_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(SWD_SELFTEST_CLOCK_DEFS) $(SWD_SELFTEST_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(SWD_SELFTEST_TARGET).map -o $@
+	$(SIZE) $@
+
+$(SWD_SELFTEST_TARGET).hex: $(SWD_SELFTEST_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(SWD_SELFTEST_TARGET).bin: $(SWD_SELFTEST_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
+$(SWD_SELFTEST_NETLIST_TARGET).elf: $(SWD_SELFTEST_SOURCES) $(STARTUP) $(SWD_SELFTEST_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(SWD_SELFTEST_CLOCK_DEFS) -DSWD_PINS_CIRNO $(SWD_SELFTEST_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(SWD_SELFTEST_NETLIST_TARGET).map -o $@
+	$(SIZE) $@
+
+$(SWD_SELFTEST_NETLIST_TARGET).hex: $(SWD_SELFTEST_NETLIST_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(SWD_SELFTEST_NETLIST_TARGET).bin: $(SWD_SELFTEST_NETLIST_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
 check: check-sdk
 	$(CC) $(CPPFLAGS) $(CFLAGS) -fsyntax-only $(SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -fsyntax-only $(DAP_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -fsyntax-only $(USB_HID_PROBE_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -fsyntax-only $(USB_DAP_NATIVE_RUNTIME_SOURCES)
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(SWD_SELFTEST_CLOCK_DEFS) -fsyntax-only $(SWD_SELFTEST_SOURCES)
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(SWD_SELFTEST_CLOCK_DEFS) -DSWD_PINS_CIRNO -fsyntax-only $(SWD_SELFTEST_SOURCES)
