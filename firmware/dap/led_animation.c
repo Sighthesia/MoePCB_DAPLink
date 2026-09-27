@@ -3,44 +3,37 @@
 #include "led_animation.h"
 
 /* Standby is the Reimu-branch sparkle ripple, re-targeted at the Cirno single
- * chain: a fixed colour base, randomly timed sparkle events that walk the
+ * chain: a faint fixed colour base, randomly timed sparkle events that walk the
  * chain, and a full per-LED sweep after every six events. The only difference
- * from Reimu is the palette, which stays inside the Cirno MoePCB blue range.
+ * from Reimu is the palette, which is pinned to the strip's inherent cyan-blue
+ * so resting, sparkling and sweeping all read as the same colour.
  *
- * Palette reference (MoePCB::icy twinkles at H = 140..250 with a 5% chance of
- * a yellow accent):
+ * Palette reference (MoePCB::icy uses the cool half of the wheel):
  * https://github.com/MizuhasiYukkie/MoePCB
  */
 
 #define CIRNO_HUE_STEPS          1536U
 #define CIRNO_HUE_DEGREES        360U
 
-/* Fixed base: a low-saturation cool white so the LEDs read as their own
- * inherent colour with a blue bias, per the Cirno MoePCB look. The hue band is
- * subtle at this saturation; it only keeps the six slots from being
- * perfectly identical. */
-#define CIRNO_BASE_VALUE         14U
-#define CIRNO_BASE_SATURATION    45U
-#define CIRNO_BASE_HUE_DEG       195U
-#define CIRNO_BASE_HUE_STEP_DEG  8U
+/* Inherent colour of the strip: cyan-blue, held inside 180..220 degrees for
+ * every state. The resting level sits at 1% (3/255) so the standby glow is a
+ * faint tint rather than a visible lamp, while sparkles and the sweep reuse
+ * the same hue band so nothing ever reads as a different colour. */
+#define CIRNO_BASE_VALUE         3U
+#define CIRNO_BASE_SATURATION    255U
+#define CIRNO_BASE_HUE_DEG       180U
+#define CIRNO_BASE_HUE_SPAN_DEG  40U
 
 /* Sparkle ripple. */
 #define CIRNO_FLASH_MIN          30U
 #define CIRNO_FLASH_MAX          60U
-#define CIRNO_FLASH_SATURATION   235U
+#define CIRNO_FLASH_SATURATION   255U
 #define CIRNO_FLASH_DECAY        1U
 #define CIRNO_EVENT_MIN_FRAMES   80U
 #define CIRNO_EVENT_MAX_FRAMES   160U
 #define CIRNO_RIPPLE_STEP_FRAMES 8U
 #define CIRNO_RIPPLE_EVENTS      6U
 #define CIRNO_SWEEP_HOLD_FRAMES  12U
-
-#define CIRNO_ICY_HUE_MIN_DEG    140U
-#define CIRNO_ICY_HUE_MAX_DEG    250U
-#define CIRNO_ICY_HUE_SPAN_DEG   (CIRNO_ICY_HUE_MAX_DEG - CIRNO_ICY_HUE_MIN_DEG)
-#define CIRNO_ACCENT_HUE_DEG     42U
-#define CIRNO_ACCENT_HUE_CHANCE  20U /* 5% of 0..99 draws */
-#define CIRNO_ACCENT_SATURATION  180U
 
 /* Boot wipe: light each LED once in sequence. Without it the first sparkle is
  * seconds away (event_wait counts down at 100 fps) and the strip looks frozen
@@ -141,22 +134,19 @@ static uint16_t HueFromDegrees(uint32_t degrees)
     return (uint16_t)((degrees * CIRNO_HUE_STEPS) / CIRNO_HUE_DEGREES);
 }
 
-/* Standby base hue: a narrow band of blue that deepens along the chain. */
+/* Inherent hue for a resting slot: spread across the cyan-blue band. */
 static uint16_t CirnoBaseHue(uint8_t index)
 {
     return HueFromDegrees(CIRNO_BASE_HUE_DEG +
-                          (uint32_t)index * CIRNO_BASE_HUE_STEP_DEG);
+                          ((uint32_t)index * CIRNO_BASE_HUE_SPAN_DEG) /
+                              (WS2812_LED_COUNT - 1U));
 }
 
-/* MoePCB::icy() sparkle hue: mostly cyan-blue, rarely a yellow accent. */
-static uint16_t NextIcyHue(void)
+/* Sparkles stay inside the same band so the strip never shifts off-colour. */
+static uint16_t CirnoSparkleHue(void)
 {
-    if ((NextRandom() % 100U) < CIRNO_ACCENT_HUE_CHANCE)
-    {
-        return HueFromDegrees(CIRNO_ACCENT_HUE_DEG);
-    }
-    return HueFromDegrees(CIRNO_ICY_HUE_MIN_DEG +
-                          (NextRandom() % (CIRNO_ICY_HUE_SPAN_DEG + 1U)));
+    return HueFromDegrees(CIRNO_BASE_HUE_DEG +
+                          (NextRandom() % (CIRNO_BASE_HUE_SPAN_DEG + 1U)));
 }
 
 static void ColorFromHue(uint16_t hue, uint8_t saturation, uint8_t value,
@@ -286,7 +276,7 @@ static void StartRipple(void)
     ripple_direction = ((value & 3U) == 0U) ? 0U : 1U;
     ripple_remaining = (uint8_t)(1U + ((value >> 3U) & 3U));
     flash[ripple_head] = RandomFlashValue((uint16_t)(value >> 5U));
-    flash_hue[ripple_head] = NextIcyHue();
+    flash_hue[ripple_head] = CirnoSparkleHue();
 }
 
 static void AdvanceRipple(uint16_t random_value)
@@ -319,7 +309,7 @@ static void AdvanceRipple(uint16_t random_value)
 
     ripple_head = next;
     flash[next] = RandomFlashValue(random_value);
-    flash_hue[next] = NextIcyHue();
+    flash_hue[next] = CirnoSparkleHue();
     --ripple_remaining;
 }
 
