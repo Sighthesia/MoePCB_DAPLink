@@ -16,11 +16,12 @@
 #define CIRNO_HUE_DEGREES        360U
 
 /* Inherent colour of the strip: cyan-blue, held inside 180..220 degrees for
- * every state. The resting level sits at 1% (3/255) so the standby glow is a
- * faint tint rather than a visible lamp, while sparkles and the sweep reuse
- * the same hue band so nothing ever reads as a different colour. */
+ * every state. The resting level keeps a low saturation so the standby reads
+ * as a cool near-white with a blue bias rather than a saturated blue, matching
+ * the MoePCB board's own look. Sparkles and the sweep reuse the same hue band
+ * so nothing ever reads as a different colour. */
 #define CIRNO_BASE_VALUE         3U
-#define CIRNO_BASE_SATURATION    255U
+#define CIRNO_BASE_SATURATION    60U
 #define CIRNO_BASE_HUE_DEG       180U
 #define CIRNO_BASE_HUE_SPAN_DEG  40U
 
@@ -28,12 +29,15 @@
 #define CIRNO_FLASH_MIN          30U
 #define CIRNO_FLASH_MAX          60U
 #define CIRNO_FLASH_SATURATION   255U
-#define CIRNO_FLASH_DECAY        1U
 #define CIRNO_EVENT_MIN_FRAMES   80U
 #define CIRNO_EVENT_MAX_FRAMES   160U
 #define CIRNO_RIPPLE_STEP_FRAMES 8U
 #define CIRNO_RIPPLE_EVENTS      6U
 #define CIRNO_SWEEP_HOLD_FRAMES  12U
+
+/* Sparkles and the sweep fade out over three times the original duration:
+ * the level drops by one every three frames instead of every frame. */
+#define CIRNO_DECAY_STEPS       3U
 
 /* Boot wipe: light each LED once in sequence. Without it the first sparkle is
  * seconds away (event_wait counts down at 100 fps) and the strip looks frozen
@@ -76,6 +80,7 @@ static const uint8_t cirno_diag_slots[] = { 0U, 2U, 5U };
 static uint16_t random_state;
 static uint8_t flash[WS2812_LED_COUNT];
 static uint16_t flash_hue[WS2812_LED_COUNT];
+static uint8_t decay_phase;
 static uint8_t event_wait;
 static uint8_t ripple_head;
 static uint8_t ripple_direction;
@@ -204,10 +209,21 @@ static void DecayFlash(void)
 {
     uint8_t i;
 
+    /* Step down one level every CIRNO_DECAY_STEPS frames, which stretches the
+     * fade to exactly that multiple of its original length while keeping the
+     * original linear ramp. */
+    decay_phase = (uint8_t)((decay_phase + 1U) % CIRNO_DECAY_STEPS);
+    if (decay_phase != 0U)
+    {
+        return;
+    }
+
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
-        flash[i] = (flash[i] > CIRNO_FLASH_DECAY) ?
-                   (uint8_t)(flash[i] - CIRNO_FLASH_DECAY) : 0U;
+        if (flash[i] > 0U)
+        {
+            --flash[i];
+        }
     }
 }
 
@@ -276,7 +292,7 @@ static void StartRipple(void)
     ripple_direction = ((value & 3U) == 0U) ? 0U : 1U;
     ripple_remaining = (uint8_t)(1U + ((value >> 3U) & 3U));
     flash[ripple_head] = RandomFlashValue((uint16_t)(value >> 5U));
-    flash_hue[ripple_head] = CirnoSparkleHue();
+    flash_hue[ripple_head] = CirnoSparkleHue() & 0x7FFU;
 }
 
 static void AdvanceRipple(uint16_t random_value)
@@ -309,7 +325,7 @@ static void AdvanceRipple(uint16_t random_value)
 
     ripple_head = next;
     flash[next] = RandomFlashValue(random_value);
-    flash_hue[next] = CirnoSparkleHue();
+    flash_hue[next] = CirnoSparkleHue() & 0x7FFU;
     --ripple_remaining;
 }
 
@@ -473,6 +489,7 @@ void LED_Animation_Init(void)
     sweep_index = 0U;
     sweep_wait = 0U;
     boot_frames = 0U;
+    decay_phase = 0U;
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
         flash[i] = 0U;
