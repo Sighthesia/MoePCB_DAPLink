@@ -53,6 +53,10 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> PATTERN=2 all
 | 2 | `LED_PATTERN_RAINBOW` | 6 秒一圈的完整彩虹 |
 | 3 | `LED_PATTERN_GAMING` | 0.85 秒一圈的高速全彩 |
 | 4 | `LED_PATTERN_RIPPLE` | 亮带沿链走过 + 逐颗走查 |
+| 5 | `LED_PATTERN_STAR` | **灯带真正全黑**，只有零星一点闪一下（95% 暖黄 / 5% 蓝） |
+
+`LED_PATTERNICY` 与 `LED_PATTERN_STAR` 的根本区别就是范式说的那条：前者是
+"每颗灯微弱发光 + 一颗爆发"，后者底色四档全为 0，只有命中的那颗亮。
 
 运行时切换用 `LED_Animation_SetPattern()` / `LED_Animation_NextPattern()`
 （摸裙切模式的钩子，`PC3` 接线后由上升沿调用）。

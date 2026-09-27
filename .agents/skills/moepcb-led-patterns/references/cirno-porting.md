@@ -65,6 +65,7 @@
 | `LED_PATTERN_RAINBOW` (2) | V 25，S 255 | 0001 `rainbow(A)` | 6 秒一圈的完整彩虹，偶有自然闪烁 |
 | `LED_PATTERN_GAMING` (3) | V 65，S 255 | 0002/0003 `gaming` | 0.85 秒一圈的高速全彩，最亮 |
 | `LED_PATTERN_RIPPLE` (4) | V 3~60 | 无（Reimu 分支自创） | 一道亮带沿链走过，每 6 次事件逐颗走查 |
+| `LED_PATTERN_STAR` (5) | 底色 0，闪点 10~165 | 0005 `twinklestar(A)` | 灯带真正全黑，只有零星一点闪一下 |
 
 摸裙切模式的钩子是 `LED_Animation_NextPattern()`；本板 `PC3` 未接线，所以目前没有调用者。
 
@@ -145,10 +146,44 @@
 ⚠️ 参考的 `_brightness` 是**没有初值的类成员**，`begin()` 也不设置它，
 实际跑的是 RAM 里的残留值。本板显式给了默认值。
 
-### 6. 稀疏星点 `twinklestar`
+### 6. ~~稀疏星点 `twinklestar`~~ — **已完成**
 
-真·稀疏点光（常态全灭）。适合做"待机时几乎不亮，偶尔一颗闪一下"的低功耗观感。
-与现有 icy 的区别：icy 是"每颗灯都微弱发光 + 一颗爆发"，twinklestar 是"全灭 + 一颗亮"。
+`LED_PATTERN_STAR`。与 icy 的根本区别正是范式说的那条：icy 是"每颗灯微弱发光 +
+一颗爆发"，twinklestar 是"**底色四档全是 0**，只有随机命中的那一颗亮"。
+
+| 表 | 档 0/1/2/3 | 来源 |
+|---|---|---|
+| `star_base_table` | 0 / **0** / 0 / 0 | 参考 `star_brightnessTable`（全 0） |
+| `star_twinkle_table` | 10 / **25** / 75 / 165 | 参考 `star_twinkleTable` |
+| `star_odds_table` | 1/200 / **1/150** / 1/120 / 1/100 | 参考按档位内联的 randomness |
+
+命中色 95% 暖黄（30~60°）、5% 蓝（140~250°），饱和度都压到 180。
+命中后指令值瞬亮、下一帧回 0，**完全靠 `update()` 追従褪色**——所以这个样式
+不需要 amount 计数器，是全部样式里最短的一个。饱和度按参考每帧 -3 走
+"熄火"，用 `flash_sat[]` 存。
+
+**已实现子模式 A**（未命中时正常衰减）。参考还有子模式 B（未命中时把
+`V_raw` 钉在 `V_last`，星点冻结而不褪），本板没做，需要的话是一行。
+
+#### ⚠️ 一处已知的时长偏离
+
+星点的褪色**完全由共享追従层决定**，而追従是每帧生效的。本板 100Hz 是参考
+50Hz 的两倍，所以同样的帧数只花一半墙钟时间：
+
+| 档 | 峰值 | 本板 | 参考 |
+|---|---|---|---|
+| 0 | 10 | 0.20 s | 0.40 s |
+| 1 | 25 | 0.50 s | 0.92 s |
+| 2 | 75 | 0.91 s | 1.56 s |
+| 3 | 165 | 1.16 s | 2.02 s |
+
+**没有为此改共享追従层**，因为 icy（1.84 s，用户已确认）和 ripple 的褪时都
+挂在同一层上，改它会连带改动那些已经调好的效果。方向性是对的——越暗越短，
+和参考一致，只是整体快一倍。要改的话有两条路：把追従除数 30 调到 60
+（影响所有样式），或给星点加一段保持期（观感变成"先亮住再褪"，不是单纯变慢）。
+
+实测占空比（300 秒模拟）：档 0 单灯 4.2%、档 1 13.3%、档 2 28.7%。
+对比 icy 档 1 是 34% **且底色常亮**——差异一眼可辨。
 
 ---
 
@@ -256,7 +291,7 @@
 | `WrapDelta` | ✅ C 的 `%` 负数陷阱的归一化（坑位 14） |
 | `random_state` | `NextRandom()`（16-bit 最大周期 LFSR + `MixRandom()` 消相关） |
 | `led_id_last` 守卫 | `icy_last_led`（icy 与 rainbow 闪烁共用） |
-| `pattern1()` / `pattern2()` | ✅ `RenderPattern()` / `AdvancePattern()` 的 `switch`，5 个模式 |
+| `pattern1()` / `pattern2()` | ✅ `RenderPattern()` / `AdvancePattern()` 的 `switch`，6 个模式 |
 | `update()` | `LedUpdate()`（时基 + 钩子 + 追従 + 唯一 `WS2812_Show()`） |
 | `MoePCB_Task()` | `LED_Animation_Service()`（协作式主循环调用） |
 | `begin()` | `LED_Animation_Init()`（调用方需先 `WS2812_Init()`） |
@@ -296,6 +331,6 @@ make -C firmware SDK_DIR=../vendor/ch32v20x \
 - [ ] `map(0,255 -> 0,360)` 折出 360 的情形是否显式折回？
 - [ ] 没有在 `ws2812.c` 的发送函数里加新的 CSR 访问？
 - [ ] SysTick 的 `STRE` 还在？
-- [ ] 改动没有破坏 5 个 `PATTERN=` 模式和 `-DCIRNO_LED_DIAG` 的**整链**构建？
+- [ ] 改动没有破坏 6 个 `PATTERN=` 模式、4 个 `BRIGHTNESS=` 档和 `-DCIRNO_LED_DIAG` 的**整链**构建？
       （`make check` 只验默认配置，务必每个 `PATTERN=n` 各编一次——`-fsyntax-only`
       不会报 unused-function，必须真链接才能发现某个模式下的死代码）

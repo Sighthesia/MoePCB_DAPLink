@@ -14,7 +14,8 @@
 #define LED_PATTERN_RAINBOW    2U /* slow full-spectrum flow, 6 s a turn    */
 #define LED_PATTERN_GAMING     3U /* fast full-spectrum flow, 0.85 s a turn */
 #define LED_PATTERN_RIPPLE     4U /* sparkle walking the chain, plus sweep  */
-#define LED_PATTERN_COUNT      5U
+#define LED_PATTERN_STAR       5U /* sparse points on a genuinely dark strip*/
+#define LED_PATTERN_COUNT      6U
 
 /* The caller must initialize WS2812 GPIO before this function. It renders and
  * sends the initial frame; the service function is safe to call repeatedly

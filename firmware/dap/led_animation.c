@@ -51,6 +51,26 @@ static const uint8_t gaming_value_table[4] = { 25U, 65U, 175U, 250U };
 static const uint8_t ripple_flash_min_table[4] = { 18U, 30U, 76U, 117U };
 static const uint8_t ripple_flash_max_table[4] = { 36U, 60U, 152U, 235U };
 
+/* twinklestar: the opposite of icy. icy keeps a dim base and flares one LED off
+ * it; twinklestar's base is zero at every level, so the strip is genuinely dark
+ * and only a random point is ever lit. The odds table is the other half of the
+ * idea -- the dimmer the level, the harder a point is to hit. */
+static const uint8_t star_base_table[4] = { 0U, 0U, 0U, 0U };
+static const uint8_t star_twinkle_table[4] = { 10U, 25U, 75U, 165U };
+static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
+
+/* Hit colour: 95% warm yellow, 5% blue, saturation pulled back either way.
+ * (The reference's comments here are swapped against its code -- they read "95%
+ * yellow" on the blue branch and "5% yellow" on the one that assigns a blue hue.
+ * The code's behaviour is 95% yellow, and that is what is ported.) */
+#define CIRNO_STAR_SATURATION      180U
+#define CIRNO_STAR_SAT_DECAY       3U
+#define CIRNO_STAR_HUE_MIN_DEG     30U
+#define CIRNO_STAR_HUE_SPAN_DEG    30U
+#define CIRNO_STAR_BLUE_HUE_MIN_DEG  140U
+#define CIRNO_STAR_BLUE_HUE_SPAN_DEG 110U
+#define CIRNO_STAR_BLUE_ODDS       5U
+
 /* The activity stages deliberately stay off the tables: masterspark() hardcodes
  * 255 and 80 in the library rather than reading a brightness level, and its job
  * is to be unmissable. Dimming a "the probe is busy right now" signal would
@@ -1146,6 +1166,92 @@ static void AdvanceActivity(void)
     }
 }
 
+/* ---- twinklestar pattern (LED_PATTERN_STAR) ------------------------------ */
+
+/* Sub-mode A only. The reference also has a B that pins V_raw to the previous
+ * value on a miss, so points freeze instead of fading; it is left out here to
+ * keep the pattern count down, and the hold is one line if it is ever wanted.
+ *
+ * There is no amount counter here, which is what makes this style cheap: a hit
+ * writes the twinkle level into the commanded value and snaps it, and the very
+ * next frame commands zero again and lets the update() chase do the fading.
+ * flash_hue / flash_sat are borrowed for the per-point colour and its
+ * saturation "burn off"; both are idle whenever this pattern is not selected. */
+static void RenderStar(void)
+{
+    uint8_t i;
+
+    for (i = 0U; i < WS2812_LED_COUNT; ++i)
+    {
+        cmd_hue[i] = flash_hue[i];
+        cmd_sat[i] = flash_sat[i];
+        /* AdvanceStar has already run this beat, so snap_pending is the record
+         * of "struck on this very frame" -- LedUpdate clears it after the
+         * snapshot is taken. Reading it here is what stops this renderer from
+         * overwriting the twinkle level AdvanceStar just asked for; without it
+         * the commanded value would go straight back to zero and no point would
+         * ever be struck. */
+        cmd_val[i] = (snap_pending[i] != 0U) ? star_twinkle_table[brightness]
+                                             : star_base_table[brightness];
+    }
+}
+
+static void AdvanceStar(void)
+{
+    uint8_t i;
+    uint16_t odds = star_odds_table[brightness];
+
+    /* The reference drops the commanded saturation by three per frame so a
+     * point desaturates as it fades. */
+    for (i = 0U; i < WS2812_LED_COUNT; ++i)
+    {
+        if (flash_sat[i] > CIRNO_STAR_SAT_DECAY)
+        {
+            flash_sat[i] = (uint8_t)(flash_sat[i] - CIRNO_STAR_SAT_DECAY);
+        }
+        else
+        {
+            flash_sat[i] = 0U;
+        }
+    }
+
+    /* One roll per LED, gated to every other frame for the same 100 Hz reason as
+     * the icy flare. */
+    flare_phase ^= 1U;
+    if (flare_phase == 0U)
+    {
+        return;
+    }
+
+    for (i = 0U; i < WS2812_LED_COUNT; ++i)
+    {
+        if ((NextRandom() % odds) != 0U)
+        {
+            continue;
+        }
+        if (i == icy_last_led)
+        {
+            continue; /* never strike the same LED twice running */
+        }
+        icy_last_led = (uint8_t)i;
+
+        if ((NextRandom() % 100U) < CIRNO_STAR_BLUE_ODDS)
+        {
+            flash_hue[i] = HueFromDegrees(CIRNO_STAR_BLUE_HUE_MIN_DEG +
+                                         (NextRandom() %
+                                          (CIRNO_STAR_BLUE_HUE_SPAN_DEG + 1U)));
+        }
+        else
+        {
+            flash_hue[i] = HueFromDegrees(CIRNO_STAR_HUE_MIN_DEG +
+                                         (NextRandom() %
+                                          (CIRNO_STAR_HUE_SPAN_DEG + 1U)));
+        }
+        flash_sat[i] = CIRNO_STAR_SATURATION;
+        snap_pending[i] = 1U; /* a point is struck, it does not swell */
+    }
+}
+
 /* ---- rendering ----------------------------------------------------------- */
 
 static void RenderBootWipe(void)
@@ -1189,6 +1295,9 @@ static void RenderPattern(void)
         case LED_PATTERN_GAMING:
             RenderGaming();
             break;
+        case LED_PATTERN_STAR:
+            RenderStar();
+            break;
         default:
             RenderRipple();
             break;
@@ -1208,6 +1317,9 @@ static void AdvancePattern(void)
             break;
         case LED_PATTERN_GAMING:
             AdvanceGaming();
+            break;
+        case LED_PATTERN_STAR:
+            AdvanceStar();
             break;
         default:
             AdvanceRippleMode();

@@ -225,7 +225,7 @@ $(USB_DAP_NATIVE_TARGET).bin: $(USB_DAP_NATIVE_TARGET).elf
 # This only picks the starting value; LED_Animation_SetPattern() changes it live.
 #   0 = icy dim standby (default)   1 = icy stepped
 #   2 = rainbow slow flow           3 = gaming fast flow
-#   4 = walking ripple
+#   4 = walking ripple              5 = sparse twinklestar
 # Brightness level at power-up, 0-3. Only picks the starting value;
 # LED_Animation_AddBrightness() changes it live. Level 1 is the default because
 # every value the firmware used before the tables existed was that level's
@@ -254,8 +254,10 @@ else ifeq ($(PATTERN),3)
 PATTERN_DEFS := -DCIRNO_BOOT_PATTERN=LED_PATTERN_GAMING
 else ifeq ($(PATTERN),4)
 PATTERN_DEFS := -DCIRNO_BOOT_PATTERN=LED_PATTERN_RIPPLE
+else ifeq ($(PATTERN),5)
+PATTERN_DEFS := -DCIRNO_BOOT_PATTERN=LED_PATTERN_STAR
 else
-$(error PATTERN must be 0, 1, 2, 3 or 4 -- got '$(PATTERN)')
+$(error PATTERN must be 0, 1, 2, 3, 4 or 5 -- got '$(PATTERN)')
 endif
 
 USB_DAP_NATIVE_RUNTIME_SOURCES := $(DAP_DIR)/usb_dap_native_runtime_main.c \
