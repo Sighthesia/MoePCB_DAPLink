@@ -67,7 +67,14 @@ static uint16_t twinkle_hue[WS2812_LED_COUNT];
 static uint8_t twinkle_saturation[WS2812_LED_COUNT];
 static uint8_t twinkle_last_led;
 
-static uint32_t next_frame_cycles;
+/* Frame pacing. SysTick is used instead of the rdcycle performance counter:
+ * rdcycle reads back a constant on this part, which pinned the animation to a
+ * single frame. SysTick is already relied upon by Delay_Us() in the USB
+ * driver, so it is a proven timebase here. */
+static uint32_t elapsed_ms;
+static uint32_t next_frame_ms;
+
+#define CIRNO_FRAME_MS  10U
 
 /* Chain position survey: light selected physical slots at full white. A slot
  * that stays dark is a hardware fault rather than a mapping problem.
@@ -82,12 +89,32 @@ static const uint8_t cirno_diag_slots[] = { 0U, 2U, 5U };
 #endif
 #endif
 
-static uint32_t LED_ReadCycles(void)
+static void LED_TickStart(void)
 {
-    uint32_t cycles;
+    SysTick->CTLR = 0;
+    SysTick->SR = 0;
+    SysTick->CNT = 0;
+    SysTick->CMP = (SystemCoreClock / 1000U) - 1U;
+    SysTick->CTLR = 1U;
+}
 
-    __asm__ volatile ("rdcycle %0" : "=r"(cycles));
-    return cycles;
+/* Count 1 ms ticks by polling the SysTick overflow flag. The main loop spins
+ * far faster than 1 ms, so no tick is missed in practice; a missed tick only
+ * makes the animation run slower, never stall it. */
+static uint32_t LED_Millis(void)
+{
+    /* Delay_Us() in the USB driver borrows SysTick for short waits and leaves
+     * it disabled, so re-arm whenever that happened. */
+    if ((SysTick->CTLR & 1U) == 0U)
+    {
+        LED_TickStart();
+    }
+    if ((SysTick->SR & 1U) != 0U)
+    {
+        SysTick->SR = 0;
+        ++elapsed_ms;
+    }
+    return elapsed_ms;
 }
 
 static uint16_t NextRandom(void)
@@ -514,7 +541,9 @@ void LED_Animation_Init(void)
         WS2812_SetPhysicalPixel(cirno_diag_slots[i], 255U, 255U, 255U);
     }
     WS2812_Show();
-    next_frame_cycles = LED_ReadCycles();
+    elapsed_ms = 0U;
+    next_frame_ms = CIRNO_FRAME_MS;
+    LED_TickStart();
     return;
 #else
     random_state = 0xA57BU;
@@ -538,18 +567,20 @@ void LED_Animation_Init(void)
     }
     ResetInterludeState();
     RenderFrame();
-    next_frame_cycles = LED_ReadCycles();
+    elapsed_ms = 0U;
+    next_frame_ms = CIRNO_FRAME_MS;
+    LED_TickStart();
 #endif
 }
 
 void LED_Animation_Service(void)
 {
-    uint32_t now = LED_ReadCycles();
-
-    if ((int32_t)(now - next_frame_cycles) < 0)
+    if ((int32_t)(LED_Millis() - next_frame_ms) < 0)
     {
         return;
     }
+    next_frame_ms += CIRNO_FRAME_MS;
+
 #ifdef CIRNO_LED_DIAG
     /* Steady survey output: resend so the LEDs never latch a stale frame.
      * Referencing the state machine keeps it compiled and warning-free. */
@@ -557,6 +588,5 @@ void LED_Animation_Service(void)
     WS2812_Show();
 #else
     AdvanceFrame();
-    next_frame_cycles = LED_ReadCycles() + SystemCoreClock / 100U;
 #endif
 }

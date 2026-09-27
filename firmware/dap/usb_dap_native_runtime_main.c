@@ -76,8 +76,20 @@ int main(void)
     USBFS_RCC_Init();
     USBFS_Device_Init(ENABLE);
 
+#if !defined(REIMU_RT_NO_DAP)
+    /* The LED animation must not depend on USB enumeration: gating it behind
+     * SET_CONFIGURATION left the strip frozen on its first frame whenever the
+     * host reset the bus or never configured the device. DAP_Setup() also
+     * calls WS2812_Init() later; doing it here is idempotent. */
+    WS2812_Init();
+    LED_Animation_Init();
+#endif
+
     while (1)
     {
+#if !defined(REIMU_RT_NO_DAP)
+        LED_Animation_Service();
+#endif
 #if defined(REIMU_RT_NO_DAP)
         /* Bisection debug-a: strong ISR hooks + runtime BSS stay linked, but
          * neither DAP_Setup() nor the runtime service ever runs. */
@@ -125,7 +137,6 @@ int main(void)
 #if !defined(REIMU_RT_SERVICE_ONLY)
 #if !defined(REIMU_RT_SETUP_ONLY)
             DAP_Setup();
-            LED_Animation_Init();
 #else
             DAP_Setup();
 #endif
@@ -139,9 +150,6 @@ int main(void)
         {
 #if !defined(REIMU_RT_SETUP_ONLY)
             DAP_Native_Runtime_Service();
-#if !defined(REIMU_RT_SERVICE_ONLY)
-            LED_Animation_Service();
-#endif
 #endif
         }
 #endif
