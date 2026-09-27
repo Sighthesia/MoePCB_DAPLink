@@ -9,6 +9,14 @@
  * The previous Reimu-style walking ripple is still available: build with
  * -DCIRNO_STANDBY_RIPPLE to select it instead.
  *
+ * Colour follows MoePCB's two-layer model: a style only ever writes the
+ * commanded H/S/V triple, and LedUpdate() chases the actual values from it
+ * (H hard-cut, S one tenth per frame, V one thirtieth per frame with a fixed
+ * half-step near black). A style that wants a LED to flare instantly snaps the
+ * actual value with LedSnap() instead of waiting for the chase. Everything the
+ * styles share -- including the place a future mood overlay would hook into --
+ * lives in LedUpdate(), so no style has to change when one is added.
+ *
  * Reference (MoePCB::icy sub-mode A):
  * https://github.com/MizuhasiYukkie/MoePCB
  */
@@ -16,11 +24,14 @@
 #define CIRNO_HUE_STEPS          1536U
 #define CIRNO_HUE_DEGREES        360U
 
-/* Inherent colour of the strip: cyan-blue, held inside 180..220 degrees for
- * every state. The resting level keeps a low saturation so the standby reads
- * as a cool near-white with a blue bias rather than a saturated blue, matching
- * the MoePCB board's own look. Sparkles and the sweep reuse the same hue band
- * so nothing ever reads as a different colour. */
+/* Resting colour of the strip: a cyan-blue band walked across the chain from
+ * 180 to 220 degrees, at a very low value and saturation so the standby reads
+ * as a cool near-white with a blue bias rather than a saturated blue.
+ *
+ * Sparkles deliberately leave this band -- the reference samples 140..250 and
+ * sprinkles 5% warm yellow -- so a flare is a different colour from the resting
+ * strip on purpose. The ripple's sparkles stay inside the band instead, which
+ * is what keeps that mode reading as one continuous colour. */
 #define CIRNO_BASE_VALUE         3U
 #define CIRNO_BASE_SATURATION    60U
 #define CIRNO_BASE_HUE_DEG       180U
@@ -98,12 +109,37 @@ static const uint8_t cirno_diag_slots[] = { 0U, 2U, 5U };
 #endif
 
 static uint16_t random_state;
+
+/* ---- two-layer colour, MoePCB update() model ----------------------------- */
+
+/* Commanded values. A style overwrites these freely every frame and never
+ * looks at them again. */
+static uint16_t cmd_hue[WS2812_LED_COUNT];
+static uint8_t cmd_sat[WS2812_LED_COUNT];
+static uint8_t cmd_val[WS2812_LED_COUNT];
+
+/* Actual values. Only LedUpdate() moves these, plus an explicit LedSnap() from
+ * a style that needs an instant hit. V is kept in halves: the reference chases
+ * V_raw by (V - V_raw) / 30 and then steps by 0.5 per frame near black, and
+ * neither a division nor a half step fits a uint8_t. */
+static uint16_t raw_hue[WS2812_LED_COUNT];
+static uint8_t raw_sat[WS2812_LED_COUNT];
+static uint16_t raw_val_half[WS2812_LED_COUNT];
+
+/* Set by a style on the frame it starts a flare, so LedUpdate() snaps instead
+ * of chasing. A flare that waits for the chase would climb for a third of a
+ * second and read as a swell rather than a sparkle. */
+static uint8_t snap_pending[WS2812_LED_COUNT];
+
+/* Per-style state. */
 static uint8_t flash[WS2812_LED_COUNT];
 static uint16_t flash_hue[WS2812_LED_COUNT];
 static uint8_t flash_sat[WS2812_LED_COUNT];
 static uint8_t boot_frames;
 static uint8_t icy_last_led;
+#ifndef CIRNO_STANDBY_RIPPLE
 static uint8_t flare_phase;
+#endif
 static uint32_t elapsed_ms;
 static uint32_t next_frame_ms;
 
@@ -216,6 +252,40 @@ static uint16_t CirnoSparkleHue(void)
 }
 #endif
 
+static uint8_t Blend8(uint8_t from, uint8_t to, uint8_t fraction)
+{
+    int32_t span = (int32_t)to - (int32_t)from;
+
+    /* The result always lands between the two endpoints, so no clamp needed. */
+    return (uint8_t)((int32_t)from + (span * (int32_t)fraction) / 255);
+}
+
+/* Interpolate along the shorter arc of the colour wheel, which is the same rule
+ * MoePCB's morph() uses for its mood overlays. */
+static uint16_t HueBlend(uint16_t from, uint16_t to, uint8_t fraction)
+{
+    int32_t half = (int32_t)(CIRNO_HUE_STEPS / 2U);
+    int32_t span = (int32_t)to - (int32_t)from;
+    int32_t result;
+
+    if (span > half)
+    {
+        span -= (int32_t)CIRNO_HUE_STEPS;
+    }
+    else if (span < -half)
+    {
+        span += (int32_t)CIRNO_HUE_STEPS;
+    }
+
+    result = ((int32_t)from + (span * (int32_t)fraction) / 255) %
+             (int32_t)CIRNO_HUE_STEPS;
+    if (result < 0)
+    {
+        result += (int32_t)CIRNO_HUE_STEPS;
+    }
+    return (uint16_t)result;
+}
+
 static void ColorFromHue(uint16_t hue, uint8_t saturation, uint8_t value,
                          uint8_t *red, uint8_t *green, uint8_t *blue)
 {
@@ -265,6 +335,107 @@ static void ColorFromHue(uint16_t hue, uint8_t saturation, uint8_t value,
     }
 }
 
+/* ---- the update() layer --------------------------------------------------- */
+
+/* Copy a LED's commanded triple straight onto its actual triple. MoePCB
+ * styles call this whenever they want the change to land this frame instead of
+ * easing into it -- every instant flare in the library does. */
+static void LedSnap(uint8_t index)
+{
+    raw_hue[index] = (uint16_t)(cmd_hue[index] % CIRNO_HUE_STEPS);
+    raw_sat[index] = cmd_sat[index];
+    raw_val_half[index] = (uint16_t)cmd_val[index] * 2U;
+    snap_pending[index] = 0U;
+}
+
+/* Command one LED as a blend between its resting colour and a sparkle colour.
+ * fraction is 0 at rest and 255 fully flared.
+ *
+ * The blend runs in HSV rather than on finished RGB, which is what lets
+ * LedUpdate() own the interpolation afterwards. Blending finished RGB, as this
+ * used to, forced every style to hand-roll its own easing and left nowhere for
+ * a global overlay to attach. */
+static void LedCommandBlend(uint8_t index, uint8_t fraction,
+                            uint16_t hue, uint8_t sat, uint8_t val)
+{
+    cmd_hue[index] = HueBlend(CirnoBaseHue(index), hue, fraction);
+    cmd_sat[index] = Blend8(CIRNO_BASE_SATURATION, sat, fraction);
+    cmd_val[index] = Blend8(CIRNO_BASE_VALUE, val, fraction);
+}
+
+/* The single place commanded values become pixels: the MoePCB update() chase
+ * plus the mood-overlay hook.
+ *
+ * Follow the reference exactly -- H hard-cut with one wrap, S one tenth per
+ * frame, V one thirtieth per frame except near black where a proportional
+ * chase would crawl, so a fixed half-step takes over below V_raw 16.
+ *
+ * The reference holds S_raw and V_raw as float. Integer division truncates, so
+ * a plain delta / 30 rounds every gap under 30 half-levels to zero and the
+ * chase would freeze for good once the two values sat within 15 levels of each
+ * other. The one-step floor on both chases is what keeps the float behaviour
+ * without an FPU. */
+static void LedUpdate(void)
+{
+    uint8_t i;
+    uint16_t target;
+    int16_t delta;
+    uint8_t red;
+    uint8_t green;
+    uint8_t blue;
+
+    /* Mood overlay hook (angry / cold / heat / drunk). Nothing drives it yet --
+     * this board has no touch or IR input wired up. When one arrives, morph the
+     * commanded hue toward its target along the shorter arc and raise cmd_sat /
+     * cmd_val to at least the gauge, exactly as MoePCB::update() does before the
+     * chase below. It belongs here rather than in a style so that every style
+     * inherits it without being touched. */
+
+    for (i = 0U; i < WS2812_LED_COUNT; ++i)
+    {
+        int16_t step_q;
+
+        /* Hue is the one channel the reference cuts rather than eases. */
+        raw_hue[i] = (uint16_t)(cmd_hue[i] % CIRNO_HUE_STEPS);
+
+        delta = (int16_t)cmd_sat[i] - (int16_t)raw_sat[i];
+        step_q = (int16_t)(delta / 10);
+        if ((step_q == 0) && (delta != 0))
+        {
+            step_q = (delta > 0) ? 1 : -1;
+        }
+        raw_sat[i] = (uint8_t)((int16_t)raw_sat[i] + step_q);
+
+        target = (uint16_t)cmd_val[i] * 2U;
+        delta = (int16_t)target - (int16_t)raw_val_half[i];
+        if (raw_val_half[i] < 32U) /* V_raw below 16 */
+        {
+            raw_val_half[i] = (uint16_t)((int16_t)raw_val_half[i] +
+                                          ((delta > 0) ? 1 : ((delta < 0) ? -1 : 0)));
+        }
+        else
+        {
+            step_q = (int16_t)(delta / 30);
+            if ((step_q == 0) && (delta != 0))
+            {
+                step_q = (delta > 0) ? 1 : -1;
+            }
+            raw_val_half[i] = (uint16_t)((int16_t)raw_val_half[i] + step_q);
+        }
+
+        if (snap_pending[i] != 0U)
+        {
+            LedSnap(i);
+        }
+
+        ColorFromHue(raw_hue[i], raw_sat[i],
+                     (uint8_t)(raw_val_half[i] / 2U), &red, &green, &blue);
+        WS2812_SetPixel(i, red, green, blue);
+    }
+
+    WS2812_Show();
+}
+
 #ifdef CIRNO_STANDBY_RIPPLE
 /* ---- ripple state machine (identical in structure to the Reimu branch) --- */
 
@@ -290,44 +461,16 @@ static void DecayFlash(void)
     }
 }
 
-/* Blend a sparkle over the resting colour. A hard switch back to the base
- * colour made every sparkle end in a visible pop, so the flash amount drives a
- * continuous mix of both brightness and hue back down to the resting state. */
-static void RenderSparkle(uint8_t index)
+/* Command one LED of the ripple. A hard switch back to the base colour made
+ * every sparkle end in a visible pop, so the flash amount drives a continuous
+ * mix of brightness, saturation and hue back down to the resting state. */
+static void RippleStyle(uint8_t index)
 {
-    uint8_t base_red;
-    uint8_t base_green;
-    uint8_t base_blue;
-    uint8_t flash_red;
-    uint8_t flash_green;
-    uint8_t flash_blue;
     uint8_t amount = flash[index];
-    uint8_t mix;
-    int32_t span;
+    uint8_t mix = (uint8_t)(((uint32_t)amount * 255U) / CIRNO_FLASH_MAX);
 
-    if (amount == 0U)
-    {
-        ColorFromHue(CirnoBaseHue(index), CIRNO_BASE_SATURATION,
-                     CIRNO_BASE_VALUE, &base_red, &base_green, &base_blue);
-        WS2812_SetPixel(index, base_red, base_green, base_blue);
-        return;
-    }
-
-    mix = (uint8_t)(((uint32_t)amount * 255U) / CIRNO_FLASH_MAX);
-
-    ColorFromHue(CirnoBaseHue(index), CIRNO_BASE_SATURATION,
-                 CIRNO_BASE_VALUE, &base_red, &base_green, &base_blue);
-    ColorFromHue(flash_hue[index], CIRNO_FLASH_SATURATION, amount,
-                 &flash_red, &flash_green, &flash_blue);
-
-    span = (int32_t)flash_red - (int32_t)base_red;
-    base_red = (uint8_t)((int32_t)base_red + (span * (int32_t)mix) / 255);
-    span = (int32_t)flash_green - (int32_t)base_green;
-    base_green = (uint8_t)((int32_t)base_green + (span * (int32_t)mix) / 255);
-    span = (int32_t)flash_blue - (int32_t)base_blue;
-    base_blue = (uint8_t)((int32_t)base_blue + (span * (int32_t)mix) / 255);
-
-    WS2812_SetPixel(index, base_red, base_green, base_blue);
+    LedCommandBlend(index, mix, flash_hue[index], CIRNO_FLASH_SATURATION,
+                    amount);
 }
 
 static void RenderRipple(void)
@@ -336,7 +479,7 @@ static void RenderRipple(void)
 
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
-        RenderSparkle(i);
+        RippleStyle(i);
     }
 }
 
@@ -356,6 +499,7 @@ static void StartRipple(void)
     ripple_remaining = (uint8_t)(1U + ((value >> 3U) & 3U));
     flash[ripple_head] = RandomFlashValue((uint16_t)(value >> 5U));
     flash_hue[ripple_head] = CirnoSparkleHue() & 0x7FFU;
+    snap_pending[ripple_head] = 1U; /* a sparkle lands, it does not swell */
 }
 
 static void AdvanceRipple(uint16_t random_value)
@@ -389,6 +533,7 @@ static void AdvanceRipple(uint16_t random_value)
     ripple_head = next;
     flash[next] = RandomFlashValue(random_value);
     flash_hue[next] = CirnoSparkleHue() & 0x7FFU;
+    snap_pending[next] = 1U;
     --ripple_remaining;
 }
 
@@ -403,6 +548,7 @@ static void StartSweep(void)
     /* Light the first slot immediately so the mode change has no blank frame. */
     flash[0] = RandomFlashValue(NextRandom());
     flash_hue[0] = CirnoBaseHue(0);
+    snap_pending[0] = 1U;
     sweep_index = 1U;
     sweep_wait = CIRNO_SWEEP_HOLD_FRAMES;
 }
@@ -422,6 +568,7 @@ static void AdvanceSweep(uint16_t random_value)
     {
         flash[sweep_index] = RandomFlashValue(random_value);
         flash_hue[sweep_index] = CirnoBaseHue(sweep_index);
+        snap_pending[sweep_index] = 1U;
         ++sweep_index;
         sweep_wait = CIRNO_SWEEP_HOLD_FRAMES;
     }
@@ -475,6 +622,7 @@ static void AdvanceRippleMode(void)
 }
 #endif /* CIRNO_STANDBY_RIPPLE */
 
+#ifndef CIRNO_STANDBY_RIPPLE
 /* ---- icy standby (KNMK-0002A_Cirduino_Basic pattern mode 0) -------------- */
 
 /* MoePCB ramps V_raw toward the commanded V every frame, so a flare rises and
@@ -528,6 +676,7 @@ static void AdvanceIcyMode(void)
         /* A LED that is still fading may be re-ignited, exactly as the
          * reference re-asserts V_raw. */
         flash[i] = CIRNO_ICY_FLARE_VALUE;
+        snap_pending[i] = 1U;
         if ((NextRandom() % 100U) < CIRNO_ICY_ACCENT_ODDS)
         {
             flash_hue[i] = HueFromDegrees(CIRNO_ICY_ACCENT_HUE_DEG);
@@ -546,40 +695,22 @@ static void AdvanceIcyMode(void)
 static void RenderIcyMode(void)
 {
     uint8_t i;
-    uint8_t red;
-    uint8_t green;
-    uint8_t blue;
-    uint8_t amount;
-    uint8_t mix;
-    int32_t span;
 
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
-        ColorFromHue(CirnoBaseHue(i), CIRNO_BASE_SATURATION,
-                     CIRNO_BASE_VALUE, &red, &green, &blue);
+        uint8_t amount = flash[i];
+        uint8_t mix = 0U;
 
-        amount = flash[i];
         if (amount > CIRNO_ICY_BASE_VALUE)
         {
-            uint8_t flash_red;
-            uint8_t flash_green;
-            uint8_t flash_blue;
-
             mix = (uint8_t)(((uint32_t)(amount - CIRNO_ICY_BASE_VALUE) * 255U) /
                             (CIRNO_ICY_FLARE_VALUE - CIRNO_ICY_BASE_VALUE));
-            ColorFromHue(flash_hue[i], flash_sat[i], amount,
-                         &flash_red, &flash_green, &flash_blue);
-            span = (int32_t)flash_red - (int32_t)red;
-            red = (uint8_t)((int32_t)red + (span * (int32_t)mix) / 255);
-            span = (int32_t)flash_green - (int32_t)green;
-            green = (uint8_t)((int32_t)green + (span * (int32_t)mix) / 255);
-            span = (int32_t)flash_blue - (int32_t)blue;
-            blue = (uint8_t)((int32_t)blue + (span * (int32_t)mix) / 255);
         }
 
-        WS2812_SetPixel(i, red, green, blue);
+        LedCommandBlend(i, mix, flash_hue[i], flash_sat[i], amount);
     }
 }
+#endif /* !CIRNO_STANDBY_RIPPLE */
 
 /* ---- rendering ----------------------------------------------------------- */
 
@@ -594,11 +725,16 @@ static void RenderBootWipe(void)
     {
         if (i == index)
         {
-            WS2812_SetPixel(i, value, value, value);
+            /* Saturated white: a boot marker, not a standby colour. */
+            cmd_hue[i] = 0U;
+            cmd_sat[i] = 0U;
+            cmd_val[i] = value;
         }
         else
         {
-            WS2812_SetPixel(i, 0U, 0U, 0U);
+            cmd_hue[i] = 0U;
+            cmd_sat[i] = 0U;
+            cmd_val[i] = 0U;
         }
     }
 }
@@ -620,7 +756,7 @@ static void RenderFrame(void)
         RenderIcyMode();
     }
 #endif
-    WS2812_Show();
+    LedUpdate();
 }
 
 static void AdvanceFrame(void)
@@ -666,7 +802,9 @@ void LED_Animation_Init(void)
     boot_frames = 0U;
     decay_phase = 0U;
     icy_last_led = WS2812_LED_COUNT - 1U;
+#ifndef CIRNO_STANDBY_RIPPLE
     flare_phase = 0U;
+#endif
 #ifdef CIRNO_STANDBY_RIPPLE
     event_wait = 4U; /* first sparkle lands almost immediately */
     ripple_head = 0U;
@@ -680,9 +818,22 @@ void LED_Animation_Init(void)
 #endif
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
+        /* The ripple treats 0 as "fully at rest", so its amount counter has to
+         * start there; the icy style rests at the base level instead. */
+#ifdef CIRNO_STANDBY_RIPPLE
+        flash[i] = 0U;
+#else
         flash[i] = CIRNO_ICY_BASE_VALUE;
+#endif
         flash_hue[i] = CirnoBaseHue(i);
         flash_sat[i] = CIRNO_ICY_FLARE_SAT;
+        snap_pending[i] = 0U;
+        cmd_hue[i] = CirnoBaseHue(i);
+        cmd_sat[i] = CIRNO_BASE_SATURATION;
+        cmd_val[i] = CIRNO_BASE_VALUE;
+        raw_hue[i] = CirnoBaseHue(i);
+        raw_sat[i] = CIRNO_BASE_SATURATION;
+        raw_val_half[i] = (uint16_t)CIRNO_BASE_VALUE * 2U;
     }
     RenderFrame();
     elapsed_ms = 0U;

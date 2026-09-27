@@ -6,7 +6,7 @@
 - [已复刻的范式要素](#已复刻的范式要素)
 - [缺口清单（按建议优先级）](#缺口清单按建议优先级)
 - [移植坑位清单](#移植坑位清单)
-- [官方示例本身的三个 bug（不要照抄）](#官方示例本身的三个-bug不要照抄)
+- [官方示例本身的 bug（不要照抄）](#官方示例本身的-bug不要照抄)
 - [代码落点对照](#代码落点对照)
 - [自检清单](#自检清单)
 
@@ -39,10 +39,13 @@
 |---|---|
 | 20ms 节拍 + 协作式主循环 | ✅ SysTick + `STRE`（`led_animation.c:75`） |
 | 单一 render 函数 + 单一 advance 函数 | ✅ `RenderFrame()` / `AdvanceFrame()` |
+| **两层值 + `update()` 追従** | ✅ `cmd_hue/cmd_sat/cmd_val` → `raw_*` → `LedUpdate()`（H 硬切、S 每帧 1/10、V 每帧 1/30、暗端 ±0.5） |
+| **情绪 morph 钩子位置** | ✅ `LedUpdate()` 内的标注块，暂不驱动（本板无触摸/IR） |
+| 样式可直写实际值实现瞬亮 | ✅ `LedSnap()` + `snap_pending[]`，所有闪烁/走查均瞬亮 |
 | 低亮度基底 + 稀疏高光（`icy` 语义） | ✅ `CIRNO_ICY_*` + `AdvanceIcyMode()` / `RenderIcyMode()` |
-| 偶发闪烁 + `led_id_last` 守卫 | ✅ `icy_last_led`（`led_animation.c:474`） |
+| 偶发闪烁 + `led_id_last` 守卫 | ✅ `icy_last_led`，**逐灯每帧**各掷一次 1/200（隔帧门控，见坑位 9） |
 | 5% 异色 accent 点缀 | ✅ `CIRNO_ICY_ACCENT_ODDS` / `CIRNO_ICY_ACCENT_HUE_DEG` |
-| S 缓慢回落（"熄火"） | ✅ `flash[]` 每帧递减（`led_animation.c:462`） |
+| S 缓慢回落（"熄火"） | ✅ 由 `LedUpdate()` 的 1/10 追従承担（不再由样式自行衰减） |
 | 沿链跑的一道亮带（`masterspark` 语义） | ✅ `RenderRipple()` / `StartRipple()` / `StartSweep()`（`-DCIRNO_STANDBY_RIPPLE`） |
 | 启动时全灯扫一遍 | ✅ `RenderBootWipe()`（官方无此设计，为本板新增） |
 | 概率事件间隔抖动 | ✅ `CIRNO_EVENT_MIN_FRAMES..MAX_FRAMES` |
@@ -64,15 +67,14 @@
 - **顺带把 `CIRNO_STANDBY_RIPPLE` 的编译期开关改成运行时 `PATTERN_MODE`**
   （对应官方 `PATTERN_MODE` 0/1/2 循环；将来接 `PC3` 触摸上升沿即可切模式）
 
-### 2. 全局 morph 覆盖层 — 最高性价比
+### 2. 全局 morph 覆盖层 — 性价比最高，**钩子已就位**
 
-`angry/cold/heat/drunk` 的 HSV 混合，是"触摸改变整条颜色"最省代码的做法：
-**不用改任何样式代码**。本板尚无触摸输入，可先用 DAP 活动状态做钩子
-（例如"SWD 正在忙" → 琥珀色脉动）。
+`LedUpdate()` 里已留出标注好的插入点：把 `cmd_hue[i]` 沿较短方向 morph 向目标色相，
+并把 `cmd_sat[i]` / `cmd_val[i]` 抬到不低于 gauge，再交给下面的追従。
+**不需要改任何样式代码**——这正是两层值结构的意义。
 
-实现要点：`update()` 里对每颗灯算
-`H = morph(target_hue, H, gauge)`，沿色环取**较短方向**；
-`V = max(V, gauge) - pulsation`。用整数运算即可（QingKe V4 无 FPU）。
+本板尚无触摸输入，可先用 DAP 活动状态做钩子（例如"SWD 正在忙" → 琥珀色脉动）。
+`HueBlend()` 已实现较短方向插值，可直接复用。
 
 ### 3. Master Spark 三段式 — 对调试器有真实功能意义
 
@@ -122,18 +124,33 @@
 
 ### 结构
 
-8. **`RenderFrame()` 只能调一次 `WS2812_Show()`** —— 所有样式往 `SetPixel()` 写，最后统一 show。
+8. **`LedUpdate()` 是唯一调 `WS2812_Show()` 的地方** —— 样式只写 `cmd_*`，实际值和送显
+   都在 `LedUpdate()` 里，不要在样式里直接 `SetPixel()`。
 9. **`AdvanceFrame()` 与 `RenderFrame()` 必须成对**，别把状态推进塞进 render 里。
+10. **逐灯每帧的概率必须按 100Hz 折算** —— 参考在 50Hz 逐灯掷骰，本板 100Hz 直接照抄会
+    让事件密度翻倍。`AdvanceIcyMode()` 用 `flare_phase` 门控到隔帧一次。
+    叠加三倍慢衰减后，占空比会从 34% 冲到 93%（灯永远在闪），这是必须一起算的。
+11. **整数域照抄 float 追従会死锁** —— `H_raw/S_raw/V_raw` 在库里是 `float`，
+    `delta / 30` 截断后 `|delta| < 30` 时恒为 0。`LedUpdate()` 用「商为 0 且 delta 非 0
+    时保底走一格」复现。详见下面 bug 表第 4 条。
 
 ---
 
-## 官方示例本身的三个 bug（不要照抄）
+## 官方示例本身的 bug（不要照抄）
 
 | # | 位置 | 现象 | 原因 |
 |---|---|---|---|
 | 1 | 0003 Hina `case 1` 子模式 1 的 `rainbow(LED_k, 300*k, A)` | k≥2 时颜色乱跳 | `rainbow` 是唯一不做 `uint8_t` 截断的样式（float 相减），而 `update()` 的绕回**只补一圈**（`if(<0) +=360`），`300*2=600` → 负色相 → `map()` 出负数 → 截成 `uint16_t` 变成垃圾色。**该子模式是坏的。** |
 | 2 | 0007 Yukarino `gaming(LED6, 10*100)` 之类 | 想要的"加速"完全没生效 | `gaming` 的 `cnt_tmp` 是 `uint8_t`：`1000 mod 256 = 232`、`600 → 88`、`800 → 32`。想要 100 实际拿到 232。**倍数技巧在 uint8 域不成立。** |
 | 3 | 副模式字母 A/B/C/D | 照抄名字会串 | 每个样式对 A/B/C/D 的定义都不同（对照表见 `style-catalog.md` 末节）。唯一有源码注释定义的是 `rainbow`。 |
+
+另有一条**数值类型陷阱**，和上面三个 bug 同源（都是"作者想写什么"和"类型实际允许什么"不一致）：
+
+| # | 位置 | 现象 | 原因 |
+|---|---|---|---|
+| 4 | `icy` / `twinklestar` / `marisa_twinkle` 的 `S[led_id] = random(210, 330)` | 命中的灯有约 29% 概率变成接近白色，而不是预期的"高饱和水色" | `S[]` 是 `uint8_t`，`random(210, 330)` 返回 210..329，截断后 256..329 段回绕成 0..73，即饱和度掉到接近 0。注释「彩度をランダム変更」的意图（210 以上）无法用 8 位表达。**本板用固定 `CIRNO_ICY_FLARE_SAT = 255` 规避**，若要复刻"随机饱和度"需改用 `uint16_t` 中间量。 |
+
+顺带一条移植必知：`H_raw` / `S_raw` / `V_raw` 在库里是 **`float`**。照抄 `S_raw += (S - S_raw) / 10` 到整数域会因截断而死锁——`|delta| < 10`（或 `< 30`）时商恒为 0，追従永久停住。实测无托底时 V 永久卡在 17 不再下降。本板用「商为 0 且 delta 非 0 时保底走一格」复现 float 行为，详见 `led_animation.c:LedUpdate()`。
 
 外加一条移植注意点：库的 `icy` / `twinklestar` / `marisa_twinkle` 把
 `const uint8_t ...Table[4]` 声明在**函数体内** → 每次调用都重新初始化。
@@ -146,13 +163,15 @@
 | 范式概念 | 本板对应物 |
 |---|---|
 | `general_cnt` / `rainbow_cnt` / `gaming_cnt` | **缺** → 需新增计数器（相位扇的前提） |
-| `V[i]` / `V_raw[i]` 两层值 | `flash[WS2812_LED_COUNT]`（单个 amount，`RenderIcyMode` 自己做混合） |
+| `H[i] S[i] V[i]` 指令值 | `cmd_hue[]` / `cmd_sat[]` / `cmd_val[]`，由 `LedCommandBlend()` 写 |
+| `H_raw[i] S_raw[i] V_raw[i]` 实际值 | `raw_hue[]` / `raw_sat[]` / `raw_val_half[]`（V 以 0.5 为单位） |
+| 样式直写实际值（瞬亮） | `LedSnap()` + `snap_pending[]` |
 | `brightness` 0~3 | **缺** → 编译期常量 |
-| `angry/cold/heat` morph | **缺** |
-| `random_state` | `NextRandom()`（16-bit LFSR，最大周期抽头） |
+| `angry/cold/heat` morph | **缺**，但钩子在 `LedUpdate()` 内已标注 |
+| `random_state` | `NextRandom()`（16-bit 最大周期 LFSR + `MixRandom()` 消相关） |
 | `led_id_last` 守卫 | `icy_last_led` |
 | `pattern1()` / `pattern2()` | **缺** → 目前只有 `RenderIcyMode` / `RenderRipple`（后者编译期） |
-| `update()` | `RenderFrame()` + `WS2812_Show()` |
+| `update()` | `LedUpdate()`（追従 + 钩子 + 唯一 `WS2812_Show()`） |
 | `MoePCB_Task()` | `LED_Animation_Service()`（协作式主循环调用） |
 | `begin()` | `LED_Animation_Init()`（调用方需先 `WS2812_Init()`） |
 | `acknowledge()` | **缺** |
@@ -178,8 +197,13 @@ make -C firmware SDK_DIR=../vendor/ch32v20x \
 - [ ] 稀疏闪烁都加了"不与上一颗同灯"守卫？
 - [ ] 新增的帧数常量按 100Hz 换算过（官方值 ×2）？
 - [ ] 亮度表是整数 4 档，没有浮点？
-- [ ] `WS2812_Show()` 每帧只调一次？
+- [ ] `WS2812_Show()` 每帧只调一次？（现在固定在 `LedUpdate()` 末尾）
+- [ ] 新样式只写 `cmd_*`，没有直接 `SetPixel()`？
+- [ ] 瞬亮效果都置了 `snap_pending[]`，而不是等追従慢慢爬？
+- [ ] 整数除法追従都加了「商为 0 保底一格」，没有把 float 的 `/30` 直接照抄？
+- [ ] 随机数消耗步数是否随事件变化？若是，`MixRandom()` 是否还在？
 - [ ] 没有在 `ws2812.c` 的发送函数里加新的 CSR 访问？
 - [ ] SysTick 的 `STRE` 还在（第 75 行附近）？
 - [ ] 改动没有破坏 `-DCIRNO_STANDBY_RIPPLE` 和 `-DCIRNO_LED_DIAG` 两个编译期模式的构建？
-      （`make check` 只验默认配置，务必手动各编一次）
+      （`make check` 只验默认配置，务必手动各编**整链**一次——`-fsyntax-only`
+      不会报 unused-function，必须真链接才能发现某个模式下的死代码）
