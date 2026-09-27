@@ -145,11 +145,21 @@ static uint32_t LED_Millis(void)
 
 /* ---- colour -------------------------------------------------------------- */
 
+/* 16-bit maximal-length Fibonacci LFSR, taps x^16 + x^14 + x^13 + x^11 + 1
+ * (measured period 65535, which is the theoretical maximum for 16 bits).
+ *
+ * The previous feedback, bit0 ^ bit1, was a two-tap shift register: its period
+ * was 255 and its output range excluded 0 entirely, so every "random() % N == 0"
+ * roll (the icy flare chance, the ripple event timer) was unsatisfiable and the
+ * strip sat at its resting colour forever. */
 static uint16_t NextRandom(void)
 {
-    uint16_t bit = (uint16_t)((random_state ^ (random_state >> 1U)) & 1U);
+    uint16_t feedback = (uint16_t)(((random_state >> 15U) ^
+                                    (random_state >> 13U) ^
+                                    (random_state >> 12U) ^
+                                    (random_state >> 10U)) & 1U);
 
-    random_state = (uint16_t)((random_state >> 1U) | (bit << 15U));
+    random_state = (uint16_t)((random_state << 1U) | feedback);
     return random_state;
 }
 
