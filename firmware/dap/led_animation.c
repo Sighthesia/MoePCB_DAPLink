@@ -96,12 +96,19 @@ static const uint8_t cirno_diag_slots[] = { 0U, 2U, 5U };
 #endif
 #endif
 
+/* WCH's SysTick counts down from CMP to 0 and is ONE-SHOT: after the first
+ * expiry it sets COUNTFLAG and stops until CMP is written again. Delay_Us()
+ * hides this because it fully reprograms SysTick on every call. Poll-based
+ * pacing therefore has to re-arm on every tick, otherwise the animation
+ * freezes on its very first frame. */
+#define CIRNO_TICKS_PER_MS  (SystemCoreClock / 8000U)
+
 static void LED_TickStart(void)
 {
     SysTick->CTLR = 0;
     SysTick->SR = 0;
     SysTick->CNT = 0;
-    SysTick->CMP = (SystemCoreClock / 1000U) - 1U;
+    SysTick->CMP = CIRNO_TICKS_PER_MS - 1U;
     SysTick->CTLR = 1U;
 }
 
@@ -110,16 +117,17 @@ static void LED_TickStart(void)
  * makes the animation run slower, never stall it. */
 static uint32_t LED_Millis(void)
 {
-    /* Delay_Us() in the USB driver borrows SysTick for short waits and leaves
-     * it disabled, so re-arm whenever that happened. */
-    if ((SysTick->CTLR & 1U) == 0U)
-    {
-        LED_TickStart();
-    }
     if ((SysTick->SR & 1U) != 0U)
     {
         SysTick->SR = 0;
+        SysTick->CMP = CIRNO_TICKS_PER_MS - 1U; /* restart the one-shot */
         ++elapsed_ms;
+    }
+    else if ((SysTick->CTLR & 1U) == 0U)
+    {
+        /* Delay_Us() in the USB driver borrows SysTick for short waits and
+         * leaves it disabled, so re-arm whenever that happened. */
+        LED_TickStart();
     }
     return elapsed_ms;
 }
