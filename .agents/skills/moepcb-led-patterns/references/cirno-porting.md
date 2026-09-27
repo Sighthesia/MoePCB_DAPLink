@@ -42,30 +42,47 @@
 | **两层值 + `update()` 追従** | ✅ `cmd_hue/cmd_sat/cmd_val` → `raw_*` → `LedUpdate()`（H 硬切、S 每帧 1/10、V 每帧 1/30、暗端 ±0.5） |
 | **情绪 morph 钩子位置** | ✅ `LedUpdate()` 内的标注块，暂不驱动（本板无触摸/IR） |
 | 样式可直写实际值实现瞬亮 | ✅ `LedSnap()` + `snap_pending[]`，所有闪烁/走查均瞬亮 |
-| 低亮度基底 + 稀疏高光（`icy` 语义） | ✅ `CIRNO_ICY_*` + `AdvanceIcyMode()` / `RenderIcyMode()` |
-| 偶发闪烁 + `led_id_last` 守卫 | ✅ `icy_last_led`，**逐灯每帧**各掷一次 1/200（隔帧门控，见坑位 9） |
+| 低亮度基底 + 稀疏高光（`icy` 语义） | ✅ `CIRNO_ICY_*` + `AdvanceIcyMode()` / `RenderIcyMode()`（`LED_PATTERNICY`） |
+| `icy` 子模式 B（阶梯感 + 保持上次） | ✅ `LED_PATTERNICY_STEPPED`：1/50 概率、区间随机亮度、**不衰减**（冻结即数字感） |
+| **相位扇（单样式 + 逐灯相位）** | ✅ `RenderRainbow()` / `RenderGaming()`，相位按**逻辑索引** × 60°，覆盖 300° |
+| `rainbow` 慢轮 + 1/250 自然闪烁 | ✅ `LED_PATTERN_RAINBOW`，V=25，6.00 s/圈，闪烁靠两层值自己褪色 |
+| `gaming` 快轮 | ✅ `LED_PATTERN_GAMING`，V=65，`gaming_cnt += 3`（uint8 回绕），0.85 s/圈 |
+| 共享时基计数器在 `update()` 里步进 | ✅ `rainbow_cnt_q8` / `gaming_cnt` 在 `LedUpdate()` 内，切模式不重置 |
+| 运行时 `PATTERN_MODE` | ✅ `pattern_mode` + `LED_Animation_SetPattern/NextPattern/Pattern`；`-DCIRNO_BOOT_PATTERN` 只决定上电值 |
+| 偶发闪烁 + `led_id_last` 守卫 | ✅ `icy_last_led`，**逐灯每帧**各掷一次 1/200（隔帧门控，见坑位 10） |
 | 5% 异色 accent 点缀 | ✅ `CIRNO_ICY_ACCENT_ODDS` / `CIRNO_ICY_ACCENT_HUE_DEG` |
 | S 缓慢回落（"熄火"） | ✅ 由 `LedUpdate()` 的 1/10 追従承担（不再由样式自行衰减） |
-| 沿链跑的一道亮带（`masterspark` 语义） | ✅ `RenderRipple()` / `StartRipple()` / `StartSweep()`（`-DCIRNO_STANDBY_RIPPLE`） |
+| 沿链跑的一道亮带（`masterspark` 语义） | ✅ `LED_PATTERN_RIPPLE`：`RenderRipple()` / `StartRipple()` / `StartSweep()` |
 | 启动时全灯扫一遍 | ✅ `RenderBootWipe()`（官方无此设计，为本板新增） |
 | 概率事件间隔抖动 | ✅ `CIRNO_EVENT_MIN_FRAMES..MAX_FRAMES` |
 
-⚠️ **`CIRNO_STANDBY_RIPPLE` 是编译期开关，不是运行时模式。**
-要加真正的"三模式循环"（对应 `PATTERN_MODE`），见缺口 #1。
+### 五个模式的对照
+
+| 模式 | 值 | 参考出处 | 观感 |
+|---|---|---|---|
+| `LED_PATTERNICY` (0) | V 3→65 | 0002 `icy(A)` | 幽蓝微光，偶尔一颗亮起缓缓褪去 |
+| `LED_PATTERNICY_STEPPED` (1) | V 随机 3~65，冻结 | 0002 `icy(B)` | 同色但阶梯跳变，偏数字感 |
+| `LED_PATTERN_RAINBOW` (2) | V 25，S 255 | 0001 `rainbow(A)` | 6 秒一圈的完整彩虹，偶有自然闪烁 |
+| `LED_PATTERN_GAMING` (3) | V 65，S 255 | 0002/0003 `gaming` | 0.85 秒一圈的高速全彩，最亮 |
+| `LED_PATTERN_RIPPLE` (4) | V 3~60 | 无（Reimu 分支自创） | 一道亮带沿链走过，每 6 次事件逐颗走查 |
+
+摸裙切模式的钩子是 `LED_Animation_NextPattern()`；本板 `PC3` 未接线，所以目前没有调用者。
 
 ---
 
 ## 缺口清单（按建议优先级）
 
-### 1. 相位扇（`orchestration.md` 相位扇节）— 最高价值
+### 1. ~~相位扇~~ — **已完成**
 
-本板 6 颗灯 → `60°×i` 正好一圈，**这正是 0001 Fraduino / 0002 Cirduino 的原始设定**。
+本板 6 颗灯 → `60°×i` 覆盖 300°，落在范式"180~360 最佳"区间内。
+已实现 `LED_PATTERN_RAINBOW` + `LED_PATTERN_GAMING`，共享时基计数器放在
+`LedUpdate()` 里步进，`CIRNO_STANDBY_RIPPLE` 编译期开关已换成运行时
+`pattern_mode`（`LED_Animation_SetPattern/NextPattern`）。
 
-需要做：
-- 引入一个 `rainbow_cnt` 式色环计数器（每帧 +1.2 → 100Hz 下 +1.2 得到 5.0s 一圈）
-- 加一条全彩 `gaming` 模式（`V` 用 `gaming_brightnessTable[1] = 65`，比 icy 亮得多）
-- **顺带把 `CIRNO_STANDBY_RIPPLE` 的编译期开关改成运行时 `PATTERN_MODE`**
-  （对应官方 `PATTERN_MODE` 0/1/2 循环；将来接 `PC3` 触摸上升沿即可切模式）
+一处**有意的偏离**：参考的 `gaming` 相位步长是 20°，那是给 9~13 颗灯的板用的。
+6 颗灯按 20° 只覆盖 120°，落在"同色系柔雾"区间，层次出不来，所以本板用 60°。
+参考的 `map(0,255 -> 0,360)` 在 position=255 时会算出 360°，本板显式折回 0
+（参考靠像素库把 360 当红色，语义上等价，但不该依赖下游兜底）。
 
 ### 2. 全局 morph 覆盖层 — 性价比最高，**钩子已就位**
 
@@ -128,11 +145,17 @@
    都在 `LedUpdate()` 里，不要在样式里直接 `SetPixel()`。
 9. **`AdvanceFrame()` 与 `RenderFrame()` 必须成对**，别把状态推进塞进 render 里。
 10. **逐灯每帧的概率必须按 100Hz 折算** —— 参考在 50Hz 逐灯掷骰，本板 100Hz 直接照抄会
-    让事件密度翻倍。`AdvanceIcyMode()` 用 `flare_phase` 门控到隔帧一次。
+    让事件密度翻倍。`AdvanceIcyMode()` / `AdvanceRainbow()` 用 `flare_phase` 门控到隔帧一次。
     叠加三倍慢衰减后，占空比会从 34% 冲到 93%（灯永远在闪），这是必须一起算的。
 11. **整数域照抄 float 追従会死锁** —— `H_raw/S_raw/V_raw` 在库里是 `float`，
     `delta / 30` 截断后 `|delta| < 30` 时恒为 0。`LedUpdate()` 用「商为 0 且 delta 非 0
     时保底走一格」复现。详见下面 bug 表第 4 条。
+12. **共享计数器必须步进在 `LedUpdate()` 里，不是样式里** —— 否则切模式会重置相位，
+    灯带会"跳一下"。且步进量要按 100Hz 折半：`rainbow_cnt` +1.2°/帧 → +0.6°/帧，
+    `gaming_cnt` +6/帧 → +3/帧。**写成 +1 会把 gaming 的 0.85 秒一圈拉成 2.56 秒**，
+    丢掉 gaming 唯一的身份。
+13. **相位步长要按灯数选，不能照抄** —— 见上面缺口 #1 的偏离说明。判据仍是
+    步长 × (灯数-1) 落在 180~360。
 
 ---
 
@@ -162,16 +185,19 @@
 
 | 范式概念 | 本板对应物 |
 |---|---|
-| `general_cnt` / `rainbow_cnt` / `gaming_cnt` | **缺** → 需新增计数器（相位扇的前提） |
+| `general_cnt` | **缺**（`marisa_twinkle` / `sword` / `autumn` / `masterspark` 的前提） |
+| `rainbow_cnt` | ✅ `rainbow_cnt_q8`（色相步，8 位小数），在 `LedUpdate()` 里 +655/256 步 |
+| `gaming_cnt` | ✅ `gaming_cnt`（`uint8_t`，+3/帧，在 `LedUpdate()` 里） |
+| `PATTERN_MODE` | ✅ `pattern_mode` + `LED_Animation_SetPattern/NextPattern/Pattern` |
 | `H[i] S[i] V[i]` 指令值 | `cmd_hue[]` / `cmd_sat[]` / `cmd_val[]`，由 `LedCommandBlend()` 写 |
 | `H_raw[i] S_raw[i] V_raw[i]` 实际值 | `raw_hue[]` / `raw_sat[]` / `raw_val_half[]`（V 以 0.5 为单位） |
 | 样式直写实际值（瞬亮） | `LedSnap()` + `snap_pending[]` |
 | `brightness` 0~3 | **缺** → 编译期常量 |
 | `angry/cold/heat` morph | **缺**，但钩子在 `LedUpdate()` 内已标注 |
 | `random_state` | `NextRandom()`（16-bit 最大周期 LFSR + `MixRandom()` 消相关） |
-| `led_id_last` 守卫 | `icy_last_led` |
-| `pattern1()` / `pattern2()` | **缺** → 目前只有 `RenderIcyMode` / `RenderRipple`（后者编译期） |
-| `update()` | `LedUpdate()`（追従 + 钩子 + 唯一 `WS2812_Show()`） |
+| `led_id_last` 守卫 | `icy_last_led`（icy 与 rainbow 闪烁共用） |
+| `pattern1()` / `pattern2()` | ✅ `RenderPattern()` / `AdvancePattern()` 的 `switch`，5 个模式 |
+| `update()` | `LedUpdate()`（时基 + 钩子 + 追従 + 唯一 `WS2812_Show()`） |
 | `MoePCB_Task()` | `LED_Animation_Service()`（协作式主循环调用） |
 | `begin()` | `LED_Animation_Init()`（调用方需先 `WS2812_Init()`） |
 | `acknowledge()` | **缺** |
@@ -192,18 +218,22 @@ make -C firmware SDK_DIR=../vendor/ch32v20x \
 
 - [ ] 走线顺序对了吗？逻辑索引 0 = 链上第 4 颗（`LED5`），不是物理第 1 颗。
 - [ ] 相位是按**逻辑索引**递增分配的，不是按物理编号？
-- [ ] `rainbow` 的相位步长 × 6 落在 240~360？（其他样式的相位走 `uint8_t`，mod 256 安全）
+- [ ] 相位步长 × (灯数-1) 落在 180~360？且是按本板灯数选的，不是照抄别的板？
 - [ ] 相位没有用"×10 / ×100"这种倍数技巧？
+- [ ] 共享计数器步进在 `LedUpdate()` 里，且切模式不会重置它？
+- [ ] 计数器步进量按 100Hz 折半过（`rainbow_cnt` 0.6°/帧、`gaming_cnt` +3/帧）？
 - [ ] 稀疏闪烁都加了"不与上一颗同灯"守卫？
 - [ ] 新增的帧数常量按 100Hz 换算过（官方值 ×2）？
 - [ ] 亮度表是整数 4 档，没有浮点？
 - [ ] `WS2812_Show()` 每帧只调一次？（现在固定在 `LedUpdate()` 末尾）
 - [ ] 新样式只写 `cmd_*`，没有直接 `SetPixel()`？
 - [ ] 瞬亮效果都置了 `snap_pending[]`，而不是等追従慢慢爬？
+- [ ] 「闪or基」二值切换都改成了混合？（`flash` 归 0 时直接换成 base 会从 V1 跳到 V25）
 - [ ] 整数除法追従都加了「商为 0 保底一格」，没有把 float 的 `/30` 直接照抄？
 - [ ] 随机数消耗步数是否随事件变化？若是，`MixRandom()` 是否还在？
+- [ ] `map(0,255 -> 0,360)` 折出 360 的情形是否显式折回？
 - [ ] 没有在 `ws2812.c` 的发送函数里加新的 CSR 访问？
-- [ ] SysTick 的 `STRE` 还在（第 75 行附近）？
-- [ ] 改动没有破坏 `-DCIRNO_STANDBY_RIPPLE` 和 `-DCIRNO_LED_DIAG` 两个编译期模式的构建？
-      （`make check` 只验默认配置，务必手动各编**整链**一次——`-fsyntax-only`
+- [ ] SysTick 的 `STRE` 还在？
+- [ ] 改动没有破坏 5 个 `PATTERN=` 模式和 `-DCIRNO_LED_DIAG` 的**整链**构建？
+      （`make check` 只验默认配置，务必每个 `PATTERN=n` 各编一次——`-fsyntax-only`
       不会报 unused-function，必须真链接才能发现某个模式下的死代码）

@@ -221,13 +221,24 @@ $(USB_DAP_NATIVE_TARGET).hex: $(USB_DAP_NATIVE_TARGET).elf
 $(USB_DAP_NATIVE_TARGET).bin: $(USB_DAP_NATIVE_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
-# Standby effect selection: unset (default) = MoePCB icy single-LED flares.
-# Set STANDBY=ripple for the Reimu-style walking ripple instead.
-STANDBY ?=
-ifeq ($(STANDBY),ripple)
-STANDBY_DEFS := -DCIRNO_STANDBY_RIPPLE
+# Boot pattern, so each runtime mode can be flashed and looked at on its own.
+# This only picks the starting value; LED_Animation_SetPattern() changes it live.
+#   0 = icy dim standby (default)   1 = icy stepped
+#   2 = rainbow slow flow           3 = gaming fast flow
+#   4 = walking ripple
+PATTERN ?= 0
+ifeq ($(PATTERN),0)
+PATTERN_DEFS := -DCIRNO_BOOT_PATTERN=LED_PATTERNICY
+else ifeq ($(PATTERN),1)
+PATTERN_DEFS := -DCIRNO_BOOT_PATTERN=LED_PATTERNICY_STEPPED
+else ifeq ($(PATTERN),2)
+PATTERN_DEFS := -DCIRNO_BOOT_PATTERN=LED_PATTERN_RAINBOW
+else ifeq ($(PATTERN),3)
+PATTERN_DEFS := -DCIRNO_BOOT_PATTERN=LED_PATTERN_GAMING
+else ifeq ($(PATTERN),4)
+PATTERN_DEFS := -DCIRNO_BOOT_PATTERN=LED_PATTERN_RIPPLE
 else
-STANDBY_DEFS :=
+$(error PATTERN must be 0, 1, 2, 3 or 4 -- got '$(PATTERN)')
 endif
 
 USB_DAP_NATIVE_RUNTIME_SOURCES := $(DAP_DIR)/usb_dap_native_runtime_main.c \
@@ -251,7 +262,7 @@ USB_DAP_NATIVE_RUNTIME_HEADERS := $(DAP_DIR)/led_animation.h \
                                   $(wildcard $(CMSIS_DIR)/*.h)
 
 $(USB_DAP_NATIVE_RUNTIME_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
-	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(STANDBY_DEFS) $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_NATIVE_RUNTIME_TARGET).map -o $@
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(PATTERN_DEFS) $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_NATIVE_RUNTIME_TARGET).map -o $@
 	$(SIZE) $@
 
 $(USB_DAP_NATIVE_RUNTIME_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_TARGET).elf

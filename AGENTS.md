@@ -40,6 +40,23 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<toolchain-prefix> usb
 make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<toolchain-prefix> usb-dap-native-runtime
 ```
 
+选一个灯效烧进去看（`PATTERN` 只决定**上电模式**，默认 0）：
+
+```bash
+make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> PATTERN=2 all usb-dap-native-runtime
+```
+
+| `PATTERN` | 模式 | 观感 |
+|---|---|---|
+| 0 | `LED_PATTERNICY` | 幽蓝微光，偶尔一颗亮起缓缓褪去（默认） |
+| 1 | `LED_PATTERNICY_STEPPED` | 同色但阶梯跳变，偏数字感 |
+| 2 | `LED_PATTERN_RAINBOW` | 6 秒一圈的完整彩虹 |
+| 3 | `LED_PATTERN_GAMING` | 0.85 秒一圈的高速全彩 |
+| 4 | `LED_PATTERN_RIPPLE` | 亮带沿链走过 + 逐颗走查 |
+
+运行时切换用 `LED_Animation_SetPattern()` / `LED_Animation_NextPattern()`
+（摸裙切模式的钩子，`PC3` 接线后由上升沿调用）。
+
 链接后检查 `.data` 的 flash load address 必须 4 字节对齐：
 `rg '^\.data\s+0x.*load address' firmware/build/*.map`。
 `firmware/Link.ld` 已显式收编 `.sdata2/.sbss2` 并保留对齐断言；修改链接布局时不能移除它们。
