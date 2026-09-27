@@ -11,7 +11,9 @@ CH32V208WBU6 PCB 调试器固件，目标是通过 USB HID 提供 ARM CMSIS-DAP/
 - `firmware/tools/`：Linux hidraw 探测和 SWD 波形触发脚本。
 - `firmware/build/`：Make 生成的 `.bin/.hex/.elf/.map`，不要手工编辑。
 - `Netlist_ReimuMoePCB_DAPLink_2026-09-23.txt`：`reimu` 分支引脚事实来源；旧网表不要覆盖它。
-- `Netlist_CirnoMoePCB_DAPLink_2026-09-26.txt`：`cirno` 分支网表事实来源；本分支通过外部连接使用 PB12 驱动单条 12 灯链。
+- `Netlist_CirnoMoePCB_DAPLink_2026-09-27.txt`：`cirno` 分支网表事实来源；板上只有 6 颗 WS2812（`LED3~LED8`），串联顺序为 `LED6 → LED7 → LED8 → LED5 → LED4 → LED3`。旧文件 `..._2026-09-26.txt` 记录的 12 颗是错的，不要再引用。
+- `cirno` 灯带数据线实测接在 PA2（网表 `DI` 标的是 PA13/U2.48，与实物不一致，以实测为准）。
+- `cirno` 灯带物理串联第一颗（`LED6`）位于板子右上角，即逻辑 LED0；左下角那颗是链尾的 `LED3`。逻辑索引与物理索引一致，无需旋转。
 
 ## 固件构建
 
@@ -69,4 +71,4 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<toolchain-prefix> usb
 - WS2812 数据输出使用 `firmware/dap/ws2812.c` 的裸机 RISC-V 汇编时序；当前 CH32V208 启动环境中，不要在发送函数内读写 `mstatus` CSR。实测这会使程序在第一个数据位输出前停住。
 - 发送修复后的实测波形约为 `800 kHz`、高电平约 `340 ns`，可作为逻辑分析仪的基本判据。
 - 排查时先烧录持续重复的固定红色帧，再判断数据线是否有波形；只在启动阶段发送一帧容易因错过触发而误判为无输出。
-- `reimu` 使用 PB13/PA2 双路输出；`cirno` 使用 PB12 单路输出。若无波形，先用对应引脚输出低频方波验证 GPIO、时钟和外部连接，再继续调整 WS2812 时序。
+- `reimu` 使用 PB13/PA2 双路输出；`cirno` 使用 PA2 单路输出。若无波形，先用对应引脚输出低频方波验证 GPIO、时钟和外部连接，再继续调整 WS2812 时序。

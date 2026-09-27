@@ -1,8 +1,12 @@
 #include "ch32v20x.h"
 #include "ws2812.h"
 
-#define WS2812_GPIO  GPIOB
-#define WS2812_PIN   GPIO_Pin_12
+#define WS2812_GPIO  GPIOA
+#define WS2812_PIN   GPIO_Pin_2
+
+/* Chain order from the MCU is LED6, LED7, LED8, LED5, LED4, LED3. The first
+ * device (LED6) sits at the board's upper-right corner, which is exactly where
+ * logical pixel zero belongs, so logical and physical indices coincide. */
 
 typedef struct {
     uint8_t red;
@@ -64,7 +68,7 @@ void WS2812_Init(void)
 {
     GPIO_InitTypeDef gpio = {0};
 
-    RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOB, ENABLE);
+    RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA, ENABLE);
     GPIO_ResetBits(WS2812_GPIO, WS2812_PIN);
     gpio.GPIO_Pin = WS2812_PIN;
     gpio.GPIO_Speed = GPIO_Speed_50MHz;
@@ -73,6 +77,17 @@ void WS2812_Init(void)
 }
 
 void WS2812_SetPixel(uint8_t index, uint8_t red, uint8_t green, uint8_t blue)
+{
+    if (index < WS2812_LED_COUNT)
+    {
+        pixels[index].red = red;
+        pixels[index].green = green;
+        pixels[index].blue = blue;
+    }
+}
+
+void WS2812_SetPhysicalPixel(uint8_t index, uint8_t red, uint8_t green,
+                             uint8_t blue)
 {
     if (index < WS2812_LED_COUNT)
     {

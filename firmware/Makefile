@@ -120,6 +120,23 @@ $(TARGET).hex: $(TARGET).elf
 $(TARGET).bin: $(TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
+# Chain position survey: light selected physical slots at full white. A slot
+# that stays dark is a hardware fault rather than a mapping problem.
+# Override the surveyed slots with LED_DIAG_SLOTS, e.g. `make led-diag LED_DIAG_SLOTS=0`.
+LED_DIAG_TARGET := $(BUILD)/cirno_led_diag
+LED_DIAG_SLOTS ?= 0,2,5
+LED_DIAG_DEFS := -DCIRNO_LED_DIAG -DCIRNO_LED_DIAG_SLOTS=$(LED_DIAG_SLOTS)
+
+.PHONY: led-diag
+led-diag: $(LED_DIAG_TARGET).bin
+
+$(LED_DIAG_TARGET).elf: $(SOURCES) $(STARTUP) $(HEADERS) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LED_DIAG_DEFS) $(SOURCES) $(STARTUP) $(LDFLAGS) -o $@
+	$(SIZE) $@
+
+$(LED_DIAG_TARGET).bin: $(LED_DIAG_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
 $(DAP_TARGET).elf: $(DAP_SOURCES) $(STARTUP) $(wildcard $(DAP_DIR)/*.h) $(wildcard $(CMSIS_DIR)/*.h) Link.ld Makefile | $(BUILD) check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(DAP_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(DAP_TARGET).map -o $@
 	$(SIZE) $@
