@@ -247,7 +247,7 @@ static void StartRipple(void)
     uint16_t value = NextRandom();
 
     ripple_head = (uint8_t)(value % WS2812_LED_COUNT);
-    /* Counterclockwise (increasing index) is the common case. */
+    /* Clockwise (increasing logical index) is the common case. */
     ripple_direction = ((value & 3U) == 0U) ? 0U : 1U;
     ripple_remaining = (uint8_t)(1U + ((value >> 3U) & 3U));
     flash[ripple_head] = RandomFlashValue((uint16_t)(value >> 5U));

@@ -5,8 +5,20 @@
 #define WS2812_PIN   GPIO_Pin_2
 
 /* Chain order from the MCU is LED6, LED7, LED8, LED5, LED4, LED3. The first
- * device (LED6) sits at the board's upper-right corner, which is exactly where
- * logical pixel zero belongs, so logical and physical indices coincide. */
+ * device sits at the board's lower-left corner and the last at the lower-right
+ * one, so the chain already runs clockwise around the board.
+ *
+ * The animation cycle must start at the chain's THIRD device (the upper-left
+ * LED) and walk forward: 3, 4, 5, 6, 1, 2, 3, ... Rotate the origin by two so
+ * logical pixel zero lands on that device, and keep the chain direction as the
+ * logical direction. */
+#define WS2812_FIRST_INDEX  2U
+
+static uint8_t ws2812_physical_index(uint8_t logical_index)
+{
+    return (uint8_t)((logical_index + WS2812_FIRST_INDEX) %
+                     WS2812_LED_COUNT);
+}
 
 typedef struct {
     uint8_t red;
@@ -76,14 +88,20 @@ void WS2812_Init(void)
     GPIO_Init(WS2812_GPIO, &gpio);
 }
 
-void WS2812_SetPixel(uint8_t index, uint8_t red, uint8_t green, uint8_t blue)
+void WS2812_SetPixel(uint8_t logical_index, uint8_t red, uint8_t green,
+                     uint8_t blue)
 {
-    if (index < WS2812_LED_COUNT)
+    uint8_t index;
+
+    if (logical_index >= WS2812_LED_COUNT)
     {
-        pixels[index].red = red;
-        pixels[index].green = green;
-        pixels[index].blue = blue;
+        return;
     }
+
+    index = ws2812_physical_index(logical_index);
+    pixels[index].red = red;
+    pixels[index].green = green;
+    pixels[index].blue = blue;
 }
 
 void WS2812_SetPhysicalPixel(uint8_t index, uint8_t red, uint8_t green,
