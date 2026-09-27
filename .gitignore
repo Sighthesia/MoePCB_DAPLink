@@ -1,0 +1,13 @@
+# Vendored SDK clone: pinned by SDK_REVISION in firmware/Makefile
+vendor/
+
+# Reference sources kept local only (MoePCB, other DAPLink trees)
+docs/ref/
+
+# Make output: .bin/.hex/.elf/.map are generated, never hand-edited
+firmware/build/
+
+# Editor / OS noise
+*.swp
+*~
+.DS_Store

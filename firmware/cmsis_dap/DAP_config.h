@@ -6,7 +6,7 @@
  * Pin mapping (Cirno branch; see Netlist_CirnoMoePCB_DAPLink_2026-09-26.txt):
  *   SWCLK = U2.21/PA5 (CLK_O, via R10)
  *   SWDIO = U2.23/PA7 (DIO_O, via R12)
- *   WS2812 data = PB12/U2.35 through the Cirno external connection
+ *   WS2812 data = PA2/U2.16 through the Cirno external connection
  *   Target nRESET is not connected; U2.8/NRST resets this MCU only.
  */
 #ifndef __DAP_CONFIG_H__
