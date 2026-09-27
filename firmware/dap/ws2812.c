@@ -8,11 +8,11 @@
  * device sits at the board's lower-left corner and the last at the lower-right
  * one, so the chain already runs clockwise around the board.
  *
- * The animation cycle must start at the chain's THIRD device (the upper-left
- * LED) and walk forward: 3, 4, 5, 6, 1, 2, 3, ... Rotate the origin by two so
- * logical pixel zero lands on that device, and keep the chain direction as the
- * logical direction. */
-#define WS2812_FIRST_INDEX  2U
+ * The animation cycle starts at the chain's FOURTH device and walks forward:
+ * 4, 5, 6, 1, 2, 3, 4, ... Rotate the origin by three so logical pixel zero
+ * lands on that device, and keep the chain direction as the logical
+ * direction. */
+#define WS2812_FIRST_INDEX  3U
 
 static uint8_t ws2812_physical_index(uint8_t logical_index)
 {

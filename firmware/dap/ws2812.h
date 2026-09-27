@@ -9,8 +9,8 @@
 #define WS2812_LED_COUNT  6U
 
 void WS2812_Init(void);
-/* Logical pixel zero is the chain's THIRD device (the upper-left LED); logical
- * indices follow the chain direction, so the cycle runs 3,4,5,6,1,2,3,... */
+/* Logical pixel zero is the chain's FOURTH device; logical indices follow the
+ * chain direction, so the cycle runs 4,5,6,1,2,3,4,... */
 void WS2812_SetPixel(uint8_t index, uint8_t red, uint8_t green, uint8_t blue);
 /* Bypasses the logical-to-physical rotation; used to identify chain positions. */
 void WS2812_SetPhysicalPixel(uint8_t index, uint8_t red, uint8_t green,
