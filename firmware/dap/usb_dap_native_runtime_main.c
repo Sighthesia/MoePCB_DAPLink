@@ -126,6 +126,12 @@ int main(void)
         {
             /* A bus reset clears the USB configuration. The next
              * SET_CONFIGURATION must run DAP_Setup() again. */
+            if (dap_started)
+            {
+                /* Report the edge once, not on every loop while
+                 * unconfigured. */
+                LED_Activity_Event();
+            }
             dap_started = 0;
             continue;
         }
@@ -142,6 +148,9 @@ int main(void)
 #endif
 #endif
             dap_started = 1;
+            /* Enumeration completed: the host is about to start querying and
+             * driving the probe. */
+            LED_Activity_Event();
         }
 
         /* Keep the native USB state machine alone until SET_CONFIGURATION has

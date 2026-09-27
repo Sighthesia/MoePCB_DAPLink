@@ -57,6 +57,10 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> PATTERN=2 all
 运行时切换用 `LED_Animation_SetPattern()` / `LED_Animation_NextPattern()`
 （摸裙切模式的钩子，`PC3` 接线后由上升沿调用）。
 
+**活动指示会覆盖图案**：DAP 有流量时灯带显示探针状态，停止约 0.6 秒后自动回到
+选中的图案。`gauge 0` = 待机图案 / `1~39` = 橙色蓄力 / `≥40` = 亮脉冲沿链扫 + 一颗超亮。
+所以看到脉冲不等于图案被改了。
+
 链接后检查 `.data` 的 flash load address 必须 4 字节对齐：
 `rg '^\.data\s+0x.*load address' firmware/build/*.map`。
 `firmware/Link.ld` 已显式收编 `.sdata2/.sbss2` 并保留对齐断言；修改链接布局时不能移除它们。
@@ -93,6 +97,8 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> PATTERN=2 all
 ## WS2812 调试约束
 
 - 光效设计范式（相位扇、样式族、全局 morph、时序常量）见技能 `moepcb-led-patterns`。
+- **C 的 `%` 保留被除数符号，和 Python 不同**：`(uint8_t)((cnt - phase) % 40)` 在 `cnt < phase` 时得到 `246~255` 而非正确值。用 Python 复核这段算术会得出相反结论。`led_animation.c` 用 `WrapDelta()` 归一。
+- **随机数发生器的步数不能随事件变化**：`NextRandom()` 的 LFSR 输出线性相关，事件多抽 2 步就会让抽样相位漂移（实测 icy 命中率从 0.500% 掉到 0.380%）。`MixRandom()` 负责打断相关性。
 - WS2812 数据输出使用 `firmware/dap/ws2812.c` 的裸机 RISC-V 汇编时序；当前 CH32V208 启动环境中，不要在发送函数内读写 `mstatus` CSR。实测这会使程序在第一个数据位输出前停住。
 - 发送修复后的实测波形约为 `800 kHz`、高电平约 `340 ns`，可作为逻辑分析仪的基本判据。
 - WCH QingKe V4 的 SysTick 轮询计时必须置 `STK_CTLR` 的 `STRE`（bit3，自动重装载）。`STRE=0` 时计数器越过 `CMP` 后继续递增，`CNTIF` 只置位一次，非阻塞计时会永久停在第一帧；重写 `CMP` 无法重启已在运行的计数器，只有 `INIT`（bit5）能重新装载 `CNT`。SDK 参考：https://github.com/openwch/ch32v20x ；寄存器参考：QingKe V4 Microprocessor Manual System Timer 章节。

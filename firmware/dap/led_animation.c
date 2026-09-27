@@ -97,6 +97,58 @@
 #define CIRNO_GAMING_PHASE_UNITS \
     ((uint8_t)(((uint32_t)CIRNO_PHASE_STEP_DEG * 255U) / 360U))
 
+/* Probe activity (MoePCB::masterspark, three stages).
+ *
+ * This is the one pattern that carries information rather than decoration: it
+ * is driven by real DAP traffic, so the strip says what the probe is doing.
+ * Stage selection follows the reference's gauge exactly --
+ *   gauge 0            -> the selected pattern runs normally
+ *   0 < gauge < 40     -> charge: the whole strip winds up to orange
+ *   gauge >= 40        -> release: a bright pulse travels the chain and one
+ *                         LED is pinned super-bright (hakkero)
+ *
+ * The gauge decays one step per frame, so the strip falls back to the selected
+ * pattern about 0.6 s after the last command. TALK_GAIN is set so that a host
+ * streaming SWD transfers pins the gauge at its maximum and holds the release
+ * stage, while a single stray command only produces a short flare. */
+#define CIRNO_ACTIVITY_GAUGE_MAX      60U
+#define CIRNO_ACTIVITY_RELEASE_GAUGE  40U
+#define CIRNO_ACTIVITY_DECAY          1U
+#define CIRNO_ACTIVITY_TALK_GAIN      3U
+
+/* masterspark_charge(): the whole strip ramps to 80 in orange. The reference
+ * writes V_raw directly here, bypassing its own interpolation, precisely so
+ * the build-up is a linear ramp rather than an exponential settle -- hence the
+ * explicit step and the snap. */
+#define CIRNO_ACTIVITY_CHARGE_VALUE   80U
+#define CIRNO_ACTIVITY_CHARGE_STEP    4U
+#define CIRNO_ACTIVITY_CHARGE_SAT     220U
+#define CIRNO_ACTIVITY_CHARGE_HUE_MIN 30U
+#define CIRNO_ACTIVITY_CHARGE_HUE_SPAN 60U
+
+/* masterspark(): one 0.4 s pulse period at 100 Hz (the reference's 20 frames at
+ * 50 Hz, doubled to hold the same duration). Three branches per LED, offset by
+ * a per-LED phase, which is what makes the pulse travel. */
+#define CIRNO_ACTIVITY_PULSE_PERIOD   40U
+#define CIRNO_ACTIVITY_PULSE_BRIGHT   0U  /* full-strength colour hit  */
+#define CIRNO_ACTIVITY_PULSE_WHITE    4U  /* white, sometimes full hue */
+#define CIRNO_ACTIVITY_PULSE_BASE     80U
+#define CIRNO_ACTIVITY_PULSE_HUE      10U
+#define CIRNO_ACTIVITY_PULSE_HUE_MIN  30U
+#define CIRNO_ACTIVITY_PULSE_HUE_SPAN 30U
+#define CIRNO_ACTIVITY_PULSE_RANDOM_ODDS 7U /* 1 in 7 whites go full colour */
+
+/* hakkero: the one LED that goes super-bright for the whole release. The
+ * reference puts it at phase 1 of the wave, i.e. second along the chain. */
+#define CIRNO_ACTIVITY_HAKKERO_INDEX  1U
+#define CIRNO_ACTIVITY_HAKKERO_VALUE  255U
+#define CIRNO_ACTIVITY_HAKKERO_SAT    255U
+
+/* The wave's phase spread. The reference lays these out by hand along the
+ * physical chain (0,1,2,3,3,4,5...); this board's logical index already is the
+ * chain order, so a linear spread over 0..10 reproduces it. */
+#define CIRNO_ACTIVITY_PHASE_MAX      10U
+
 /* Sparkle ripple. */
 #define CIRNO_FLASH_MIN          30U
 #define CIRNO_FLASH_MAX          60U
@@ -203,6 +255,12 @@ static uint8_t pattern_mode;
  * is also why the "multiply the step" trick silently breaks there. */
 static uint32_t rainbow_cnt_q8;
 static uint8_t gaming_cnt;
+static uint8_t general_cnt;
+
+/* Probe activity gauge and the charge ramp it drives. See the activity block in
+ * the constants above for the stage thresholds. */
+static uint8_t activity_gauge;
+static uint8_t charge_level[WS2812_LED_COUNT];
 
 /* Ripple state, only live in LED_PATTERN_RIPPLE. */
 static uint8_t decay_phase;
@@ -307,6 +365,24 @@ static uint16_t CirnoSparkleHue(void)
 {
     return HueFromDegrees(CIRNO_BASE_HUE_DEG +
                           (NextRandom() % (CIRNO_BASE_HUE_SPAN_DEG + 1U)));
+}
+
+/* Reduce a difference into 0..period-1.
+ *
+ * C's % keeps the dividend's sign, so (uint8_t)((counter - phase) % period)
+ * turns a negative difference into a huge value -- 0-4 mod 40 becomes 252, not
+ * 36 -- and the branch it guards never fires. Python's % is floor-based and
+ * non-negative, so a Python check of this arithmetic will happily disagree with
+ * the firmware. Normalise before narrowing. */
+static uint8_t WrapDelta(int32_t value, uint32_t period)
+{
+    int32_t result = value % (int32_t)period;
+
+    if (result < 0)
+    {
+        result += (int32_t)period;
+    }
+    return (uint8_t)result;
 }
 
 static uint8_t Blend8(uint8_t from, uint8_t to, uint8_t fraction)
@@ -467,6 +543,11 @@ static void LedUpdate(void)
         rainbow_cnt_q8 -= (uint32_t)CIRNO_HUE_STEPS << 8;
     }
     gaming_cnt = (uint8_t)(gaming_cnt + 3U);
+
+    /* general_cnt is the position-driven clock the pulse patterns read. A uint8_t
+     * on purpose: the reference relies on its wrap at 256, and every style that
+     * uses it subtracts a phase from it expecting that wrap. */
+    ++general_cnt;
 
     /* Mood overlay hook (angry / cold / heat / drunk). Nothing drives it yet --
      * this board has no touch or IR input wired up. When one arrives, morph the
@@ -903,6 +984,127 @@ static void AdvanceGaming(void)
      * style reads it fresh every beat. */
 }
 
+/* ---- probe activity: MoePCB::masterspark, three stages -------------------- */
+
+/* masterspark_charge(): the whole strip winds up towards a warm glow. */
+static void ActivityCharge(void)
+{
+    uint8_t i;
+    uint8_t target = (uint8_t)(((uint32_t)activity_gauge *
+                                CIRNO_ACTIVITY_CHARGE_VALUE) /
+                               CIRNO_ACTIVITY_RELEASE_GAUGE);
+
+    for (i = 0U; i < WS2812_LED_COUNT; ++i)
+    {
+        /* Ramp towards the gauge's target rather than only upwards, so the
+         * build-down after the last command is as smooth as the build-up. */
+        if (charge_level[i] < target)
+        {
+            charge_level[i] = (uint8_t)(charge_level[i] +
+                                         CIRNO_ACTIVITY_CHARGE_STEP);
+        }
+        else if (charge_level[i] > target)
+        {
+            charge_level[i] = (uint8_t)(charge_level[i] -
+                                         CIRNO_ACTIVITY_CHARGE_STEP);
+        }
+        if (charge_level[i] > CIRNO_ACTIVITY_CHARGE_VALUE)
+        {
+            charge_level[i] = CIRNO_ACTIVITY_CHARGE_VALUE;
+        }
+
+        cmd_hue[i] = HueFromDegrees(CIRNO_ACTIVITY_CHARGE_HUE_MIN +
+                                    (NextRandom() %
+                                     (CIRNO_ACTIVITY_CHARGE_HUE_SPAN + 1U)));
+        cmd_sat[i] = CIRNO_ACTIVITY_CHARGE_SAT;
+        cmd_val[i] = charge_level[i];
+        /* The reference writes V_raw here rather than V, so the ramp is linear
+         * instead of an exponential settle. */
+        snap_pending[i] = 1U;
+    }
+}
+
+/* masterspark(): a bright pulse travelling the chain, with one LED pinned
+ * super-bright for the whole release. */
+static void ActivityRelease(void)
+{
+    uint8_t i;
+
+    for (i = 0U; i < WS2812_LED_COUNT; ++i)
+    {
+        uint8_t phase = (uint8_t)(((uint32_t)i * CIRNO_ACTIVITY_PHASE_MAX) /
+                                  (WS2812_LED_COUNT - 1U));
+        /* Per-LED phase subtraction off the shared counter is what makes the
+         * pulse travel; the uint8_t counter's wrap at 256 is load-bearing, and
+         * the difference can go negative, hence WrapDelta. */
+        uint8_t local = WrapDelta((int32_t)general_cnt - (int32_t)phase,
+                                  CIRNO_ACTIVITY_PULSE_PERIOD);
+
+        if (i == CIRNO_ACTIVITY_HAKKERO_INDEX)
+        {
+            cmd_hue[i] = HueFromDegrees(NextRandom() % 360U);
+            cmd_sat[i] = CIRNO_ACTIVITY_HAKKERO_SAT;
+            cmd_val[i] = CIRNO_ACTIVITY_HAKKERO_VALUE;
+        }
+        else if (local == CIRNO_ACTIVITY_PULSE_BRIGHT)
+        {
+            cmd_hue[i] = HueFromDegrees(CIRNO_ACTIVITY_PULSE_HUE);
+            cmd_sat[i] = CIRNO_ACTIVITY_HAKKERO_SAT;
+            cmd_val[i] = CIRNO_ACTIVITY_HAKKERO_VALUE;
+        }
+        else if (local == CIRNO_ACTIVITY_PULSE_WHITE)
+        {
+            cmd_sat[i] = 0U; /* white */
+            cmd_val[i] = CIRNO_ACTIVITY_HAKKERO_VALUE;
+            if ((NextRandom() % CIRNO_ACTIVITY_PULSE_RANDOM_ODDS) == 0U)
+            {
+                cmd_hue[i] = HueFromDegrees(NextRandom() % 360U);
+                cmd_sat[i] = CIRNO_ACTIVITY_HAKKERO_SAT;
+            }
+            else
+            {
+                cmd_hue[i] = HueFromDegrees(CIRNO_ACTIVITY_PULSE_HUE_MIN +
+                                            (NextRandom() %
+                                             (CIRNO_ACTIVITY_PULSE_HUE_SPAN +
+                                              1U)));
+            }
+        }
+        else
+        {
+            /* The reference leaves H alone here and lets it persist. That is
+             * safe for it because H[] survives the whole session, but activity
+             * overrides whichever pattern is selected, so a stale hue from a
+             * pattern would leak in. Pin it to the same warm band the charge
+             * stage uses, which also makes the two stages read as one effect. */
+            cmd_hue[i] = HueFromDegrees(CIRNO_ACTIVITY_CHARGE_HUE_MIN +
+                                        (NextRandom() %
+                                         (CIRNO_ACTIVITY_CHARGE_HUE_SPAN + 1U)));
+            cmd_sat[i] = CIRNO_ACTIVITY_CHARGE_SAT;
+            cmd_val[i] = CIRNO_ACTIVITY_PULSE_BASE;
+        }
+    }
+}
+
+static void RenderActivity(void)
+{
+    if (activity_gauge >= CIRNO_ACTIVITY_RELEASE_GAUGE)
+    {
+        ActivityRelease();
+    }
+    else
+    {
+        ActivityCharge();
+    }
+}
+
+static void AdvanceActivity(void)
+{
+    if (activity_gauge > 0U)
+    {
+        --activity_gauge;
+    }
+}
+
 /* ---- rendering ----------------------------------------------------------- */
 
 static void RenderBootWipe(void)
@@ -978,6 +1180,13 @@ static void RenderFrame(void)
     {
         RenderBootWipe();
     }
+    else if (activity_gauge > 0U)
+    {
+        /* Activity takes over the strip from whichever pattern is selected,
+         * exactly as the reference's gauge == 0 branch falls back to
+         * pattern_normal(). */
+        RenderActivity();
+    }
     else
     {
         RenderPattern();
@@ -990,6 +1199,10 @@ static void AdvanceFrame(void)
     if (boot_frames < CIRNO_BOOT_FRAMES)
     {
         ++boot_frames;
+    }
+    else if (activity_gauge > 0U)
+    {
+        AdvanceActivity();
     }
     else
     {
@@ -1025,6 +1238,8 @@ void LED_Animation_Init(void)
     icy_last_led = WS2812_LED_COUNT - 1U;
     rainbow_cnt_q8 = 0U;
     gaming_cnt = 0U;
+    general_cnt = 0U;
+    activity_gauge = 0U;
     event_wait = 4U; /* first sparkle lands almost immediately */
     ripple_head = 0U;
     ripple_direction = 1U;
@@ -1044,6 +1259,7 @@ void LED_Animation_Init(void)
                                                         : CIRNO_ICY_BASE_VALUE;
         flash_hue[i] = CirnoBaseHue(i);
         flash_sat[i] = CIRNO_ICY_FLARE_SAT;
+        charge_level[i] = 0U;
         snap_pending[i] = 0U;
         cmd_hue[i] = CirnoBaseHue(i);
         cmd_sat[i] = CIRNO_BASE_SATURATION;
@@ -1079,6 +1295,30 @@ void LED_Animation_NextPattern(void)
 uint8_t LED_Animation_Pattern(void)
 {
     return pattern_mode;
+}
+
+void LED_Activity_Talk(void)
+{
+    /* Routine SWD traffic. The gain is chosen so a host streaming transfers
+     * pins the gauge at its maximum and the strip holds the release stage,
+     * while one stray command only produces a short flare that decays away. */
+    if (activity_gauge >
+        (uint8_t)(CIRNO_ACTIVITY_GAUGE_MAX - CIRNO_ACTIVITY_TALK_GAIN))
+    {
+        activity_gauge = CIRNO_ACTIVITY_GAUGE_MAX;
+    }
+    else
+    {
+        activity_gauge = (uint8_t)(activity_gauge + CIRNO_ACTIVITY_TALK_GAIN);
+    }
+}
+
+void LED_Activity_Event(void)
+{
+    /* A discrete event worth showing immediately: the host enumerated, opened
+     * or reset a session. Jumps straight to the release stage rather than
+     * making the user wait through the charge. */
+    activity_gauge = CIRNO_ACTIVITY_GAUGE_MAX;
 }
 
 void LED_Animation_Service(void)

@@ -93,12 +93,25 @@
 本板尚无触摸输入，可先用 DAP 活动状态做钩子（例如"SWD 正在忙" → 琥珀色脉动）。
 `HueBlend()` 已实现较短方向插值，可直接复用。
 
-### 3. Master Spark 三段式 — 对调试器有真实功能意义
+### 3. ~~Master Spark 三段式~~ — **已完成，接了真实 DAP 事件**
 
-0.6s（100Hz 下 60 帧）蓄力 → 20 帧（100Hz 下 40 帧）脉冲 → `hakkero` 单灯超亮。
+阶段划分照参考的 `gauge`：0 = 走当前选中的图案，1~39 = 蓄力，≥40 = 释放。
+差别是本板的 `gauge` **会衰减**（每帧 -1），所以活动停止约 0.6 s 后自动交还给图案，
+不需要外部判定"释放完毕"。
 
-**适合做 "正在写 flash / 正在枚举 USB / DAP 命令超时" 的状态提示** ——
-这是 `led_animation.c` 目前完全没有的能力，而且对调试器本身有实际信息量。
+已接的触发点（分类在 `usb_dap_native_runtime.c:dap_rt_note_activity()`，
+刻意放在 DAP 适配层而非 `led_animation.c`，让 LED 模块不依赖 DAP 协议）：
+
+| 事件 | 信号 | 表现 |
+|---|---|---|
+| 枚举完成 / 总线复位 | `LED_Activity_Event()` | 直接跳到释放段，脉冲 0.21 s |
+| `ID_DAP_Info` / `Connect` / `Disconnect` / `ResetTarget` | `LED_Activity_Event()` | 同上 |
+| 其余 DAP 命令 | `LED_Activity_Talk()` | gauge +3，持续 SWD 会把 gauge 顶到 60 并保持释放段 |
+
+`ID_DAP_Info` 归到 Event 是因为主机枚举时会连发几十条，若每条都算独立事件会变成扫射。
+
+**"正在写 flash" 尚未覆盖** —— 本固件只有 SWD 探针，镜像由 `wchisp`/USB ISP 烧录，
+固件内不写 flash，没有可挂钩的调用点。
 
 ### 4. 电平表 `lvmeter`
 
@@ -156,6 +169,18 @@
     丢掉 gaming 唯一的身份。
 13. **相位步长要按灯数选，不能照抄** —— 见上面缺口 #1 的偏离说明。判据仍是
     步长 × (灯数-1) 落在 180~360。
+14. **C 的 `%` 保留被除数符号，和 Python 不同** ——
+    `(uint8_t)((general_cnt - phase) % 40)` 在 `general_cnt < phase` 时，
+    `int` 域的负数被截成 `246~255`（例：`0-4` → `252`），不是正确值 `36`。
+    两个后果：
+    - **用 Python 复核这段算术会得到相反结论**（Python 是 floor 取模，恒非负）。
+      本板 `WrapDelta()` 先归一再收窄。
+    - 在当前 `masterspark` 分支下（只判 `== 0` 和 `== 4`）两种写法**恰好行为一致**，
+      因为正确值 36~39 和错误值 246~255 都落进 `else`。一旦有人加一个
+      `local >= 20` 之类的判断就会炸。**不要依赖这个巧合。**
+15. **uint8 计数器与取模周期不整除时，相位会有轻微不均** ——
+    `general_cnt` 回绕 256、脉冲周期 40，实测一轮里各灯满亮 7 次而理论是 6.4 次。
+    参考的 `256 / 20 = 12.8` 有同样性质，不是缺陷，但要知道它不是严格等分。
 
 ---
 
@@ -185,7 +210,7 @@
 
 | 范式概念 | 本板对应物 |
 |---|---|
-| `general_cnt` | **缺**（`marisa_twinkle` / `sword` / `autumn` / `masterspark` 的前提） |
+| `general_cnt` | ✅ `general_cnt`（`uint8_t`，+1/帧，在 `LedUpdate()` 里）——`masterspark` 脉冲的时基 |
 | `rainbow_cnt` | ✅ `rainbow_cnt_q8`（色相步，8 位小数），在 `LedUpdate()` 里 +655/256 步 |
 | `gaming_cnt` | ✅ `gaming_cnt`（`uint8_t`，+3/帧，在 `LedUpdate()` 里） |
 | `PATTERN_MODE` | ✅ `pattern_mode` + `LED_Animation_SetPattern/NextPattern/Pattern` |
@@ -194,6 +219,10 @@
 | 样式直写实际值（瞬亮） | `LedSnap()` + `snap_pending[]` |
 | `brightness` 0~3 | **缺** → 编译期常量 |
 | `angry/cold/heat` morph | **缺**，但钩子在 `LedUpdate()` 内已标注 |
+| `gauge` 三段式状态机 | ✅ `activity_gauge` + `RenderActivity()`，**覆盖选中图案**，0 时交还 |
+| `masterspark_charge()` | ✅ `ActivityCharge()`：直写实际值（`snap_pending`），线性 ±4/帧 |
+| `masterspark(led, phase, hakkero)` | ✅ `ActivityRelease()`：相位 0..10 沿链铺开 + 逻辑 1 号灯全程 V=255 |
+| `WrapDelta` | ✅ C 的 `%` 负数陷阱的归一化（坑位 14） |
 | `random_state` | `NextRandom()`（16-bit 最大周期 LFSR + `MixRandom()` 消相关） |
 | `led_id_last` 守卫 | `icy_last_led`（icy 与 rainbow 闪烁共用） |
 | `pattern1()` / `pattern2()` | ✅ `RenderPattern()` / `AdvancePattern()` 的 `switch`，5 个模式 |

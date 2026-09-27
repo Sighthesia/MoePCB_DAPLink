@@ -27,4 +27,20 @@ void LED_Animation_SetPattern(uint8_t mode);
 void LED_Animation_NextPattern(void);
 uint8_t LED_Animation_Pattern(void);
 
+/* Probe activity reporting, from the DAP layer.
+ *
+ * Both of these make the strip override the selected pattern, and the override
+ * releases itself about 0.6 s after the last report, at which point the
+ * selected pattern resumes. This is the one part of the animation that carries
+ * information rather than decoration:
+ *
+ *   LED_Activity_Talk()   routine SWD traffic -- the strip winds up, then holds
+ *                         a bright travelling pulse while the host works
+ *   LED_Activity_Event()  a discrete session event (enumeration, connect,
+ *                         disconnect, target reset) -- jumps straight to that
+ *                         pulse instead of winding up first
+ */
+void LED_Activity_Talk(void);
+void LED_Activity_Event(void);
+
 #endif
