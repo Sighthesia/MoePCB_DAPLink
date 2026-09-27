@@ -70,5 +70,6 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<toolchain-prefix> usb
 
 - WS2812 数据输出使用 `firmware/dap/ws2812.c` 的裸机 RISC-V 汇编时序；当前 CH32V208 启动环境中，不要在发送函数内读写 `mstatus` CSR。实测这会使程序在第一个数据位输出前停住。
 - 发送修复后的实测波形约为 `800 kHz`、高电平约 `340 ns`，可作为逻辑分析仪的基本判据。
+- WCH QingKe V4 的 SysTick 轮询计时必须置 `STK_CTLR` 的 `STRE`（bit3，自动重装载）。`STRE=0` 时计数器越过 `CMP` 后继续递增，`CNTIF` 只置位一次，非阻塞计时会永久停在第一帧；重写 `CMP` 无法重启已在运行的计数器，只有 `INIT`（bit5）能重新装载 `CNT`。SDK 参考：https://github.com/openwch/ch32v20x ；寄存器参考：QingKe V4 Microprocessor Manual System Timer 章节。
 - 排查时先烧录持续重复的固定红色帧，再判断数据线是否有波形；只在启动阶段发送一帧容易因错过触发而误判为无输出。
 - `reimu` 使用 PB13/PA2 双路输出；`cirno` 使用 PA2 单路输出。若无波形，先用对应引脚输出低频方波验证 GPIO、时钟和外部连接，再继续调整 WS2812 时序。

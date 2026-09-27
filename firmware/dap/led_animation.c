@@ -96,11 +96,21 @@ static const uint8_t cirno_diag_slots[] = { 0U, 2U, 5U };
 #endif
 #endif
 
-/* WCH's SysTick counts down from CMP to 0 and is ONE-SHOT: after the first
- * expiry it sets COUNTFLAG and stops until CMP is written again. Delay_Us()
- * hides this because it fully reprograms SysTick on every call. Poll-based
- * pacing therefore has to re-arm on every tick, otherwise the animation
- * freezes on its very first frame. */
+/* WCH's QingKe V4 SysTick (STK_CTLR, bit 3 = STRE) must have auto-reload
+ * enabled. With STRE = 0 the up-counter keeps counting past CMP instead of
+ * wrapping to 0, so CNTIF latches exactly once and any poll-based timebase
+ * stalls on its first frame. Rewriting CMP does not restart a counter that is
+ * already running; only STK_CTLR bit 5 (INIT) reloads CNT.
+ * Evidence: the SDK's RT-Thread, FreeRTOS and LiteOS-m ports all use
+ * CTLR = 0xF (STRE | STCLK | STIE | STE) and their tick handlers only clear
+ * SR, never rewrite CMP. SDK reference:
+ * https://github.com/openwch/ch32v20x
+ * Register reference: QingKe V4 Microprocessor Manual, System Timer chapter.
+ */
+#define CIRNO_SYSTICK_STRE   (1U << 3)
+#define CIRNO_SYSTICK_STE    (1U << 0)
+
+/* STK_CTLR bit 2 (STCLK) is 0, so the timebase is HCLK/8: 12 MHz at 96 MHz. */
 #define CIRNO_TICKS_PER_MS  (SystemCoreClock / 8000U)
 
 static void LED_TickStart(void)
@@ -109,7 +119,7 @@ static void LED_TickStart(void)
     SysTick->SR = 0;
     SysTick->CNT = 0;
     SysTick->CMP = CIRNO_TICKS_PER_MS - 1U;
-    SysTick->CTLR = 1U;
+    SysTick->CTLR = CIRNO_SYSTICK_STRE | CIRNO_SYSTICK_STE;
 }
 
 /* Count 1 ms ticks by polling the SysTick overflow flag. The main loop spins
@@ -117,17 +127,16 @@ static void LED_TickStart(void)
  * makes the animation run slower, never stall it. */
 static uint32_t LED_Millis(void)
 {
+    /* Delay_Us() in the USB driver reprograms and then disables SysTick, so
+     * re-arm whenever it left the counter stopped. */
+    if ((SysTick->CTLR & CIRNO_SYSTICK_STE) == 0U)
+    {
+        LED_TickStart();
+    }
     if ((SysTick->SR & 1U) != 0U)
     {
-        SysTick->SR = 0;
-        SysTick->CMP = CIRNO_TICKS_PER_MS - 1U; /* restart the one-shot */
+        SysTick->SR = 0; /* STK_SR.CNTIF is cleared by writing 0 */
         ++elapsed_ms;
-    }
-    else if ((SysTick->CTLR & 1U) == 0U)
-    {
-        /* Delay_Us() in the USB driver borrows SysTick for short waits and
-         * leaves it disabled, so re-arm whenever that happened. */
-        LED_TickStart();
     }
     return elapsed_ms;
 }
