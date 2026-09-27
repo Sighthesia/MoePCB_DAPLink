@@ -7,8 +7,9 @@ CH32V208WBU6 PCB 调试器固件，目标是通过 USB HID 提供 ARM CMSIS-DAP/
 - `firmware/dap/`：WCH USBFS/HID 驱动和 DAP 传输适配层；`usb-dap-native-runtime` 是主验证路径。
 - `usb-dap-native-runtime` 是同时提供 CMSIS-DAP/SWD 和 WS2812 动画的统一烧录镜像；共享动画由 `firmware/dap/led_animation.c/.h` 持有。
 - `firmware/main.c` 仅保留 LED-only 诊断入口，不是统一运行态入口。
-- `firmware/cmsis_dap/`：CMSIS-DAP 核心及本板 `DAP_config.h`；SWD 只启用 PA5/PA7。
+- `firmware/cmsis_dap/`：CMSIS-DAP 核心及本板 `DAP_config.h`；SWD 引脚对由 `SWD_PINS_CIRNO` 宏二选一，默认 PA5/PA7，`-DSWD_PINS_CIRNO` 时切到 PB13/PB15（见下文"引脚争议"）。
 - `firmware/tools/`：Linux hidraw 探测和 SWD 波形触发脚本。
+- `firmware/tools/SWD_SELFTEST.md`：上电自检流程，用来区分"硬件接线问题"和"逻辑分析仪程序问题"。
 - `firmware/build/`：Make 生成的 `.bin/.hex/.elf/.map`，不要手工编辑。
 - `.agents/skills/`：项目内技能。改灯效前先看索引表。
 - `Netlist_ReimuMoePCB_DAPLink_2026-09-23.txt`：`reimu` 分支引脚事实来源；旧网表不要覆盖它。
@@ -39,6 +40,17 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<toolchain-prefix> usb
 make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<toolchain-prefix> usb-dap-native
 make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<toolchain-prefix> usb-dap-native-runtime
 ```
+
+上电 SWD 自检镜像（无 USB、无主机，`SWDCLOCK` 默认 100 kHz）：
+
+```bash
+make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> swd-selftest         # PA5/PA7
+make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> swd-selftest-netlist # PB13/PB15
+```
+
+两版只有 SWD 引脚对不同，帧内容完全一致，因此可以在同一组焊盘上直接对比。
+检测步骤见 `firmware/tools/SWD_SELFTEST.md`，判读脚本是
+`firmware/tools/swd_selftest_check.py`。
 
 选一个灯效烧进去看（`PATTERN` 只决定**上电模式**，默认 0）：
 
@@ -112,11 +124,31 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> BRIGHTNESS=3 
 ## 硬件映射与烧录
 
 - USB：PB6=D-、PB7=D+，不是 PA11/PA12。
-- SWD 输出：`CLK_O`=PA5/U2.21，经 R10；`DIO_O`=PA7/U2.23，经 R12。目标复位未连接，`U2.8/NRST` 只复位探针主控。
+- SWD 输出：见下文「SWD 引脚争议」。目标是 `CLK_O` 经 R10、`DIO_O` 经 R12 到达 H1 焊盘。目标复位未连接，`U2.8/NRST` 只复位探针主控。
 - H1 测量点：H1.7=CLK_O、H1.9=DIO_O、H1.5=GND。
 - 待记录的 MoePCB 风格触摸输入：裙子=PC3、饰品=PC2、胸部=PC4、头部=PC5；当前待机光效固件暂不初始化、读取或响应这些引脚。
 - 目标 ARM 芯片不使用 WCH RISC-V 调试协议。
 - 通过 USB ISP 烧录时让芯片进入 `4348:55e0` bootloader；`wchisp` 每次 USB 会话只执行一个操作，已进入 bootloader 后直接烧录对应分支镜像：`reimu` 使用 `firmware/build/reimu_usb_dap_native_runtime.bin`，`cirno` 使用 `firmware/build/cirno_usb_dap_native_runtime.bin`，不要先执行 `probe`。
+
+## SWD 引脚争议
+
+两套网表对同一块板给出不同的 SWD 引脚，而 `DAP_config.h` 一直用的是 `reimu` 那一套：
+
+| 来源 | SWCLK | SWDIO |
+|---|---|---|
+| `Netlist_ReimuMoePCB_..._2026-09-23.txt` | `CLK_O` = R10.1 + U2.21 = PA5 | `DIO_O` = R12.1 + U2.23 = PA7 |
+| `Netlist_CirnoMoePCB_..._2026-09-27.txt` | `CLK_O` = R10.1 + **U2.36 = PB13** | `DIO_O` = R12.1 + **U2.38 = PB15** |
+| `DAP_config.h` 默认（历史） | PA5 | PA7 |
+
+封装引脚号依据 CH32V208 数据手册：PB12=35、PB13=36、PB14=37、PB15=38、PA13/SWDIO=48；
+`reimu` 网表里 `PB15 ; U2.38` 与此吻合。`cirno` 网表里 PA5=U2.21、PA7=U2.23 是**单脚网络**，
+没有接任何东西——若网表为准，默认那一对引脚根本到不了 H1.7/H1.9。
+
+注意 `cirno` 网表在灯带上也有同类偏差（`DI` 标 PA13/U2.48，实测 PA2），所以这份网表不能
+直接当定论。**用 `swd-selftest` / `swd-selftest-netlist` 两版实测决定**，别靠推理改默认值。
+
+`DAP_config.h` 里 SWDIO 的方向切换必须按引脚号选 `CFGLR`/`CFGHR`：0-7 在 `CFGLR`，
+8-15 在 `CFGHR`。PB15 走错寄存器的话引脚会一直停在输入模式。
 
 ## 诊断边界
 
