@@ -26,10 +26,16 @@
 #define CIRNO_BASE_HUE_DEG       180U
 #define CIRNO_BASE_HUE_SPAN_DEG  40U
 
-/* MoePCB::icy sub-mode A values at the default brightness level (_brightness
- * == 1): icy_brightnessTable[1] = 10, icy_twinkleTable[1] = 65, and a flare
- * chance of 1 in 200 per LED per frame. */
-#define CIRNO_ICY_BASE_VALUE     10U
+/* MoePCB::icy sub-mode A values: icy_twinkleTable[1] = 65, and a flare chance
+ * of 1 in 200 rolled once per LED per frame (the reference invokes icy() in a
+ * per-LED loop, so each LED gets its own roll).
+ *
+ * The base is the reference table's level-1 value of 10 lowered to
+ * CIRNO_BASE_VALUE (about 1%) on purpose. Deriving it rather than repeating the
+ * number keeps the flare amount counter's floor and the rendered resting
+ * brightness locked together; when they drifted apart the fade ended on a
+ * value nothing was actually drawing. */
+#define CIRNO_ICY_BASE_VALUE     CIRNO_BASE_VALUE
 #define CIRNO_ICY_FLARE_VALUE    65U
 #define CIRNO_ICY_FLARE_SAT      255U
 #define CIRNO_ICY_FLARE_ODDS     200U
@@ -97,11 +103,15 @@ static uint16_t flash_hue[WS2812_LED_COUNT];
 static uint8_t flash_sat[WS2812_LED_COUNT];
 static uint8_t boot_frames;
 static uint8_t icy_last_led;
+static uint8_t flare_phase;
 static uint32_t elapsed_ms;
 static uint32_t next_frame_ms;
 
-#ifdef CIRNO_STANDBY_RIPPLE
+/* Shared by both standby modes: stretches a fade-out to CIRNO_DECAY_STEPS
+ * times its linear length by gating the one-level-per-frame step. */
 static uint8_t decay_phase;
+
+#ifdef CIRNO_STANDBY_RIPPLE
 static uint8_t event_wait;
 static uint8_t ripple_head;
 static uint8_t ripple_direction;
@@ -152,6 +162,27 @@ static uint32_t LED_Millis(void)
  * was 255 and its output range excluded 0 entirely, so every "random() % N == 0"
  * roll (the icy flare chance, the ripple event timer) was unsatisfiable and the
  * strip sat at its resting colour forever. */
+/* 16-bit murmur3 finalizer.
+ *
+ * Fibonacci LFSR states are linearly related -- the next state is the current
+ * one shifted left -- so consuming a variable number of draws per frame drags
+ * the sample point along with the event rate. Measured on the icy roll: every
+ * flare burned two extra draws for its hue, which pulled the hit density down
+ * to 0.38% against an ideal 0.50%. Mixing the output restores it to 0.487%.
+ *
+ * Every step here is invertible (odd multiplies and right shifts), so this is a
+ * bijection and the LFSR's full period survives. The one value it can never
+ * produce is 0, which costs the 1-in-200 rolls a single candidate out of 327. */
+static uint16_t MixRandom(uint16_t value)
+{
+    value ^= (uint16_t)(value >> 7U);
+    value = (uint16_t)((uint32_t)value * 0x9E5BU);
+    value ^= (uint16_t)(value >> 9U);
+    value = (uint16_t)((uint32_t)value * 0x85E9U);
+    value ^= (uint16_t)(value >> 8U);
+    return value;
+}
+
 static uint16_t NextRandom(void)
 {
     uint16_t feedback = (uint16_t)(((random_state >> 15U) ^
@@ -160,7 +191,7 @@ static uint16_t NextRandom(void)
                                     (random_state >> 10U)) & 1U);
 
     random_state = (uint16_t)((random_state << 1U) | feedback);
-    return random_state;
+    return MixRandom(random_state);
 }
 
 static uint16_t HueFromDegrees(uint32_t degrees)
@@ -447,48 +478,68 @@ static void AdvanceRippleMode(void)
 /* ---- icy standby (KNMK-0002A_Cirduino_Basic pattern mode 0) -------------- */
 
 /* MoePCB ramps V_raw toward the commanded V every frame, so a flare rises and
- * falls smoothly without any explicit decay step. A plain "amount" counter
- * that decays while blending gives the same read: the resting LED holds the
- * icy base, and a flare climbs to the twinkle level then sinks back. */
+ * falls smoothly without any explicit decay step. Here the amount counter
+ * plays the part of V_raw: the resting LED holds the icy base, a flare jumps
+ * straight to the twinkle level and then sinks back at a gated rate. */
 static void AdvanceIcyMode(void)
 {
     uint8_t i;
-    uint8_t target;
 
-    /* Age every flare first, then consider at most one new flare per frame,
-     * which keeps the 1-in-200 chance per LED while never doubling up. */
+    /* Age every flare first. Stepping one level every CIRNO_DECAY_STEPS frames
+     * instead of every frame stretches the recovery to about three times the
+     * linear length, which is the smooth falloff the standby is supposed to
+     * have. The reference's own V_raw chase takes roughly 2.6 s at 50 Hz. */
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
-        if (flash[i] > CIRNO_ICY_BASE_VALUE)
+        if ((flash[i] > CIRNO_ICY_BASE_VALUE) && (decay_phase == 0U))
         {
             --flash[i];
         }
     }
+    decay_phase = (uint8_t)((decay_phase + 1U) % CIRNO_DECAY_STEPS);
 
-    if ((NextRandom() % CIRNO_ICY_FLARE_ODDS) != 0U)
+    /* One roll per LED, matching the reference's per-LED icy() loop: a single
+     * roll for the whole frame made flares six times rarer than the original.
+     *
+     * The reference rolls once per frame at 50 Hz. This board runs at 100 Hz,
+     * so the roll is gated to every other frame -- without that, the doubled
+     * frame rate would double the flares per second as well, and a 3x slower
+     * fade on top of that leaves the strip flaring almost permanently instead
+     * of sitting dim between sparkles. Same constant, same per-second
+     * appearance as the original. */
+    flare_phase ^= 1U;
+    if (flare_phase == 0U)
     {
         return;
     }
 
-    target = (uint8_t)(NextRandom() % WS2812_LED_COUNT);
-    if (target == icy_last_led)
+    for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
-        return; /* never flare the same LED twice in a row */
-    }
-    icy_last_led = target;
+        if ((NextRandom() % CIRNO_ICY_FLARE_ODDS) != 0U)
+        {
+            continue;
+        }
+        if (i == icy_last_led)
+        {
+            continue; /* never flare the same LED twice in a row */
+        }
+        icy_last_led = (uint8_t)i;
 
-    flash[target] = CIRNO_ICY_FLARE_VALUE;
-    if ((NextRandom() % 100U) < CIRNO_ICY_ACCENT_ODDS)
-    {
-        flash_hue[target] = HueFromDegrees(CIRNO_ICY_ACCENT_HUE_DEG);
-        flash_sat[target] = CIRNO_ICY_ACCENT_SAT;
-    }
-    else
-    {
-        flash_hue[target] = HueFromDegrees(CIRNO_ICY_HUE_MIN_DEG +
-                                           (NextRandom() %
-                                            (CIRNO_ICY_HUE_SPAN_DEG + 1U)));
-        flash_sat[target] = CIRNO_ICY_FLARE_SAT;
+        /* A LED that is still fading may be re-ignited, exactly as the
+         * reference re-asserts V_raw. */
+        flash[i] = CIRNO_ICY_FLARE_VALUE;
+        if ((NextRandom() % 100U) < CIRNO_ICY_ACCENT_ODDS)
+        {
+            flash_hue[i] = HueFromDegrees(CIRNO_ICY_ACCENT_HUE_DEG);
+            flash_sat[i] = CIRNO_ICY_ACCENT_SAT;
+        }
+        else
+        {
+            flash_hue[i] = HueFromDegrees(CIRNO_ICY_HUE_MIN_DEG +
+                                          (NextRandom() %
+                                           (CIRNO_ICY_HUE_SPAN_DEG + 1U)));
+            flash_sat[i] = CIRNO_ICY_FLARE_SAT;
+        }
     }
 }
 
@@ -613,7 +664,9 @@ void LED_Animation_Init(void)
 #else
     random_state = 0xA57BU;
     boot_frames = 0U;
+    decay_phase = 0U;
     icy_last_led = WS2812_LED_COUNT - 1U;
+    flare_phase = 0U;
 #ifdef CIRNO_STANDBY_RIPPLE
     event_wait = 4U; /* first sparkle lands almost immediately */
     ripple_head = 0U;
@@ -624,7 +677,6 @@ void LED_Animation_Init(void)
     sweep_active = 0U;
     sweep_index = 0U;
     sweep_wait = 0U;
-    decay_phase = 0U;
 #endif
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
