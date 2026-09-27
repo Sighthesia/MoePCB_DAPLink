@@ -331,24 +331,24 @@ static void StartSweep(void)
     {
         flash[i] = 0U;
     }
-    sweep_index = 0U;
-    sweep_wait = 0U;
+    /* Light the first slot immediately so the mode change has no blank frame. */
+    flash[0] = RandomFlashValue(NextRandom());
+    flash_hue[0] = CirnoBaseHue(0);
+    sweep_index = 1U;
+    sweep_wait = CIRNO_SWEEP_HOLD_FRAMES;
 }
 
 static void AdvanceSweep(uint16_t random_value)
 {
-    uint8_t i;
-
     if (sweep_wait > 0U)
     {
         --sweep_wait;
         return;
     }
 
-    for (i = 0U; i < WS2812_LED_COUNT; ++i)
-    {
-        flash[i] = 0U;
-    }
+    /* Do NOT clear the other slots: DecayFlash already fades them out, which
+     * gives the sweep the same soft recovery as a sparkle instead of a snap
+     * back to the base colour. The result is a short comet trail. */
     if (sweep_index < WS2812_LED_COUNT)
     {
         flash[sweep_index] = RandomFlashValue(random_value);
