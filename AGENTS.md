@@ -58,6 +58,21 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> PATTERN=2 all
 `LED_PATTERNICY` 与 `LED_PATTERN_STAR` 的根本区别就是范式说的那条：前者是
 "每颗灯微弱发光 + 一颗爆发"，后者底色四档全为 0，只有命中的那颗亮。
 
+**怎么选**（24 种组合的完整对照与坑位见技能 `moepcb-led-patterns` 的
+`references/cirno-porting.md` 选型指南节）：
+
+| 想要 | 建议 |
+|---|---|
+| 桌面余光可见 | `PATTERN=0 BRIGHTNESS=1`（默认，已调定） |
+| 明确看到颜色流动 | `PATTERN=2 BRIGHTNESS=2` |
+| "有东西在动"的提示 | `PATTERN=3 BRIGHTNESS=0` |
+| 几乎不亮、偶尔一点 | `PATTERN=5 BRIGHTNESS=0` |
+| 仪表 / 数字感 | `PATTERN=1 BRIGHTNESS=2` |
+| 光沿身体走过 | `PATTERN=4 BRIGHTNESS=1` |
+
+别用 `PATTERN=0 BRIGHTNESS=0` 表达"暗"——底色 1/255 与全黑难辨，会和
+`PATTERN=5 BRIGHTNESS=0` 撞观感。
+
 运行时切换用 `LED_Animation_SetPattern()` / `LED_Animation_NextPattern()`
 （摸裙切模式的钩子，`PC3` 接线后由上升沿调用）。
 
