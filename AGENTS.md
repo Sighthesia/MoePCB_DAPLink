@@ -57,6 +57,23 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> PATTERN=2 all
 运行时切换用 `LED_Animation_SetPattern()` / `LED_Animation_NextPattern()`
 （摸裙切模式的钩子，`PC3` 接线后由上升沿调用）。
 
+亮度也是四档运行时变量（默认档 **1**，即建表前的全部数值）：
+
+```bash
+make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> BRIGHTNESS=3 all usb-dap-native-runtime
+```
+
+| `BRIGHTNESS` | icy 底色 | icy 闪烁 | rainbow 底色 | gaming |
+|---|---|---|---|---|
+| 0 | 1 | 40 | 10 | 25 |
+| **1（默认）** | **3** | **65** | **25** | **65** |
+| 2 | 6 | 165 | 65 | 175 |
+| 3 | 9 | 255 | 175 | 250 |
+
+每样式各有一张表，档位之间**不成比例**；档 0 下 icy 底色只有 1/255，几乎全黑，
+这是范式认可的结果（参考同样如此）。运行时切换用 `LED_Animation_AddBrightness()`
+（摸头切亮度的钩子，`PC5` 接线后由上升沿调用）。活动指示不跟档位走，刻意保持高亮。
+
 **活动指示会覆盖图案**：DAP 有流量时灯带显示探针状态，停止约 0.6 秒后自动回到
 选中的图案。`gauge 0` = 待机图案 / `1~39` = 橙色蓄力 / `≥40` = 亮脉冲沿链扫 + 一颗超亮。
 所以看到脉冲不等于图案被改了。

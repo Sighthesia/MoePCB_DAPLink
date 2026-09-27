@@ -26,6 +26,37 @@
 #define CIRNO_HUE_STEPS          1536U
 #define CIRNO_HUE_DEGREES        360U
 
+/* ---- brightness levels ---------------------------------------------------- */
+
+/* The reference has one four-entry table per style and a runtime 0..3 selector,
+ * cycled by brightness_add() on a rising edge of the head touch. Every value in
+ * use before this existed corresponds to level 1, so level 1 is the default and
+ * the strip looks identical until the level is actually changed.
+ *
+ * Three of these are the reference's tables verbatim. The icy resting level is
+ * not: the reference runs icy at 10 for level 1, this board deliberately sits a
+ * notch dimmer at 3, so its table keeps the reference's shape (x0.3) re-anchored
+ * on 3. Level 0 landing on 1 is the intended, accepted consequence of the
+ * paradigm here -- at the lowest level some styles are nearly invisible, and
+ * that is true of the reference too.
+ *
+ * The ripple has no table of its own in the library; its flash range is this
+ * board's own, scaled off the icy twinkle table so all four levels stay
+ * consistent with each other. */
+static const uint8_t icy_base_table[4] = { 1U, 3U, 6U, 9U };
+static const uint8_t icy_flare_table[4] = { 40U, 65U, 165U, 255U };
+static const uint8_t rainbow_base_table[4] = { 10U, 25U, 65U, 175U };
+static const uint8_t rainbow_twinkle_table[4] = { 40U, 65U, 155U, 255U };
+static const uint8_t gaming_value_table[4] = { 25U, 65U, 175U, 250U };
+static const uint8_t ripple_flash_min_table[4] = { 18U, 30U, 76U, 117U };
+static const uint8_t ripple_flash_max_table[4] = { 36U, 60U, 152U, 235U };
+
+/* The activity stages deliberately stay off the tables: masterspark() hardcodes
+ * 255 and 80 in the library rather than reading a brightness level, and its job
+ * is to be unmissable. Dimming a "the probe is busy right now" signal would
+ * defeat the point. */
+#define CIRNO_ACTIVITY_HARDCODED 1
+
 /* Resting colour of the strip: a cyan-blue band walked across the chain from
  * 180 to 220 degrees, at a very low value and saturation so the standby reads
  * as a cool near-white with a blue bias rather than a saturated blue.
@@ -35,22 +66,13 @@
  * strip on purpose. The ripple's sparkles stay inside the band instead, which
  * is what keeps that pattern reading as one continuous colour. The two flow
  * patterns ignore this band entirely and sweep the whole wheel. */
-#define CIRNO_BASE_VALUE         3U
 #define CIRNO_BASE_SATURATION    60U
 #define CIRNO_BASE_HUE_DEG       180U
 #define CIRNO_BASE_HUE_SPAN_DEG  40U
 
-/* MoePCB::icy sub-mode A values: icy_twinkleTable[1] = 65, and a flare chance
- * of 1 in 200 rolled once per LED per frame (the reference invokes icy() in a
- * per-LED loop, so each LED gets its own roll).
- *
- * The base is the reference table's level-1 value of 10 lowered to
- * CIRNO_BASE_VALUE (about 1%) on purpose. Deriving it rather than repeating the
- * number keeps the flare amount counter's floor and the rendered resting
- * brightness locked together; when they drifted apart the fade ended on a
- * value nothing was actually drawing. */
-#define CIRNO_ICY_BASE_VALUE     CIRNO_BASE_VALUE
-#define CIRNO_ICY_FLARE_VALUE    65U
+/* MoePCB::icy sub-mode A: a flare chance of 1 in 200 rolled once per LED per
+ * frame (the reference invokes icy() in a per-LED loop, so each LED gets its
+ * own roll). The base and flare levels come from the tables above. */
 #define CIRNO_ICY_FLARE_SAT      255U
 #define CIRNO_ICY_FLARE_ODDS     200U
 #define CIRNO_ICY_HUE_MIN_DEG    140U
@@ -65,20 +87,17 @@
  * what makes it read as digital rather than organic. */
 #define CIRNO_ICY_B_FLARE_ODDS   50U
 
-/* gaming: the bright, fast, fully saturated flow on the fast wheel.
- * gaming_brightnessTable[1] = 65, one notch above rainbow's 25, and the counter
- * runs six times quicker (gaming_cnt +6 per frame at the reference's 50 Hz,
- * halved to +3 here so the 0.85 s revolution survives the 100 Hz frame rate). */
-#define CIRNO_GAMING_VALUE       65U
+/* gaming: the bright, fast, fully saturated flow on the fast wheel. One notch
+ * above rainbow at the same level, and the counter runs six times quicker
+ * (gaming_cnt +6 per frame at the reference's 50 Hz, halved to +3 here so the
+ * 0.85 s revolution survives the 100 Hz frame rate). */
 #define CIRNO_GAMING_SAT         255U
 
-/* rainbow: the slow full-spectrum flow on the slow wheel. _brightnessTable[1]
- * = 25, plus the sub-mode A natural twinkle: a 1-in-250 roll per LED lifts one
- * LED to _twinkleTable[1] = 65 and snaps it there. The twinkle needs no decay
- * state of its own -- the commanded value simply returns to 25 and the
- * update() chase eases it down, which is the whole point of the two layers. */
-#define CIRNO_RAINBOW_VALUE       25U
-#define CIRNO_RAINBOW_TWINKLE     65U
+/* rainbow: the slow full-spectrum flow on the slow wheel, plus the sub-mode A
+ * natural twinkle -- a 1-in-250 roll per LED lifts one LED to the twinkle level
+ * and snaps it there. The twinkle needs no decay state of its own: the commanded
+ * value simply returns to the base level and the update() chase eases it down,
+ * which is the whole point of the two layers. */
 #define CIRNO_RAINBOW_SAT         255U
 #define CIRNO_RAINBOW_TWINKLE_ODDS 250U
 
@@ -149,9 +168,7 @@
  * chain order, so a linear spread over 0..10 reproduces it. */
 #define CIRNO_ACTIVITY_PHASE_MAX      10U
 
-/* Sparkle ripple. */
-#define CIRNO_FLASH_MIN          30U
-#define CIRNO_FLASH_MAX          60U
+/* Sparkle ripple. Its flash range lives in the tables above. */
 #define CIRNO_FLASH_SATURATION   255U
 #define CIRNO_EVENT_MIN_FRAMES   80U
 #define CIRNO_EVENT_MAX_FRAMES   160U
@@ -175,6 +192,15 @@
  * -DCIRNO_BOOT_PATTERN=n. */
 #ifndef CIRNO_BOOT_PATTERN
 #define CIRNO_BOOT_PATTERN      LED_PATTERNICY
+#endif
+
+/* Brightness level at power-up, 0..3. Build-time only, for the same reason as
+ * CIRNO_BOOT_PATTERN: so each level can be flashed and looked at on its own.
+ * Level 1 is the default because every value the firmware used before the
+ * tables existed was the reference's level-1 number. Override with
+ * -DCIRNO_BOOT_BRIGHTNESS=n. */
+#ifndef CIRNO_BOOT_BRIGHTNESS
+#define CIRNO_BOOT_BRIGHTNESS    1U
 #endif
 
 #define CIRNO_FRAME_MS           10U
@@ -245,6 +271,12 @@ static uint8_t flare_phase;
  * this board is wired to a touch yet, so LED_Animation_NextPattern() is the
  * hook a future PC3 handler would call. */
 static uint8_t pattern_mode;
+
+/* Runtime brightness level 0..3, the equivalent of the reference's _brightness.
+ * Its tables are at the top of the file. Unlike the reference's member, which
+ * has no initialiser at all and whatever begin() leaves in RAM, this one is
+ * given an explicit default. */
+static uint8_t brightness;
 
 /* Shared timebase counters, stepped inside LedUpdate() exactly as the library
  * does it in its own update().
@@ -501,7 +533,7 @@ static void LedCommandBlend(uint8_t index, uint8_t fraction,
 {
     cmd_hue[index] = HueBlend(CirnoBaseHue(index), hue, fraction);
     cmd_sat[index] = Blend8(CIRNO_BASE_SATURATION, sat, fraction);
-    cmd_val[index] = Blend8(CIRNO_BASE_VALUE, val, fraction);
+    cmd_val[index] = Blend8(icy_base_table[brightness], val, fraction);
 }
 
 /* The single place commanded values become pixels: the MoePCB update() chase
@@ -631,7 +663,8 @@ static void DecayFlash(void)
 static void RippleStyle(uint8_t index)
 {
     uint8_t amount = flash[index];
-    uint8_t mix = (uint8_t)(((uint32_t)amount * 255U) / CIRNO_FLASH_MAX);
+    uint8_t mix = (uint8_t)(((uint32_t)amount * 255U) /
+                            ripple_flash_max_table[brightness]);
 
     LedCommandBlend(index, mix, flash_hue[index], CIRNO_FLASH_SATURATION,
                     amount);
@@ -649,8 +682,14 @@ static void RenderRipple(void)
 
 static uint8_t RandomFlashValue(uint16_t value)
 {
-    return (uint8_t)(CIRNO_FLASH_MIN +
-                     (value % (CIRNO_FLASH_MAX - CIRNO_FLASH_MIN + 1U)));
+    uint8_t low = ripple_flash_min_table[brightness];
+    uint8_t high = ripple_flash_max_table[brightness];
+    /* Widened deliberately: a full 0..255 range would make high - low + 1
+     * equal 256, which wraps to 0 in uint8_t and turns the modulo below into a
+     * division by zero. */
+    uint16_t width = (uint16_t)high - (uint16_t)low + 1U;
+
+    return (uint8_t)(low + (value % width));
 }
 
 static void StartRipple(void)
@@ -807,7 +846,7 @@ static void AdvanceIcyMode(void)
     {
         for (i = 0U; i < WS2812_LED_COUNT; ++i)
         {
-            if ((flash[i] > CIRNO_ICY_BASE_VALUE) && (decay_phase == 0U))
+            if ((flash[i] > icy_base_table[brightness]) && (decay_phase == 0U))
             {
                 --flash[i];
             }
@@ -845,11 +884,11 @@ static void AdvanceIcyMode(void)
         /* Sub-mode B draws the new level from the whole base..twinkle range
          * rather than always jumping to the top. */
         flash[i] = stepped
-                       ? (uint8_t)(CIRNO_ICY_BASE_VALUE +
+                       ? (uint8_t)(icy_base_table[brightness] +
                                    (NextRandom() %
-                                    (CIRNO_ICY_FLARE_VALUE -
-                                     CIRNO_ICY_BASE_VALUE + 1U)))
-                       : CIRNO_ICY_FLARE_VALUE;
+                                    (icy_flare_table[brightness] -
+                                     icy_base_table[brightness] + 1U)))
+                       : icy_flare_table[brightness];
         snap_pending[i] = 1U;
         if ((NextRandom() % 100U) < CIRNO_ICY_ACCENT_ODDS)
         {
@@ -875,10 +914,12 @@ static void RenderIcyMode(void)
         uint8_t amount = flash[i];
         uint8_t mix = 0U;
 
-        if (amount > CIRNO_ICY_BASE_VALUE)
+        if (amount > icy_base_table[brightness])
         {
-            mix = (uint8_t)(((uint32_t)(amount - CIRNO_ICY_BASE_VALUE) * 255U) /
-                            (CIRNO_ICY_FLARE_VALUE - CIRNO_ICY_BASE_VALUE));
+            mix = (uint8_t)(((uint32_t)(amount - icy_base_table[brightness]) *
+                             255U) /
+                            (icy_flare_table[brightness] -
+                             icy_base_table[brightness]));
         }
 
         LedCommandBlend(i, mix, flash_hue[i], flash_sat[i], amount);
@@ -906,12 +947,12 @@ static void RenderRainbow(void)
          * blend down onto the base rather than switch to it: a plain
          * "flash or base" choice drops from V 1 to V 25 in one frame. */
         uint8_t fraction = (uint8_t)(((uint32_t)flash[i] * 255U) /
-                                     CIRNO_RAINBOW_TWINKLE);
+                                     rainbow_twinkle_table[brightness]);
 
         cmd_hue[i] = HueWrap(wheel - (int32_t)HueFromDegrees(
                                         ((uint32_t)i * CIRNO_PHASE_STEP_DEG)));
         cmd_sat[i] = CIRNO_RAINBOW_SAT;
-        cmd_val[i] = Blend8(CIRNO_RAINBOW_VALUE, flash[i], fraction);
+        cmd_val[i] = Blend8(rainbow_base_table[brightness], flash[i], fraction);
     }
 }
 
@@ -940,7 +981,7 @@ static void AdvanceRainbow(void)
             continue; /* the reference guards against the same LED twice */
         }
         icy_last_led = (uint8_t)i;
-        flash[i] = CIRNO_RAINBOW_TWINKLE;
+        flash[i] = rainbow_twinkle_table[brightness];
         snap_pending[i] = 1U;
     }
 
@@ -974,7 +1015,7 @@ static void RenderGaming(void)
          * explicitly rather than leaning on the modulo further downstream. */
         cmd_hue[i] = HueFromDegrees((degrees >= 360U) ? 0U : degrees);
         cmd_sat[i] = CIRNO_GAMING_SAT;
-        cmd_val[i] = CIRNO_GAMING_VALUE;
+        cmd_val[i] = gaming_value_table[brightness];
     }
 }
 
@@ -1232,6 +1273,7 @@ void LED_Animation_Init(void)
 #else
     random_state = 0xA57BU;
     pattern_mode = CIRNO_BOOT_PATTERN;
+    brightness = CIRNO_BOOT_BRIGHTNESS;
     boot_frames = 0U;
     decay_phase = 0U;
     flare_phase = 0U;
@@ -1255,18 +1297,19 @@ void LED_Animation_Init(void)
          * start there; the icy styles rest at the base level instead. Anything
          * other than the ripple starts from the icy base, which is a superset:
          * a ripple that begins mid-flare would just look like a stale frame. */
-        flash[i] = (pattern_mode == LED_PATTERN_RIPPLE) ? 0U
-                                                        : CIRNO_ICY_BASE_VALUE;
+        flash[i] = (pattern_mode == LED_PATTERN_RIPPLE)
+                       ? 0U
+                       : icy_base_table[brightness];
         flash_hue[i] = CirnoBaseHue(i);
         flash_sat[i] = CIRNO_ICY_FLARE_SAT;
         charge_level[i] = 0U;
         snap_pending[i] = 0U;
         cmd_hue[i] = CirnoBaseHue(i);
         cmd_sat[i] = CIRNO_BASE_SATURATION;
-        cmd_val[i] = CIRNO_BASE_VALUE;
+        cmd_val[i] = icy_base_table[brightness];
         raw_hue[i] = CirnoBaseHue(i);
         raw_sat[i] = CIRNO_BASE_SATURATION;
-        raw_val_half[i] = (uint16_t)CIRNO_BASE_VALUE * 2U;
+        raw_val_half[i] = (uint16_t)icy_base_table[brightness] * 2U;
     }
     RenderFrame();
     elapsed_ms = 0U;
@@ -1295,6 +1338,49 @@ void LED_Animation_NextPattern(void)
 uint8_t LED_Animation_Pattern(void)
 {
     return pattern_mode;
+}
+
+uint8_t LED_Animation_Brightness(void)
+{
+    return brightness;
+}
+
+void LED_Animation_SetBrightness(uint8_t level)
+{
+    uint8_t i;
+
+    if (level > 3U)
+    {
+        level = 3U;
+    }
+    if (level == brightness)
+    {
+        return;
+    }
+    brightness = level;
+
+    for (i = 0U; i < WS2812_LED_COUNT; ++i)
+    {
+        /* The icy amount counter is floored at the base level, so a base that
+         * just went up would otherwise leave LEDs rendering below their own
+         * resting value. The ripple uses 0 for "fully at rest" and must not be
+         * dragged up to the icy floor. */
+        if ((pattern_mode != LED_PATTERN_RIPPLE) &&
+            (flash[i] < icy_base_table[brightness]))
+        {
+            flash[i] = icy_base_table[brightness];
+        }
+        /* The reference changes brightness with easing deliberately ignored
+         * ("イージングを無視してすぐに明るさを変更する") and plays an
+         * acknowledge() afterwards. */
+        snap_pending[i] = 1U;
+    }
+}
+
+void LED_Animation_AddBrightness(void)
+{
+    /* The reference's brightness_add() cycle, which its head touch drives. */
+    LED_Animation_SetBrightness((uint8_t)((brightness + 1U) & 3U));
 }
 
 void LED_Activity_Talk(void)

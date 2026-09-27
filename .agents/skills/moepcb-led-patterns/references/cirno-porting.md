@@ -119,10 +119,31 @@
 要点：位置越高越红（`H = map(pos, 0, 255, 180, -10)`），峰值灯用 `_LevelPeak/25` 分桶常亮。
 故意喂超量程（>255）当削顶指示。
 
-### 5. 亮度四档
+### 5. ~~亮度四档~~ — **已完成**
 
-本板亮度是编译期常量（`CIRNO_BASE_VALUE` 等），缺"可触摸切换"维度。
-`PC5`（头）在官方语义里就是"亮度档"——接上后 `brightness_add()` 即可。
+`brightness` 已是运行时 0~3 变量，每样式一张四档表，`LED_Animation_AddBrightness()`
+复刻参考的 `brightness_add()` 循环。默认档 **1**——因为建表之前固件里每一个数值
+都恰好是参考的档 1，所以不改档位时观感完全一致。
+
+| 表 | 档 0/1/2/3 | 来源 |
+|---|---|---|
+| `icy_base_table` | 1 / **3** / 6 / 9 | 本板自定（见下） |
+| `icy_flare_table` | 40 / **65** / 165 / 255 | 参考 `icy_twinkleTable` |
+| `rainbow_base_table` | 10 / **25** / 65 / 175 | 参考 `_brightnessTable` |
+| `rainbow_twinkle_table` | 40 / **65** / 155 / 255 | 参考 `_twinkleTable` |
+| `gaming_value_table` | 25 / **65** / 175 / 250 | 参考 `gaming_brightnessTable` |
+| `ripple_flash_min/max_table` | 18-36 / **30-60** / 76-152 / 117-235 | 本板自定，按 icy 闪烁档等比缩放 |
+
+两点需要知道：
+
+- **icy 底色不是参考表。** 参考档 1 是 10，本板早前刻意定在 3（约 1%），
+  所以这张表取参考的形状（×0.3）重新锚定到 3。档 0 落到 1 是**符合范式的**结果
+  ——低档下某些样式几乎不可见，参考自己也是如此。
+- **活动指示（`masterspark`）刻意不读档位。** 参考里它就硬编码 255/80，
+  因为它的职责是"不可能错过"。把"探针正在忙"这个信号调暗是反效果。
+
+⚠️ 参考的 `_brightness` 是**没有初值的类成员**，`begin()` 也不设置它，
+实际跑的是 RAM 里的残留值。本板显式给了默认值。
 
 ### 6. 稀疏星点 `twinklestar`
 
@@ -181,6 +202,14 @@
 15. **uint8 计数器与取模周期不整除时，相位会有轻微不均** ——
     `general_cnt` 回绕 256、脉冲周期 40，实测一轮里各灯满亮 7 次而理论是 6.4 次。
     参考的 `256 / 20 = 12.8` 有同样性质，不是缺陷，但要知道它不是严格等分。
+16. **`hi - lo + 1` 在 uint8 域会回绕** —— 亮度表里取随机值要算区间宽度，
+    若某档出现 `lo=0, hi=255` 则宽度 256 在 uint8 里变成 0，直接除零。
+    `RandomFlashValue()` 用 `uint16_t` 算宽度。当前表格最宽 119，暂时安全，
+    但改表时要一起看。
+17. **换亮度档要同步抬高 amount 计数器的下限** —— icy 的 `flash[]` 以底色为地板，
+    底色档位调高后若不把低于新地板的 `flash[i]` 抬上去，灯会短暂渲染在
+    自己的静止值之下。`LED_Animation_SetBrightness()` 里做了；涟漪的
+    `flash[i]==0` 表示"完全静止"，不能一起抬。
 
 ---
 
@@ -217,7 +246,9 @@
 | `H[i] S[i] V[i]` 指令值 | `cmd_hue[]` / `cmd_sat[]` / `cmd_val[]`，由 `LedCommandBlend()` 写 |
 | `H_raw[i] S_raw[i] V_raw[i]` 实际值 | `raw_hue[]` / `raw_sat[]` / `raw_val_half[]`（V 以 0.5 为单位） |
 | 样式直写实际值（瞬亮） | `LedSnap()` + `snap_pending[]` |
-| `brightness` 0~3 | **缺** → 编译期常量 |
+| `brightness` 0~3 | ✅ `brightness` 运行时变量 + 7 张四档表；`LED_Animation_AddBrightness()` 复刻 `brightness_add()`，默认档 1 |
+| `brightness_add()` 的立即生效 | ✅ 换档时置 `snap_pending[]`，不经过缓变（参考："イージングを無視して"） |
+| `acknowledge()` | **缺**（参考的 `brightness_add()` 结尾会调它确认） |
 | `angry/cold/heat` morph | **缺**，但钩子在 `LedUpdate()` 内已标注 |
 | `gauge` 三段式状态机 | ✅ `activity_gauge` + `RenderActivity()`，**覆盖选中图案**，0 时交还 |
 | `masterspark_charge()` | ✅ `ActivityCharge()`：直写实际值（`snap_pending`），线性 ±4/帧 |
@@ -253,7 +284,9 @@ make -C firmware SDK_DIR=../vendor/ch32v20x \
 - [ ] 计数器步进量按 100Hz 折半过（`rainbow_cnt` 0.6°/帧、`gaming_cnt` +3/帧）？
 - [ ] 稀疏闪烁都加了"不与上一颗同灯"守卫？
 - [ ] 新增的帧数常量按 100Hz 换算过（官方值 ×2）？
-- [ ] 亮度表是整数 4 档，没有浮点？
+- [ ] 亮度表是整数 4 档，没有浮点？新增的档位查过单调性、`hi-lo+1` 不回绕、
+      表相减做分母的地方不为 0？（用 C 验，别用 Python）
+- [ ] 换亮度档时同步处理了 amount 计数器的下限？（涟漪的 0 表示静止，不能抬）
 - [ ] `WS2812_Show()` 每帧只调一次？（现在固定在 `LedUpdate()` 末尾）
 - [ ] 新样式只写 `cmd_*`，没有直接 `SetPixel()`？
 - [ ] 瞬亮效果都置了 `snap_pending[]`，而不是等追従慢慢爬？

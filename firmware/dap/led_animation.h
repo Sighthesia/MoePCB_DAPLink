@@ -43,4 +43,16 @@ uint8_t LED_Animation_Pattern(void);
 void LED_Activity_Talk(void);
 void LED_Activity_Event(void);
 
+/* Brightness level 0..3. Each pattern has its own four-entry table, so the
+ * levels do not scale relative to each other -- at level 0 some patterns are
+ * nearly invisible by design, exactly as in the reference.
+ *
+ * LED_Animation_AddBrightness() cycles 0 -> 1 -> 2 -> 3 -> 0 and applies the
+ * change immediately rather than easing it; it is the hook a future PC5 (head)
+ * touch rising edge would call. Level 1 is the power-up default.
+ */
+void LED_Animation_SetBrightness(uint8_t level);
+void LED_Animation_AddBrightness(void);
+uint8_t LED_Animation_Brightness(void);
+
 #endif

@@ -226,6 +226,23 @@ $(USB_DAP_NATIVE_TARGET).bin: $(USB_DAP_NATIVE_TARGET).elf
 #   0 = icy dim standby (default)   1 = icy stepped
 #   2 = rainbow slow flow           3 = gaming fast flow
 #   4 = walking ripple
+# Brightness level at power-up, 0-3. Only picks the starting value;
+# LED_Animation_AddBrightness() changes it live. Level 1 is the default because
+# every value the firmware used before the tables existed was that level's
+# number. Each pattern has its own table, so level 0 is genuinely dim.
+BRIGHTNESS ?= 1
+ifeq ($(BRIGHTNESS),0)
+BRIGHTNESS_DEFS := -DCIRNO_BOOT_BRIGHTNESS=0U
+else ifeq ($(BRIGHTNESS),1)
+BRIGHTNESS_DEFS := -DCIRNO_BOOT_BRIGHTNESS=1U
+else ifeq ($(BRIGHTNESS),2)
+BRIGHTNESS_DEFS := -DCIRNO_BOOT_BRIGHTNESS=2U
+else ifeq ($(BRIGHTNESS),3)
+BRIGHTNESS_DEFS := -DCIRNO_BOOT_BRIGHTNESS=3U
+else
+$(error BRIGHTNESS must be 0, 1, 2 or 3 -- got '$(BRIGHTNESS)')
+endif
+
 PATTERN ?= 0
 ifeq ($(PATTERN),0)
 PATTERN_DEFS := -DCIRNO_BOOT_PATTERN=LED_PATTERNICY
@@ -262,7 +279,7 @@ USB_DAP_NATIVE_RUNTIME_HEADERS := $(DAP_DIR)/led_animation.h \
                                   $(wildcard $(CMSIS_DIR)/*.h)
 
 $(USB_DAP_NATIVE_RUNTIME_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
-	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(PATTERN_DEFS) $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_NATIVE_RUNTIME_TARGET).map -o $@
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_NATIVE_RUNTIME_TARGET).map -o $@
 	$(SIZE) $@
 
 $(USB_DAP_NATIVE_RUNTIME_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_TARGET).elf
