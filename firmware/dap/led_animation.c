@@ -3,25 +3,19 @@
 #include "led_animation.h"
 
 /* Standby is the Reimu-branch sparkle ripple, re-targeted at the Cirno single
- * chain. Breath and gaming are kept as occasional interludes rather than the
- * main loop, because the Cirduino reference drives them from touch input and
- * that input is not wired up on this DAPLink build.
+ * chain: a fixed colour base, randomly timed sparkle events that walk the
+ * chain, and a full per-LED sweep after every six events. The only difference
+ * from Reimu is the palette, which stays inside the Cirno MoePCB blue range.
  *
- * The interludes follow the MoePCB Cirduino pattern vocabulary:
- * https://github.com/MizuhasiYukkie/MoePCB/blob/main/examples/KNMK-0002A_Cirduino_Basic/KNMK-0002A_Cirduino_Basic.ino
+ * Palette reference (MoePCB::icy twinkles at H = 140..250 with a 5% chance of
+ * a yellow accent):
+ * https://github.com/MizuhasiYukkie/MoePCB
  */
-#define CIRNO_MODE_RIPPLE  0U
-#define CIRNO_MODE_BREATH  1U
-#define CIRNO_MODE_GAMING  2U
 
 #define CIRNO_HUE_STEPS          1536U
 #define CIRNO_HUE_DEGREES        360U
-#define CIRNO_ICY_HUE            ((190U * CIRNO_HUE_STEPS) / CIRNO_HUE_DEGREES)
 
-/* Cirno MoePCB standby is blue: MoePCB::icy() twinkles at H = 140..250
- * (cyan through blue) with a 5% chance of a yellow accent. Keep the whole
- * standby inside that palette instead of spreading a full rainbow.
- * Reference: https://github.com/MizuhasiYukkie/MoePCB */
+/* Fixed blue base: a narrow band that deepens along the chain. */
 #define CIRNO_BASE_VALUE         15U
 #define CIRNO_BASE_SATURATION    200U
 #define CIRNO_BASE_HUE_DEG       186U
@@ -31,90 +25,27 @@
 #define CIRNO_FLASH_MIN          30U
 #define CIRNO_FLASH_MAX          60U
 #define CIRNO_FLASH_SATURATION   235U
+#define CIRNO_FLASH_DECAY        1U
+#define CIRNO_EVENT_MIN_FRAMES   80U
+#define CIRNO_EVENT_MAX_FRAMES   160U
+#define CIRNO_RIPPLE_STEP_FRAMES 8U
+#define CIRNO_RIPPLE_EVENTS      6U
+#define CIRNO_SWEEP_HOLD_FRAMES  12U
+
 #define CIRNO_ICY_HUE_MIN_DEG    140U
 #define CIRNO_ICY_HUE_MAX_DEG    250U
 #define CIRNO_ICY_HUE_SPAN_DEG   (CIRNO_ICY_HUE_MAX_DEG - CIRNO_ICY_HUE_MIN_DEG)
 #define CIRNO_ACCENT_HUE_DEG     42U
 #define CIRNO_ACCENT_HUE_CHANCE  20U /* 5% of 0..99 draws */
 #define CIRNO_ACCENT_SATURATION  180U
-#define CIRNO_FLASH_DECAY        1U
-#define CIRNO_EVENT_MIN_FRAMES   80U
-#define CIRNO_EVENT_MAX_FRAMES   160U
-#define CIRNO_RIPPLE_STEP_FRAMES 8U
-#define CIRNO_RIPPLE_EVENTS      6U
-#define CIRNO_RIPPLE_SEQUENCES   3U
-#define CIRNO_SWEEP_HOLD_FRAMES  12U
 
-/* MoePCB breath(): general_cnt/3 peaks at 84, so mirror that range. A faint
- * tint keeps the breathing LED inside the Cirno blue palette. */
-#define CIRNO_BREATH_MAX         85U
-#define CIRNO_BREATH_HUE_DEG     200U
-#define CIRNO_BREATH_SATURATION  30U
-#define CIRNO_ICY_BASE           10U
-#define CIRNO_ICY_TWINKLE_MIN    40U
-#define CIRNO_ICY_TWINKLE_MAX    65U
-
-/* Gaming interlude: MoePCB::gaming() sweeps the full wheel, which would put
- * pink and red on a Cirno board. Restrict the sweep to cyan..violet. */
-#define CIRNO_GAMING_VALUE       65U
-#define CIRNO_GAMING_HUE_BASE_DEG 170U
-#define CIRNO_GAMING_HUE_SPAN_DEG 100U
-
-/* How long each interlude runs before the ripple resumes. */
-#define CIRNO_INTERLUDE_FRAMES   1500U
-
-/* Boot wipe: light each LED once in sequence at a visible level. Without it the
- * first sparkle is ~8 s away (event_wait counts down at 10 fps) and the strip
- * looks frozen to anyone watching right after power-up. */
+/* Boot wipe: light each LED once in sequence. Without it the first sparkle is
+ * seconds away (event_wait counts down at 100 fps) and the strip looks frozen
+ * to anyone watching right after power-up. */
 #define CIRNO_BOOT_FRAMES        (WS2812_LED_COUNT * 3U)
 #define CIRNO_BOOT_VALUE         90U
 
-static uint16_t random_state;
-static uint8_t mode;
-static uint16_t mode_frame;
-static uint8_t boot_frames;
-
-static uint8_t flash[WS2812_LED_COUNT];
-static uint16_t flash_hue[WS2812_LED_COUNT];
-static uint8_t event_wait;
-static uint8_t ripple_head;
-static uint8_t ripple_direction;
-static uint8_t ripple_remaining;
-static uint8_t ripple_wait;
-static uint8_t ripple_events;
-static uint8_t ripple_sequences;
-static uint8_t sweep_active;
-static uint8_t sweep_index;
-static uint8_t sweep_wait;
-
-static uint8_t general_counter;
-static uint8_t gaming_counter;
-static uint8_t twinkle_value[WS2812_LED_COUNT];
-static uint16_t twinkle_hue[WS2812_LED_COUNT];
-static uint8_t twinkle_saturation[WS2812_LED_COUNT];
-static uint8_t twinkle_last_led;
-
-/* Frame pacing. SysTick is used instead of the rdcycle performance counter:
- * rdcycle reads back a constant on this part, which pinned the animation to a
- * single frame. SysTick is already relied upon by Delay_Us() in the USB
- * driver, so it is a proven timebase here. */
-static uint32_t elapsed_ms;
-static uint32_t next_frame_ms;
-
-#define CIRNO_FRAME_MS  10U
-
-/* Chain position survey: light selected physical slots at full white. A slot
- * that stays dark is a hardware fault rather than a mapping problem.
- * Build with -DCIRNO_LED_DIAG to enable; never ship this mode. Define
- * CIRNO_LED_DIAG_SLOTS as a comma-free list of physical indices to override the
- * default survey, e.g. -DCIRNO_LED_DIAG_SLOTS=0 for a single-LED test. */
-#ifdef CIRNO_LED_DIAG
-#ifdef CIRNO_LED_DIAG_SLOTS
-static const uint8_t cirno_diag_slots[] = { CIRNO_LED_DIAG_SLOTS };
-#else
-static const uint8_t cirno_diag_slots[] = { 0U, 2U, 5U };
-#endif
-#endif
+#define CIRNO_FRAME_MS           10U
 
 /* WCH's QingKe V4 SysTick (STK_CTLR, bit 3 = STRE) must have auto-reload
  * enabled. With STRE = 0 the up-counter keeps counting past CMP instead of
@@ -132,6 +63,37 @@ static const uint8_t cirno_diag_slots[] = { 0U, 2U, 5U };
 
 /* STK_CTLR bit 2 (STCLK) is 0, so the timebase is HCLK/8: 12 MHz at 96 MHz. */
 #define CIRNO_TICKS_PER_MS  (SystemCoreClock / 8000U)
+
+/* Chain position survey: light selected physical slots at full white. A slot
+ * that stays dark is a hardware fault rather than a mapping problem.
+ * Build with -DCIRNO_LED_DIAG to enable; never ship this mode. Define
+ * CIRNO_LED_DIAG_SLOTS as a comma-free list of physical indices to override the
+ * default survey, e.g. -DCIRNO_LED_DIAG_SLOTS=0 for a single-LED test. */
+#ifdef CIRNO_LED_DIAG
+#ifdef CIRNO_LED_DIAG_SLOTS
+static const uint8_t cirno_diag_slots[] = { CIRNO_LED_DIAG_SLOTS };
+#else
+static const uint8_t cirno_diag_slots[] = { 0U, 2U, 5U };
+#endif
+#endif
+
+static uint16_t random_state;
+static uint8_t flash[WS2812_LED_COUNT];
+static uint16_t flash_hue[WS2812_LED_COUNT];
+static uint8_t event_wait;
+static uint8_t ripple_head;
+static uint8_t ripple_direction;
+static uint8_t ripple_remaining;
+static uint8_t ripple_wait;
+static uint8_t ripple_events;
+static uint8_t sweep_active;
+static uint8_t sweep_index;
+static uint8_t sweep_wait;
+static uint8_t boot_frames;
+static uint32_t elapsed_ms;
+static uint32_t next_frame_ms;
+
+/* ---- frame pacing -------------------------------------------------------- */
 
 static void LED_TickStart(void)
 {
@@ -161,12 +123,37 @@ static uint32_t LED_Millis(void)
     return elapsed_ms;
 }
 
+/* ---- colour -------------------------------------------------------------- */
+
 static uint16_t NextRandom(void)
 {
     uint16_t bit = (uint16_t)((random_state ^ (random_state >> 1U)) & 1U);
 
     random_state = (uint16_t)((random_state >> 1U) | (bit << 15U));
     return random_state;
+}
+
+static uint16_t HueFromDegrees(uint32_t degrees)
+{
+    return (uint16_t)((degrees * CIRNO_HUE_STEPS) / CIRNO_HUE_DEGREES);
+}
+
+/* Standby base hue: a narrow band of blue that deepens along the chain. */
+static uint16_t CirnoBaseHue(uint8_t index)
+{
+    return HueFromDegrees(CIRNO_BASE_HUE_DEG +
+                          (uint32_t)index * CIRNO_BASE_HUE_STEP_DEG);
+}
+
+/* MoePCB::icy() sparkle hue: mostly cyan-blue, rarely a yellow accent. */
+static uint16_t NextIcyHue(void)
+{
+    if ((NextRandom() % 100U) < CIRNO_ACCENT_HUE_CHANCE)
+    {
+        return HueFromDegrees(CIRNO_ACCENT_HUE_DEG);
+    }
+    return HueFromDegrees(CIRNO_ICY_HUE_MIN_DEG +
+                          (NextRandom() % (CIRNO_ICY_HUE_SPAN_DEG + 1U)));
 }
 
 static void ColorFromHue(uint16_t hue, uint8_t saturation, uint8_t value,
@@ -218,32 +205,7 @@ static void ColorFromHue(uint16_t hue, uint8_t saturation, uint8_t value,
     }
 }
 
-static uint16_t HueFromDegrees(uint32_t degrees)
-{
-    return (uint16_t)((degrees * CIRNO_HUE_STEPS) / CIRNO_HUE_DEGREES);
-}
-
-/* Standby base hue: a narrow band of blue that deepens along the chain. */
-static uint16_t CirnoBaseHue(uint8_t index)
-{
-    return HueFromDegrees(CIRNO_BASE_HUE_DEG +
-                          (uint32_t)index * CIRNO_BASE_HUE_STEP_DEG);
-}
-
-/* MoePCB::icy() sparkle hue: mostly cyan-blue, rarely a yellow accent. */
-static uint16_t NextIcyHue(void)
-{
-    uint16_t value = NextRandom();
-
-    if ((value % 100U) < CIRNO_ACCENT_HUE_CHANCE)
-    {
-        return HueFromDegrees(CIRNO_ACCENT_HUE_DEG);
-    }
-    return HueFromDegrees(CIRNO_ICY_HUE_MIN_DEG +
-                          (NextRandom() % (CIRNO_ICY_HUE_SPAN_DEG + 1U)));
-}
-
-/* ---- sparkle ripple (Reimu standby) -------------------------------------- */
+/* ---- ripple state machine (identical in structure to the Reimu branch) --- */
 
 static void DecayFlash(void)
 {
@@ -361,19 +323,6 @@ static void AdvanceSweep(uint16_t random_value)
     }
 }
 
-static void ResetInterludeState(void)
-{
-    uint8_t i;
-
-    for (i = 0U; i < WS2812_LED_COUNT; ++i)
-    {
-        twinkle_value[i] = CIRNO_ICY_BASE;
-        twinkle_hue[i] = CIRNO_ICY_HUE;
-        twinkle_saturation[i] = 255U;
-    }
-    twinkle_last_led = WS2812_LED_COUNT - 1U;
-}
-
 static void AdvanceRippleMode(void)
 {
     DecayFlash();
@@ -386,14 +335,6 @@ static void AdvanceRippleMode(void)
             sweep_active = 0U;
             ripple_events = 0U;
             event_wait = CIRNO_EVENT_MIN_FRAMES;
-            ++ripple_sequences;
-            if (ripple_sequences >= CIRNO_RIPPLE_SEQUENCES)
-            {
-                ripple_sequences = 0U;
-                mode = CIRNO_MODE_BREATH;
-                mode_frame = 0U;
-                ResetInterludeState();
-            }
         }
     }
     else if (ripple_remaining != 0U)
@@ -429,168 +370,25 @@ static void AdvanceRippleMode(void)
     }
 }
 
-/* ---- MoePCB interludes ---------------------------------------------------- */
-
-static uint8_t Triangular(uint8_t value)
-{
-    return (value < 128U) ? value : (uint8_t)(255U - value);
-}
-
-static uint8_t IcyBrightness(uint8_t index)
-{
-    return (twinkle_value[index] > CIRNO_ICY_BASE) ?
-           twinkle_value[index] : CIRNO_ICY_BASE;
-}
-
-static void StartIcyTwinkle(uint8_t index)
-{
-    uint16_t random_value = NextRandom();
-
-    if (index == twinkle_last_led)
-    {
-        return;
-    }
-
-    twinkle_value[index] = (uint8_t)(CIRNO_ICY_TWINKLE_MIN +
-                                     (random_value %
-                                      (CIRNO_ICY_TWINKLE_MAX -
-                                       CIRNO_ICY_TWINKLE_MIN + 1U)));
-
-    random_value = NextRandom();
-    if ((random_value % 100U) < 95U)
-    {
-        twinkle_hue[index] = (uint16_t)(((140U + (random_value % 111U)) *
-                                         CIRNO_HUE_STEPS) /
-                                        CIRNO_HUE_DEGREES);
-        twinkle_saturation[index] = (uint8_t)(210U + (NextRandom() % 46U));
-    }
-    else
-    {
-        twinkle_hue[index] = (uint16_t)((42U * CIRNO_HUE_STEPS) /
-                                        CIRNO_HUE_DEGREES);
-        twinkle_saturation[index] = 180U;
-    }
-    twinkle_last_led = index;
-}
-
-static void DecayIcyTwinkles(void)
-{
-    uint8_t i;
-
-    for (i = 0U; i < WS2812_LED_COUNT; ++i)
-    {
-        if (twinkle_value[i] > CIRNO_ICY_BASE)
-        {
-            --twinkle_value[i];
-        }
-        else
-        {
-            twinkle_value[i] = CIRNO_ICY_BASE;
-            twinkle_saturation[i] = 255U;
-        }
-    }
-}
-
-static void RenderBreath(void)
-{
-    uint8_t i;
-    uint8_t red;
-    uint8_t green;
-    uint8_t blue;
-    uint8_t breath_value = (uint8_t)((uint16_t)Triangular(general_counter) *
-                                     CIRNO_BREATH_MAX / 127U);
-
-    ColorFromHue(HueFromDegrees(CIRNO_BREATH_HUE_DEG), CIRNO_BREATH_SATURATION,
-                 breath_value, &red, &green, &blue);
-    WS2812_SetPixel(0U, red, green, blue);
-
-    for (i = 1U; i < WS2812_LED_COUNT; ++i)
-    {
-        ColorFromHue(twinkle_value[i] > CIRNO_ICY_BASE ? twinkle_hue[i] :
-                     CIRNO_ICY_HUE,
-                     twinkle_value[i] > CIRNO_ICY_BASE ?
-                     twinkle_saturation[i] : 255U,
-                     IcyBrightness(i), &red, &green, &blue);
-        WS2812_SetPixel(i, red, green, blue);
-    }
-}
-
-static void RenderGaming(void)
-{
-    uint8_t i;
-    uint8_t red;
-    uint8_t green;
-    uint8_t blue;
-
-    for (i = 0U; i < WS2812_LED_COUNT; ++i)
-    {
-        uint8_t phase_counter = (uint8_t)(gaming_counter - (uint8_t)(i * 20U));
-        uint16_t hue = HueFromDegrees(CIRNO_GAMING_HUE_BASE_DEG +
-                                      ((uint32_t)phase_counter *
-                                       CIRNO_GAMING_HUE_SPAN_DEG) / 255U);
-
-        ColorFromHue(hue, 255U, CIRNO_GAMING_VALUE, &red, &green, &blue);
-        WS2812_SetPixel(i, red, green, blue);
-    }
-}
-
-static void AdvanceInterludeMode(void)
-{
-    ++general_counter;
-    gaming_counter = (uint8_t)(gaming_counter + 6U);
-
-    if (mode_frame < CIRNO_INTERLUDE_FRAMES)
-    {
-        ++mode_frame;
-    }
-    else
-    {
-        mode_frame = 0U;
-        mode = (mode == CIRNO_MODE_BREATH) ? CIRNO_MODE_GAMING :
-                                               CIRNO_MODE_RIPPLE;
-        ripple_sequences = 0U;
-        event_wait = CIRNO_EVENT_MIN_FRAMES;
-        ResetInterludeState();
-    }
-
-    DecayIcyTwinkles();
-    if (mode == CIRNO_MODE_BREATH && (NextRandom() % 200U) == 0U)
-    {
-        StartIcyTwinkle((uint8_t)(1U + (NextRandom() %
-                                        (WS2812_LED_COUNT - 1U))));
-    }
-    else if (mode == CIRNO_MODE_GAMING && (NextRandom() % 50U) == 0U)
-    {
-        StartIcyTwinkle((uint8_t)(1U + (NextRandom() %
-                                        (WS2812_LED_COUNT - 1U))));
-    }
-}
+/* ---- rendering ----------------------------------------------------------- */
 
 static void RenderBootWipe(void)
 {
     uint8_t index = (uint8_t)(boot_frames / 3U);
     uint8_t phase = (uint8_t)(boot_frames % 3U);
     uint8_t i;
-    uint8_t red;
-    uint8_t green;
-    uint8_t blue;
     uint8_t value = (phase == 2U) ? 0U : CIRNO_BOOT_VALUE;
 
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
         if (i == index)
         {
-            red = value;
-            green = value;
-            blue = value;
+            WS2812_SetPixel(i, value, value, value);
         }
         else
         {
-            red = 0U;
-            green = 0U;
-            blue = 0U;
+            WS2812_SetPixel(i, 0U, 0U, 0U);
         }
-        WS2812_SetPixel(i, red, green, blue);
     }
 }
 
@@ -600,17 +398,9 @@ static void RenderFrame(void)
     {
         RenderBootWipe();
     }
-    else if (mode == CIRNO_MODE_RIPPLE)
-    {
-        RenderRipple();
-    }
-    else if (mode == CIRNO_MODE_BREATH)
-    {
-        RenderBreath();
-    }
     else
     {
-        RenderGaming();
+        RenderRipple();
     }
     WS2812_Show();
 }
@@ -621,13 +411,9 @@ static void AdvanceFrame(void)
     {
         ++boot_frames;
     }
-    else if (mode == CIRNO_MODE_RIPPLE)
-    {
-        AdvanceRippleMode();
-    }
     else
     {
-        AdvanceInterludeMode();
+        AdvanceRippleMode();
     }
     RenderFrame();
 }
@@ -652,28 +438,21 @@ void LED_Animation_Init(void)
     return;
 #else
     random_state = 0xA57BU;
-    mode = CIRNO_MODE_RIPPLE;
-    mode_frame = 0U;
-    boot_frames = 0U;
-    /* First sparkle lands almost immediately instead of after event_wait. */
-    event_wait = 4U;
+    event_wait = 4U; /* first sparkle lands almost immediately */
     ripple_head = 0U;
     ripple_direction = 1U;
     ripple_remaining = 0U;
     ripple_wait = CIRNO_RIPPLE_STEP_FRAMES;
     ripple_events = 0U;
-    ripple_sequences = 0U;
     sweep_active = 0U;
     sweep_index = 0U;
     sweep_wait = 0U;
-    general_counter = 0U;
-    gaming_counter = 0U;
+    boot_frames = 0U;
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
         flash[i] = 0U;
         flash_hue[i] = CirnoBaseHue(i);
     }
-    ResetInterludeState();
     RenderFrame();
     elapsed_ms = 0U;
     next_frame_ms = CIRNO_FRAME_MS;
