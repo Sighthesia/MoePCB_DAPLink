@@ -78,6 +78,7 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> PATTERN=2 all
 python3 firmware/tools/dap_probe.py --idcode      # 读目标 DP IDCODE
 python3 firmware/tools/dap_probe.py --drive 1,1   # 静态拉高两根线
 python3 firmware/tools/dap_probe.py --idcode-loop 5 --clock 100000  # 灌真实事务
+python3 firmware/tools/dap_probe.py --burst 2 --burst-data zeros     # 硬驱低，验数据通路
 ```
 
 读到 `0b001` + 合法 IDCODE = 探针到目标整条链路都通；`0b111` = 线上只有上拉、那头没人应答。
@@ -220,6 +221,7 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> BRIGHTNESS=3 
 - `DAP_SWD_Sequence` 请求格式必须包含命令号、序列数量、每个 sequence info 和数据；常见错误是漏掉序列数量字节。
 - SWD 波形采集固定使用 CH0=SWCLK、CH1=SWDIO、CH2=RST；目标复位未接出时 CH2 没有有效目标复位波形。
 - 判"引脚到焊盘通不通"时**只信"驱高"**：CH0/CH1 接 H1.7/H1.9，固件 `--drive 1,1` 后读到 1 才是通。读到 0 分不清"驱低"和"线没接"，因为仪器自己的上拉/下拉造不出 1 但能造出 0。
+- **SWDIO 在 MCU 释放期间会抖，不要当成数据错**。`PIN_SWDIO_OUT_DISABLE()` 之后 DIO 是输入弱上拉，和仪器输入偏置形成的分压正好压在阈值上，每个时钟抖出 1 个样本宽的毛刺。判据是 `--burst --burst-data zeros`：固件硬驱低 255 个时钟时 CH1 必须是 0 次跳变，实测正是如此，所以推挽数据通路没问题。按上升沿采样真实事务的位串，会把这些毛刺误读成"请求字节少了一个 0"——那个结论是错的，别再追。
 
 ## 技能
 

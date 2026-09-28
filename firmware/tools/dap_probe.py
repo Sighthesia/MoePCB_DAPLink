@@ -204,16 +204,20 @@ def run_idcode(dap, clock_hz=1000000):
     return idcode
 
 
-def run_burst(dap, seconds, clock_hz, chunk=255):
-    """持续发 SWCLK 时钟脉冲，DIO 保持高。
+def run_burst(dap, seconds, clock_hz, chunk=255, data=0xFF):
+    """持续发 SWCLK 时钟脉冲，DIO 保持指定电平。
 
     这是给"只能接 CLK/DIO、接不到灯带数据线"这种情况准备的：不需要上电自检，
     主机一发命令就有波形，所以逻辑分析仪可以先摆好再触发。判读极简——
     CH0 上有一条连续方波 = SWCLK 那一路（PB13 → R10 → H1.7）确实是通的；
     CH0 全平 = 那一段断的，或者探针没夹在 H1.7 上。
+
+    data=0x00 时 DIO 被硬驱低一整轮，这是分辨"数据通路有没有问题"和
+    "高阻线上阈值抖动"的关键：推挽驱动期间 CH1 必须是干净的整段低电平，
+    如果照样抖，那就是仪器/线的问题而不是固件少驱了位。
     """
     period = 1.0 / clock_hz if clock_hz else 0.0
-    print(f"\n== SWCLK 连续脉冲（{seconds:g} 秒，{clock_hz} Hz）==")
+    print(f"\n== SWCLK 连续脉冲（{seconds:g} 秒，{clock_hz} Hz，DIO=0x{data:02X}）==")
     print("  现在可以触发逻辑分析仪，然后 Ctrl-C 停止。")
     dap.cmd([0x02, 0x01])                                   # DAP_Connect(SWD)
     r = dap.cmd([0x11] + list(clock_hz.to_bytes(4, "little")))
@@ -226,10 +230,9 @@ def run_burst(dap, seconds, clock_hz, chunk=255):
     rounds = 0
     try:
         while time.monotonic() < deadline:
-            # 0x12=ID_DAP_SWJ_Sequence, count=chunk, 数据全 0xFF（DIO 保持高）
-            dap.cmd([0x12, chunk] + [0xFF] * ((chunk + 7) // 8))
+            # 0x12=ID_DAP_SWJ_Sequence, count=chunk, 数据全取 data
+            dap.cmd([0x12, chunk] + [data] * ((chunk + 7) // 8))
             rounds += 1
-            # 每轮自带 chunk 个时钟，补一点空闲让方波边界看得清楚
             if period:
                 time.sleep(min(chunk * period, 0.05))
     except KeyboardInterrupt:
@@ -310,6 +313,8 @@ def main():
                     help="反复读 IDCODE，灌真实 SWD 流量（DIO 上有数据）")
     ap.add_argument("--burst", type=float, metavar="秒",
                     help="持续发 SWCLK 脉冲，供逻辑分析仪抓（Ctrl-C 提前停）")
+    ap.add_argument("--burst-data", choices=["ones", "zeros"], default="ones",
+                    help="--burst 期间 DIO 保持高，还是被固件硬驱低")
     ap.add_argument("--drive", metavar="CLK,DIO",
                     help="把 SWCLK/SWDIO 设成静态电平并保持，如 --drive 1,0")
     ap.add_argument("--hold", type=float, default=5.0, help="--drive 保持秒数")
@@ -329,7 +334,8 @@ def main():
             run_transfer_loop(dap, args.idcode_loop, args.clock)
             return
         if args.burst:
-            run_burst(dap, args.burst, args.clock)
+            run_burst(dap, args.burst, args.clock,
+                      data=0x00 if args.burst_data == "zeros" else 0xFF)
             return
         if args.drive:
             bits = [b.strip() for b in args.drive.split(",")]
