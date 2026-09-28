@@ -16,11 +16,17 @@
 
 | 信号 | 走哪根线 | 内容 |
 |---|---|---|
-| 控制 | 灯带数据线（PA2 / PA13） | 约 0.5 kHz 方波，和 SWD 一点关系都没有 |
+| 控制 | 灯带数据线（PA2 / PA13） | 约 1.6 kHz 方波，和 SWD 一点关系都没有 |
 | 签名 | SWDIO（H1.9） | 32 个时钟的 `A5 5A A5 A5` |
 | 应答 | SWDIO（H1.9） | 紧跟签名之后的 DP IDCODE 读，三个周转时钟 |
 
 控制信号是关键：它和 SWD 不共用任何一段通路。**控制看得见、SWD 看不见，就不可能是逻辑分析仪的锅。**
+
+控制方波取 1.6 kHz 是有意的：万一采样率退到 20 kHz 默认值，每个半周期仍有 12 个样本，
+控制线照样测得出来——而"仪器坏了"这个结论正是这个测试要排除的东西，不能它自己先失效。
+
+上电后**板载 LED（PA3）应该以约 1.6 kHz 闪**。这是"自检固件确实在跑"最直接的证据；
+灯带此时的颜色没有意义（控制方波把它打成了一串无意义的码流）。
 
 ## 烧哪一版
 
@@ -63,10 +69,13 @@ CH2 接 RST 只能看到一条恒高线，等于把唯一能证明"仪器这一�
 
 ```bash
 python3 firmware/tools/swd_selftest_check.py --list          # 先看仪器和通道名
-python3 firmware/tools/swd_selftest_check.py --channels D0,D1,D2 --image pa
+python3 firmware/tools/swd_selftest_check.py --channels D0,D1,D2 --image pb
 ```
 
-通道名不是 `D0,D1,D2` 就按 `--list` 里的填。
+通道名不是 `D0,D1,D2` 就按 `--list` 里的填。`--image` 只是让工具在结论里多给一句下一步。
+
+**自检固件没有 USB，这是设计如此**，所以烧进去之后 `lsusb` 里不会有 `1a86:8019`，
+这是正常的，别拿它当故障。
 
 ### 已知的坑：fx2lafw
 
@@ -87,6 +96,10 @@ python3 firmware/tools/swd_selftest_check.py --channels D0,D1,D2 --image pa
 ```bash
 sigrok-cli -d fx2lafw:conn=<x.xx> -D -C D0 -c samplerate=4M -O hex --samples 8
 ```
+
+4. **采样率不够时工具会拒绝下时序结论**。低于每个 SWD 时钟 8 个样本时，它只给控制线的
+   结论（仪器这一侧排除了），然后停下要求你提高采样率。整齐的方波在 20 kHz 下有时还能
+   碰巧解出来，真实非对称波形不会——所以宁可不给结论，也不给一个自信的错结论。
 
 ## 结论怎么读
 

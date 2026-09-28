@@ -61,9 +61,15 @@ void Delay_Us(uint32_t n);
 #endif
 
 /* Half period of the control square. One DAP frame plus this delay is the
- * control period, about 2 ms, so the square lands near 0.5 kHz. */
+ * control period, about 600 us, so the square lands near 1.6 kHz.
+ *
+ * That rate is chosen to survive the worst realistic mistake. An analyzer stuck
+ * at its 20 kHz default still gets twelve samples per half period, so the
+ * control channel stays measurable and the one-sided verdict survives; a slower
+ * square would look like "nothing there" on exactly the analyzer this test
+ * exists to clear. */
 #ifndef SWD_SELFTEST_CTL_US
-#define SWD_SELFTEST_CTL_US 500U
+#define SWD_SELFTEST_CTL_US 100U
 #endif
 
 /* The control square goes out on both pins the WS2812 data line is claimed to
@@ -71,6 +77,13 @@ void Delay_Us(uint32_t n);
  * the test does not have to know which one the strip is really on -- the probe
  * goes wherever the wire goes. */
 #define CTL_PINS (GPIO_Pin_2 | GPIO_Pin_13)
+
+/* Board heartbeat LED on PA3. Pin 22 is the LED net in the netlist but the part
+ * is not in the bill of materials, so whether it lights is not something to rely
+ * on. A blinking LED is a much stronger "this image is running" statement than
+ * the strip's colour, which the control square has already turned into a
+ * meaningless stream, so drive it as a plain GPIO and let it be seen or not. */
+#define HEARTBEAT_PIN GPIO_Pin_3
 
 /* --- one frame of CMSIS-DAP traffic, as the host would send it ------------ */
 
@@ -139,6 +152,10 @@ static void ctl_init(void)
     gpio.GPIO_Speed = GPIO_Speed_2MHz;
     gpio.GPIO_Mode  = GPIO_Mode_Out_PP;
     GPIO_Init(GPIOA, &gpio);
+
+    GPIO_ResetBits(GPIOA, HEARTBEAT_PIN);
+    gpio.GPIO_Pin = HEARTBEAT_PIN;
+    GPIO_Init(GPIOA, &gpio);
 }
 
 static void ctl_toggle(void)
@@ -151,6 +168,18 @@ static void ctl_toggle(void)
     else
     {
         GPIOA->BSHR = CTL_PINS;
+    }
+}
+
+static void heartbeat(void)
+{
+    if (GPIOA->OUTDR & HEARTBEAT_PIN)
+    {
+        GPIOA->BCR = HEARTBEAT_PIN;
+    }
+    else
+    {
+        GPIOA->BSHR = HEARTBEAT_PIN;
     }
 }
 
@@ -167,6 +196,10 @@ int main(void)
 
     for (;;)
     {
+        /* Flipped on the first clock of the frame, where the timing is driven
+         * straight from the GPIO write, so the blink is as rock solid as the
+         * SWD clock itself. */
+        heartbeat();
         for (step = 0U; step < SWD_SELFTEST_FRAME_STEPS; ++step)
         {
             (void)DAP_ExecuteCommand(swd_selftest_frame[step].request, response);

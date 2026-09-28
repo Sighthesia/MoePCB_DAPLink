@@ -40,12 +40,23 @@ ACK_OFFSET = SIGNATURE_LEN + 8 + 1  # signature, request byte, turnaround clock
 DATA_OFFSET = ACK_OFFSET + 3
 REQUEST_BITS = "10111101"  # start, APnDP=0 RnW=1 A2=1 A3=1, parity, stop, park
 
-# Wide on purpose: this only has to separate "the board is alive" from "it is
-# not", and a capture at too low a sample rate still lands inside the band.
-CTL_MIN_HALF_US = 40.0
+# The control square is the one signal that has to survive a badly configured
+# analyzer, so its acceptance band is derived from the sample rate: a half period
+# always has to be at least six samples long. The ceiling only needs to rule out
+# a probe clamped to a rail. With the firmware's ~1.6 kHz square, an analyzer
+# stuck at the 20 kHz default still measures twelve samples per half period.
+CTL_MIN_HALF_SAMPLES = 6.0
 CTL_MAX_HALF_US = 20000.0
 CLK_MIN_US = 2.0
 CLK_MAX_US = 200.0
+
+# Below this many samples per SWD clock the capture cannot be trusted to time
+# anything, and a perfectly regular synthetic square will still decode cleanly at
+# a hopeless rate, which is exactly how a real run turns into false confidence.
+# The control channel stays usable far below this, which is the point of having
+# it on a separate pin.
+MIN_SAMPLES_PER_CLOCK = 8.0
+DEFAULT_SWD_CLOCK = 100000
 
 
 class CaptureError(RuntimeError):
@@ -307,7 +318,7 @@ def simulate(kind, rate, sample_count):
     same code path settles the second one without any hardware.
     """
     clk_hz = 100000
-    half_us = 500  # SWD_SELFTEST_CTL_US in the firmware
+    half_us = 100  # SWD_SELFTEST_CTL_US in the firmware
     frame = build_frame(ack=7 if kind == "no-target" else 1)
     per_clock = max(2, rate // clk_hz)
     idle = int(rate * half_us / 1e6)
@@ -367,10 +378,14 @@ def score(raw, args, cmd=None, rate=None):
         result["ctl_edges"] = int(edges(ctl).size)
         if ctl_high and ctl_low:
             half_us = 1e6 * (ctl_high + ctl_low) / 2 / rate
+            half_samples = (ctl_high + ctl_low) / 2
             result["ctl_half_us"] = half_us
-            result["ctl_ok"] = CTL_MIN_HALF_US <= half_us <= CTL_MAX_HALF_US
+            result["ctl_half_samples"] = half_samples
+            result["ctl_ok"] = (half_samples >= CTL_MIN_HALF_SAMPLES
+                                and half_us <= CTL_MAX_HALF_US)
         else:
             result["ctl_half_us"] = None
+            result["ctl_half_samples"] = None
             result["ctl_ok"] = False
 
     # --- SWD channel: clock, then the signature ------------------------------
@@ -384,6 +399,8 @@ def score(raw, args, cmd=None, rate=None):
     else:
         result["clk_us"] = None
         result["clk_ok"] = False
+    result["samples_per_clock"] = rate / float(args.swd_clock)
+    result["timing_ok"] = result["samples_per_clock"] >= MIN_SAMPLES_PER_CLOCK
 
     bits = dio[clk_edges] if clk_edges.size else np.zeros(0, dtype=np.uint8)
     hits, want = find_signature(bits)
@@ -415,10 +432,15 @@ def describe(result):
         return
     print("\n--- 观测 ---")
     if result.get("ctl_index", -1) >= 0:
+        half = result.get("ctl_half_samples")
         print(f"控制线 CH{result['ctl_index']}: {result['ctl_edges']} 个上升沿，"
-              f"半周期中位数 {fmt_us(result.get('ctl_half_us'))}")
+              f"半周期中位数 {fmt_us(result.get('ctl_half_us'))}"
+              + (f"（{half:.0f} 样本）" if half else ""))
     print(f"SWCLK   CH{result['clk_index']}: {result['clk_edges']} 个上升沿，"
           f"周期中位数 {fmt_us(result.get('clk_us'))}")
+    if not result.get("timing_ok", True):
+        print(f"  ！每个 SWD 时钟只有 {result['samples_per_clock']:.1f} 个样本"
+              f"（需要 {MIN_SAMPLES_PER_CLOCK:.0f}），下面的时序结论不可信")
     if result["hits"]:
         print(f"签名 {result['signature']} 命中 {len(result['hits'])} 次")
     else:
@@ -453,6 +475,15 @@ def verdict(result, args):
         return
     if ctl:
         print("控制线正常：采样率、通道选择、探针和地线都是好的。")
+
+    if not result.get("timing_ok", True):
+        # The control verdict stands, and that is the useful part: it clears the
+        # analyzer. Everything past this point is a statement about timing that
+        # this capture cannot support, so stop here instead of guessing.
+        print(f"但采样率只能给每个 SWD 时钟 {result['samples_per_clock']:.1f} 个样本，"
+              f"至少要 {MIN_SAMPLES_PER_CLOCK:.0f} 个。")
+        print("仪器这一侧已经排除了，SWD 那边请用 --rate 1M 以上重测一次再下结论。")
+        return
 
     if result["clk_ok"] and hits and result["frames"]:
         print("SWD 通路正常：MCU 到 H1.7/H1.9 这一段是通的。")
@@ -514,6 +545,8 @@ def main():
                         help="灯带数据线在通道列表里的下标，给 -1 关掉这项检查")
     parser.add_argument("--rate", type=int, default=1000000, help="采样率 Hz")
     parser.add_argument("--samples", type=int, default=500000, help="采样点数")
+    parser.add_argument("--swd-clock", type=int, default=DEFAULT_SWD_CLOCK,
+                        help="自检固件的 SWD 时钟 Hz，用来判断采样率够不够（对应 SWDCLOCK）")
     parser.add_argument("--image", choices=["pa", "pb"],
                         help="当前烧的是哪一版自检固件，只影响结论提示")
     parser.add_argument("--keep", help="把采集到的原始字节存到这个文件")
