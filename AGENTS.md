@@ -232,6 +232,18 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> BRIGHTNESS=3 
   根因：上游 CMSIS-DAP 的 `PIN_SWDIO_OUT` 写的是 `if (bit & 0x1U)`，移植时漏了掩码。调用方是把整字右移后传进来的（`bit = request >> 0`、数据相位 `val >>= 1`、`SWD_Sequence` 同样），没有掩码就变成"后面还有没有非零位"，编译器顺势把 `request >> 0` 折叠成整个 `request`。
   **同一个 bug 也毁掉了自检签名**：`SWD_Sequence` 的 `0xA5` 会整字节发成全 1。判据是**在目标那端**看原始波形——焊盘旁有 100+ 次/毫秒的阈值抖动，会把这个问题完全遮住。
 
+- **`PIN_SWDIO_OUT_DISABLE()` 写 CFG 低四位 `0x8` 是对的，别当成 bug 改掉。**
+  SDK 里 `GPIO_Mode_IPU = 0x48` / `GPIO_Mode_IPD = 0x28`，低四位都是 `0x8`
+  （MODE=00 输入、CNF=10 带上下拉）。CH32V20x **没有 `INPU` 寄存器**，上下拉方向由
+  **ODR 位**决定——SDK 的 `GPIO_Init` 就是用 `BSHR`/`BCR` 设 ODR 实现的。释放顺序
+  （先 `BSHR` 令 ODR=1 选上拉，再改 CFG）是对的。
+  查证方式：`grep -n "INPU" vendor/ch32v20x/**/ch32v20x_gpio.h` 返回空，
+  `ch32v20x_gpio.c` 里 IPD 写 `BCR`、IPU 写 `BSHR`。
+- 顺带记一条已验证的算术事实：`parity` 在源码里是 `+= bit` 而 `bit` 是整个右移后的字，
+  不是单比特，所以 `parity` 不是 popcount。但它 **LSB 恰好等于 popcount 的奇偶**
+  （每个 `request>>k` 的奇偶性只由第 k 位决定，求和进位不进 LSB），所以掩码修好之后
+  请求相位和数据相位的校验位都是对的。**不要因为看到"不是 popcount"就去改它。**
+
 ## 诊断边界
 
 - SWD 目标访问的有效 ACK 是 `0b001`；`0b111` 是无效/无目标响应，不能当作 IDCODE 成功。
