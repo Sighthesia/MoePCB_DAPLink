@@ -30,14 +30,14 @@
 
 ## 烧哪一版
 
-两个镜像，同一段代码，只是 SWD 引脚对不同：
+两个镜像，同一段代码，只是 SWD 引脚对不同。**本板实测通的是 PB13/PB15**，所以它是默认：
 
 ```bash
-# A 版：PA5 / PA7 —— 之前所有固件一直用的那一对
+# A 版：PB13 / PB15 —— 本板默认，2026-09-28 实测两路都通
 make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> swd-selftest
 
-# B 版：PB13 / PB15 —— cirno 网表上真正接到 R10/R12 的那一对
-make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> swd-selftest-netlist
+# B 版：PA5 / PA7 —— reimu 分支的引脚对，保留用来做 A/B 对比
+make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> swd-selftest-reimu
 ```
 
 `SWDCLOCK=1000000` 可以改时钟，默认 100 kHz 是为了让慢速采样率的仪器也能看清。
@@ -45,8 +45,8 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> swd-selftest-
 烧录走 USB ISP，让芯片进 `4348:55e0` bootloader，然后：
 
 ```bash
-wchisp flash firmware/build/cirno_swd_selftest.bin        # A 版
-wchisp flash firmware/build/cirno_swd_selftest_netlist.bin # B 版
+wchisp flash firmware/build/cirno_swd_selftest.bin       # A 版 PB13/PB15
+wchisp flash firmware/build/cirno_swd_selftest_reimu.bin # B 版 PA5/PA7
 ```
 
 烧完灯带应该常亮一个颜色（控制方波的副产物），SWD 两根线上应该一直有波形。
@@ -69,7 +69,7 @@ CH2 接 RST 只能看到一条恒高线，等于把唯一能证明"仪器这一�
 
 ```bash
 python3 firmware/tools/swd_selftest_check.py --list          # 先看仪器和通道名
-python3 firmware/tools/swd_selftest_check.py --channels D0,D1,D2 --image pb
+python3 firmware/tools/swd_selftest_check.py --channels D0,D1,D2 --image cirno
 ```
 
 通道名不是 `D0,D1,D2` 就按 `--list` 里的填。`--image` 只是让工具在结论里多给一句下一步。
@@ -151,7 +151,10 @@ ACK 三种结果：
 
 ## 两版都测
 
-A 版没波形、B 版有 → 固件的 SWD 引脚配错了，`DAP_config.h` 里要把默认改成 `PB13/PB15`。
+**本板（2026-09-28）已经测完：A 版（PB13/PB15）通，B 版（PA5/PA7）在这块板上接不到任何东西。**
+所以 `DAP_config.h` 的默认已经是 PB13/PB15。下面这套判读留着给以后换板或改版时用：
+
+A 版没波形、B 版有 → 固件的 SWD 引脚配错了，改 `DAP_config.h` 的默认。
 两版都没波形 → SWD 那一路（R10 / H1.7）真的断了，查焊接。
 两版都有 → 引脚对不是问题，去看 ACK。
 

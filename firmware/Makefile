@@ -30,23 +30,24 @@ USB_DAP_DEBUG_K_TARGET := $(BUILD)/cirno_usb_dap_debug_k
 USB_DAP_DEBUG_L_TARGET := $(BUILD)/cirno_usb_dap_debug_l
 USB_DAP_DEBUG_N_TARGET := $(BUILD)/cirno_usb_dap_debug_n
 SWD_SELFTEST_TARGET := $(BUILD)/cirno_swd_selftest
-SWD_SELFTEST_NETLIST_TARGET := $(BUILD)/cirno_swd_selftest_netlist
+SWD_SELFTEST_REIMU_TARGET := $(BUILD)/cirno_swd_selftest_reimu
 
-# Which MCU pins carry SWD on this board. See the "SWD 引脚争议" section of
-# AGENTS.md: the cirno netlist routes R10/R12 from PB13/PB15 while every image
-# built so far has used PA5/PA7, and the two netlists disagree. The default stays
-# PA5/PA7 so nothing existing changes; SWDPINS=cirno moves the runtime image onto
-# the pair the netlist claims, which is what turns dap_probe.py --swd into a
-# decisive test that needs no logic analyzer.
-SWDPINS ?= pa
-ifeq ($(SWDPINS),pa)
-SWDPIN_DEFS :=
-SWDPIN_SUFFIX :=
-else ifeq ($(SWDPINS),cirno)
+# Which MCU pins carry SWD on this board. Measured on 2026-09-28: driving each
+# pin to a static level through the firmware makes the matching H1 pad follow
+# exactly, and a real DAP transaction puts a clock on H1.7 and one data pulse per
+# 110-clock frame on H1.9. That settles the disagreement between the two
+# netlists in favour of PB13/PB15, which is what Netlist_CirnoMoePCB_..._2026-09-27
+# wires to the header. See the "SWD 引脚已实测确认" section of AGENTS.md.
+# SWDPINS=reimu selects PA5/PA7, the pair the reimu branch actually uses.
+SWDPINS ?= cirno
+ifeq ($(SWDPINS),cirno)
 SWDPIN_DEFS := -DSWD_PINS_CIRNO
-SWDPIN_SUFFIX := _cirno
+SWDPIN_SUFFIX :=
+else ifeq ($(SWDPINS),reimu)
+SWDPIN_DEFS := -DSWD_PINS_REIMU
+SWDPIN_SUFFIX := _reimu
 else
-$(error SWDPINS must be pa or cirno -- got '$(SWDPINS)')
+$(error SWDPINS must be cirno or reimu -- got '$(SWDPINS)')
 endif
 
 # The pin pair goes into the file name on purpose. Nothing in make's dependency
@@ -54,7 +55,6 @@ endif
 # serving whichever pair was built first, and flashing the wrong one looks
 # exactly like "the SWD path is dead". The name has to say what is inside.
 USB_DAP_NATIVE_RUNTIME_TARGET := $(BUILD)/cirno_usb_dap_native_runtime$(SWDPIN_SUFFIX)
-
 DAP_DIR := dap
 CMSIS_DIR := cmsis_dap
 CPPFLAGS := -DCH32V20x_D8W -I. -I$(DAP_DIR) -I$(CMSIS_DIR) -I$(DEBUG) -I$(SRC)/Peripheral/inc -I$(SRC)/Core -I$(EXAMPLE)
@@ -81,7 +81,7 @@ DAP_SOURCES := $(DAP_DIR)/daplink_main.c \
                $(SRC)/Peripheral/src/ch32v20x_misc.c
 DAP_LDFLAGS := -march=rv32imac -mabi=ilp32 -nostartfiles -TLink.ld -Wl,--gc-sections --specs=nano.specs --specs=nosys.specs
 
-.PHONY: all check check-sdk clean daplink usb-hid-probe usb-hsi-probe usb-dap-isolation usb-dap-native usb-dap-native-runtime usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c usb-dap-debug-d usb-dap-debug-e usb-dap-debug-f usb-dap-debug-g usb-dap-debug-h usb-dap-debug-i usb-dap-debug-j usb-dap-debug-k usb-dap-debug-l usb-dap-debug-n swd-selftest swd-selftest-netlist
+.PHONY: all check check-sdk clean daplink usb-hid-probe usb-hsi-probe usb-dap-isolation usb-dap-native usb-dap-native-runtime usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c usb-dap-debug-d usb-dap-debug-e usb-dap-debug-f usb-dap-debug-g usb-dap-debug-h usb-dap-debug-i usb-dap-debug-j usb-dap-debug-k usb-dap-debug-l usb-dap-debug-n swd-selftest swd-selftest-reimu
 all: $(TARGET).hex $(TARGET).bin
 
 daplink: $(DAP_TARGET).hex $(DAP_TARGET).bin
@@ -128,18 +128,19 @@ usb-dap-debug-g: $(USB_DAP_DEBUG_G_TARGET).hex $(USB_DAP_DEBUG_G_TARGET).bin
 usb-dap-debug-h: $(USB_DAP_DEBUG_H_TARGET).hex $(USB_DAP_DEBUG_H_TARGET).bin
 
 # SWD self-test images: power-up traffic, no USB, no host. These exist to tell a
-# wiring fault from a logic-analyzer fault; see firmware/tools/SWD_SELFTEST.md.
-#   swd-selftest         SWCLK/SWDIO on PA5/PA7  -- what every other image uses
-#   swd-selftest-netlist SWCLK/SWDIO on PB13/PB15 -- what the cirno netlist
-#                        actually routes through R10/R12 to H1.7/H1.9
-# Flash one, capture, compare: whichever image puts the A5 5A A5 A5 signature on
-# the pads is the pair the board is wired for.
+# wiring fault from a logic-analyzer fault, and to re-check the pin pair if
+# anyone suspects a board revision. See firmware/tools/SWD_SELFTEST.md.
+#   swd-selftest        SWCLK/SWDIO on PB13/PB15 -- measured to be this board
+#   swd-selftest-reimu  SWCLK/SWDIO on PA5/PA7  -- the reimu branch's pair, kept
+#                       so the A/B comparison is still possible
+# Both emit the identical frame, so a capture from one is directly comparable to
+# the other. Whichever puts the A5 5A A5 A5 signature on H1.7/H1.9 is wired up.
 swd-selftest: $(SWD_SELFTEST_TARGET).hex $(SWD_SELFTEST_TARGET).bin
 
-swd-selftest-netlist: $(SWD_SELFTEST_NETLIST_TARGET).hex $(SWD_SELFTEST_NETLIST_TARGET).bin
+swd-selftest-reimu: $(SWD_SELFTEST_REIMU_TARGET).hex $(SWD_SELFTEST_REIMU_TARGET).bin
 
 clean:
-	rm -f $(BUILD)/cirno_gpio_test.* $(BUILD)/cirno_dap.* $(BUILD)/cirno_usb_hid_probe.* $(BUILD)/cirno_usb_dap_isolation.* $(BUILD)/cirno_usb_dap_native.* $(BUILD)/cirno_usb_dap_native_runtime.* $(BUILD)/cirno_usb_dap_debug_*.* $(BUILD)/cirno_swd_selftest*.*
+	rm -f $(BUILD)/cirno_gpio_test.* $(BUILD)/cirno_dap.* $(BUILD)/cirno_usb_hid_probe.* $(BUILD)/cirno_usb_dap_isolation.* $(BUILD)/cirno_usb_dap_native.* $(BUILD)/cirno_usb_dap_native_runtime*.* $(BUILD)/cirno_usb_dap_debug_*.* $(BUILD)/cirno_swd_selftest*.*
 
 check-sdk:
 	@test -f "$(SDK_DIR)/.git/HEAD" && test "$$(git -C "$(SDK_DIR)" rev-parse HEAD)" = "$(SDK_REVISION)" || \
@@ -521,14 +522,14 @@ $(SWD_SELFTEST_TARGET).hex: $(SWD_SELFTEST_TARGET).elf
 $(SWD_SELFTEST_TARGET).bin: $(SWD_SELFTEST_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
-$(SWD_SELFTEST_NETLIST_TARGET).elf: $(SWD_SELFTEST_SOURCES) $(STARTUP) $(SWD_SELFTEST_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
-	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(SWD_SELFTEST_CLOCK_DEFS) -DSWD_PINS_CIRNO $(SWD_SELFTEST_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(SWD_SELFTEST_NETLIST_TARGET).map -o $@
+$(SWD_SELFTEST_REIMU_TARGET).elf: $(SWD_SELFTEST_SOURCES) $(STARTUP) $(SWD_SELFTEST_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(SWD_SELFTEST_CLOCK_DEFS) -DSWD_PINS_REIMU $(SWD_SELFTEST_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(SWD_SELFTEST_REIMU_TARGET).map -o $@
 	$(SIZE) $@
 
-$(SWD_SELFTEST_NETLIST_TARGET).hex: $(SWD_SELFTEST_NETLIST_TARGET).elf
+$(SWD_SELFTEST_REIMU_TARGET).hex: $(SWD_SELFTEST_REIMU_TARGET).elf
 	$(OBJCOPY) -O ihex $< $@
 
-$(SWD_SELFTEST_NETLIST_TARGET).bin: $(SWD_SELFTEST_NETLIST_TARGET).elf
+$(SWD_SELFTEST_REIMU_TARGET).bin: $(SWD_SELFTEST_REIMU_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
 # Touch self-test images. No USB, no host, no animation module: the ADC touch
@@ -599,6 +600,6 @@ check: check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -fsyntax-only $(USB_HID_PROBE_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -fsyntax-only $(USB_DAP_NATIVE_RUNTIME_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(SWD_SELFTEST_CLOCK_DEFS) -fsyntax-only $(SWD_SELFTEST_SOURCES)
-	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(SWD_SELFTEST_CLOCK_DEFS) -DSWD_PINS_CIRNO -fsyntax-only $(SWD_SELFTEST_SOURCES)
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(SWD_SELFTEST_CLOCK_DEFS) -DSWD_PINS_REIMU -fsyntax-only $(SWD_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -fsyntax-only $(TOUCH_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DTOUCH_SELFTEST_FROZEN_BASELINE -fsyntax-only $(TOUCH_SELFTEST_SOURCES)

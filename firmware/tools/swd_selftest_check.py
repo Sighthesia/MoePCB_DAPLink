@@ -2,7 +2,7 @@
 """Score a logic-analyzer capture of the SWD self-test images.
 
 The board images this reads are built by `make swd-selftest` and
-`make swd-selftest-netlist`; they drive SWD traffic from reset with no USB and
+`make swd-selftest-reimu`; they drive SWD traffic from reset with no USB and
 no host, so the only variables left in a "the analyzer shows nothing" session are
 the wiring and the analyzer. See firmware/tools/SWD_SELFTEST.md for the bench
 procedure this script belongs to.
@@ -16,7 +16,7 @@ Typical use:
     python3 firmware/tools/swd_selftest_check.py --channels D0,D1,D2
 
     # when nothing shows up, re-read the verdict as a pin-pair question
-    python3 firmware/tools/swd_selftest_check.py --image pa
+    python3 firmware/tools/swd_selftest_check.py --image cirno
 
 The verdict is driven by the control channel, the WS2812 data wire. It shares no
 path with SWD, so "control visible, SWD invisible" cannot be an analyzer fault.
@@ -504,13 +504,13 @@ def verdict(result, args):
     if ctl and not result["clk_ok"]:
         print("SWCLK 上没有成形波形，但控制线是好的 => 逻辑分析仪程序没问题，")
         print("问题在 SWD 通路：MCU 配的那对引脚没接到 H1.7，或者 R10 / 焊盘那一段断了。")
-        if args.image == "pa":
-            print("当前烧的是 swd-selftest（PA5/PA7）。改烧 swd-selftest-netlist"
-                  "（PB13/PB15）再测一次：")
+        if args.image == "reimu":
+            print("当前烧的是 swd-selftest-reimu（PA5/PA7），那是 reimu 分支的引脚对。")
+            print("改烧 swd-selftest（PB13/PB15，本板实测的那一对）再测一次：")
             print("  make -C firmware SDK_DIR=../vendor/ch32v20x "
-                  "CROSS_COMPILE=<prefix> swd-selftest-netlist")
-        elif args.image == "pb":
-            print("当前烧的是 swd-selftest-netlist（PB13/PB15），也就是网表上的那一对。")
+                  "CROSS_COMPILE=<prefix> swd-selftest")
+        elif args.image == "cirno":
+            print("当前烧的是 swd-selftest（PB13/PB15），本板实测通的那一对。")
             print("这一版仍没有波形的话，SWCLK 那一路（R10 / H1.7）是断的。")
         return
 
@@ -547,7 +547,7 @@ def main():
     parser.add_argument("--samples", type=int, default=500000, help="采样点数")
     parser.add_argument("--swd-clock", type=int, default=DEFAULT_SWD_CLOCK,
                         help="自检固件的 SWD 时钟 Hz，用来判断采样率够不够（对应 SWDCLOCK）")
-    parser.add_argument("--image", choices=["pa", "pb"],
+    parser.add_argument("--image", choices=["cirno", "reimu"],
                         help="当前烧的是哪一版自检固件，只影响结论提示")
     parser.add_argument("--keep", help="把采集到的原始字节存到这个文件")
     parser.add_argument("--sigrok-arg", action="append", default=[],
