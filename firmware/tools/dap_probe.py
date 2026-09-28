@@ -22,6 +22,7 @@ import argparse
 import os
 import select
 import sys
+import time
 
 VID, PID = 0x1A86, 0x8019
 REPORT = 64
@@ -135,9 +136,118 @@ def run_swd(dap):
     print(f"  DAP_Disconnect             -> {(r.hex() if r else '超时')}")
 
 
+# DAP_Transfer 响应布局（见 cmsis_dap/DAP.c 的 DAP_SWD_Transfer 结尾）：
+#   [0] 完成了几次传输  [1] 传输状态位  [2] ACK(3 bit)  [3..6] 读回的数据
+DAP_TRANSFER_OK = 0x01
+ACK_OK = 0b001
+ACK_NO_TARGET = 0b111
+
+# ARM 调试口 DPIDR 的 bit0 恒为 1，且读回全 0 / 全 1 都不可能是真器件。
+KNOWN_CORES = {
+    0x0BA01477: "Cortex-M0",
+    0x2BA01477: "Cortex-M4",
+    0x4BA01477: "Cortex-M7",
+    0x2BA01477 | 0x00100000: "Cortex-M4 (r1p0)",
+    0x0BA01477 | 0x00100000: "Cortex-M0 (r1p0)",
+}
+
+
+def run_idcode(dap, clock_hz=1000000):
+    """读目标 DP IDCODE —— 这一步才是"SWD 通路通不通"的判决。
+
+    线序自检只证明 SWJ 层能发时钟和数据，那两根线就算接到空气里也一样会成功。
+    只有目标在 DP 上应答，才是整条路真的通的证据。
+    """
+    print(f"\n== 目标 IDCODE（判决步，{clock_hz // 1000} kHz）==")
+
+    r = dap.cmd([0x02, 0x01])                      # DAP_Connect(SWD)
+    if r is None or len(r) < 2 or r[1] != 0x01:
+        print(f"  DAP_Connect 失败 -> {r.hex() if r else '超时'}，探针没连上 SWD")
+        return None
+    dap.cmd([0x11] + list(clock_hz.to_bytes(4, "little")))   # DAP_SWJ_Clock
+    dap.cmd([0x13, 0x00])                         # DAP_SWD_Configure(周转=1, 无数据相位)
+    dap.cmd([0x12, 0x40] + [0xFF] * 8)            # 线复位 64 个全 1 时钟
+
+    # 0x05=ID_DAP_Transfer, 0x00=DAP index, 0x01=一次传输, 0x0E=DP 读 A[3:2]=11
+    r = dap.cmd([0x05, 0x00, 0x01, 0x0E])
+    dap.cmd([0x03])                               # DAP_Disconnect
+    if r is None:
+        print("  DP IDCODE 读 -> 超时无响应")
+        print("  结论：探针在 USB 上活着，但 SWD 传输没有回包。")
+        return None
+    if len(r) < 3 or r[0] != 0x05:
+        print(f"  DP IDCODE 读 -> 响应异常: {r.hex()}")
+        return None
+
+    ack = r[2] & 0x07
+    print(f"  原始响应      -> {r[:7].hex()}   ACK=0b{ack:03b}"
+          f" 传输状态=0b{r[1]:02b}")
+    if ack != ACK_OK:
+        if ack == ACK_NO_TARGET:
+            print("  结论：SWDIO 上有上拉，但没有任何调试口应答。")
+            print("        也就是说：探针在发，线是通的，只是那头没有目标。")
+            print("        查目标供电、SWDIO 到目标那一段、目标是否进调试状态。")
+        else:
+            print(f"  结论：ACK 0b{ack:03b} 不是有效应答，有效的只有 0b001。")
+        return None
+
+    idcode = int.from_bytes(r[3:7], "little") if len(r) >= 7 else 0
+    core = KNOWN_CORES.get(idcode)
+    sane = idcode not in (0x00000000, 0xFFFFFFFF) and (idcode & 1) == 1
+    print(f"  IDCODE        -> 0x{idcode:08x}"
+          + (f"  ({core})" if core else ""))
+    if not sane:
+        print("  结论：ACK 有效但 IDCODE 不合法（bit0 必须为 1，且不能全 0 / 全 1），"
+              "多半是线上的噪声被当成了应答。")
+        return None
+    print("  结论：目标在应答，探针到目标整条 SWD 链路都是通的。")
+    return idcode
+
+
+def run_burst(dap, seconds, clock_hz, chunk=255):
+    """持续发 SWCLK 时钟脉冲，DIO 保持高。
+
+    这是给"只能接 CLK/DIO、接不到灯带数据线"这种情况准备的：不需要上电自检，
+    主机一发命令就有波形，所以逻辑分析仪可以先摆好再触发。判读极简——
+    CH0 上有一条连续方波 = SWCLK 那一路（PB13 → R10 → H1.7）确实是通的；
+    CH0 全平 = 那一段断的，或者探针没夹在 H1.7 上。
+    """
+    period = 1.0 / clock_hz if clock_hz else 0.0
+    print(f"\n== SWCLK 连续脉冲（{seconds:g} 秒，{clock_hz} Hz）==")
+    print("  现在可以触发逻辑分析仪，然后 Ctrl-C 停止。")
+    dap.cmd([0x02, 0x01])                                   # DAP_Connect(SWD)
+    r = dap.cmd([0x11] + list(clock_hz.to_bytes(4, "little")))
+    if r is None or len(r) < 2 or r[1] != 0x00:
+        print(f"  DAP_SWJ_Clock 失败 -> {r.hex() if r else '超时'}")
+        return
+    print(f"  时钟已设为 {clock_hz} Hz，开始发。")
+
+    deadline = time.monotonic() + seconds
+    rounds = 0
+    try:
+        while time.monotonic() < deadline:
+            # 0x12=ID_DAP_SWJ_Sequence, count=chunk, 数据全 0xFF（DIO 保持高）
+            dap.cmd([0x12, chunk] + [0xFF] * ((chunk + 7) // 8))
+            rounds += 1
+            # 每轮自带 chunk 个时钟，补一点空闲让方波边界看得清楚
+            if period:
+                time.sleep(min(chunk * period, 0.05))
+    except KeyboardInterrupt:
+        print("\n  已停止。")
+    finally:
+        dap.cmd([0x03])                                       # DAP_Disconnect
+    total = rounds * chunk
+    print(f"  共 {rounds} 轮 / 约 {total} 个时钟（{total * period * 1e3:.0f} ms）")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--swd", action="store_true", help="额外做 SWD 线序自检")
+    ap.add_argument("--idcode", action="store_true",
+                    help="读目标 DP IDCODE（判决步：线序自检接空气也会过）")
+    ap.add_argument("--burst", type=float, metavar="秒",
+                    help="持续发 SWCLK 脉冲，供逻辑分析仪抓（Ctrl-C 提前停）")
+    ap.add_argument("--clock", type=int, default=1000000, help="SWD 时钟 Hz")
     ap.add_argument("--dev", help="手动指定 hidraw 节点，如 /dev/hidraw5")
     args = ap.parse_args()
 
@@ -149,9 +259,14 @@ def main():
     print(f"hidraw 节点: {path}\n")
     dap = DapLink(path)
     try:
+        if args.burst:
+            run_burst(dap, args.burst, args.clock)
+            return
         ok = run_info(dap)
         if args.swd:
             run_swd(dap)
+        if args.idcode:
+            sys.exit(0 if run_idcode(dap, args.clock) is not None else 1)
         sys.exit(0 if ok else 1)
     finally:
         dap.close()
