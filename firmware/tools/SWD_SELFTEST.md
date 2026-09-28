@@ -54,7 +54,10 @@ wchisp flash firmware/build/cirno_swd_selftest_netlist.bin # B 版
 | CH1 | H1.9 = DIO_O |
 | CH2 | 灯带数据线（LED 排针的 DI） |
 
-CH2 不能省。它是唯一能证明"仪器这一侧没问题"的信号。
+CH2 不能省，也**不要接 RST**。目标复位在这块板上根本没接出去（见 AGENTS.md「硬件映射」），
+CH2 接 RST 只能看到一条恒高线，等于把唯一能证明"仪器这一侧没问题"的信号浪费掉。
+另外，SWDIO 空闲时被上拉拉高本来就长得和"探针没驱动"一模一样，
+没有控制线就没法把"板子没发"和"探针夹在别人家线上"分开。
 
 ## 跑
 
@@ -64,6 +67,26 @@ python3 firmware/tools/swd_selftest_check.py --channels D0,D1,D2 --image pa
 ```
 
 通道名不是 `D0,D1,D2` 就按 `--list` 里的填。
+
+### 已知的坑：fx2lafw
+
+用 FX2 LA（`fx2lafw:conn=x.xx`）时注意三件事，都是实测踩出来的：
+
+1. **别传 `-g`**。只要命令里带 `-g logic`，`samplerate` 就报
+   `not applicable`，采集会悄悄退回 20 kHz 默认值——而 20 kHz 根本分辨不出
+   100 kHz 的 SWD 时钟，然后工具会**非常有信心地**报"焊盘上什么都没有"。
+   脚本因此把 `--channel-group` 默认留空。
+2. **别用 `--get samplerate` 核对采样率**。那是另一个进程、另一条设备句柄，
+   无论采集用了多少都报默认 20 kHz。只有 `-O hex` 的头部
+   （`Acquisition with 3/8 channels at 4 MHz`）说的是采集真正跑的速度。
+3. **同一条命令会间歇性失败**。设备 USB 抖一下，`samplerate` 就报一次
+   `not applicable`。脚本会先重试再放弃，不会因为一次抖动就永久降级采集。
+
+确认自己真的跑在 4 MHz：
+
+```bash
+sigrok-cli -d fx2lafw:conn=<x.xx> -D -C D0 -c samplerate=4M -O hex --samples 8
+```
 
 ## 结论怎么读
 

@@ -26,6 +26,7 @@ import argparse
 import shutil
 import subprocess
 import sys
+import time
 
 import numpy as np
 
@@ -52,6 +53,17 @@ class CaptureError(RuntimeError):
 
 
 def run_sigrok(sigrok_args):
+    """Run one capture and hand back the raw stdout as bytes."""
+    cmd, data = _run(sigrok_args, binary=True)
+    return cmd, data
+
+
+def run_text(sigrok_args):
+    """Run one capture and hand back the raw stdout as text."""
+    return _run(sigrok_args, binary=False)
+
+
+def _run(sigrok_args, binary):
     if shutil.which("sigrok-cli") is None:
         raise CaptureError("找不到 sigrok-cli，先安装 sigrok 包。")
     cmd = ["sigrok-cli"] + sigrok_args
@@ -63,7 +75,22 @@ def run_sigrok(sigrok_args):
     if proc.returncode != 0 or not proc.stdout:
         detail = proc.stderr.decode(errors="replace").strip()
         raise CaptureError("sigrok-cli 失败：" + (detail or f"退出码 {proc.returncode}"))
-    return cmd, proc.stdout
+    return cmd, (proc.stdout if binary else proc.stdout.decode(errors="replace"))
+
+
+def sigrok_base(args, rate_text, with_rate=True):
+    """The device and channel part of the command line, shared by every call."""
+    sigrok_args = []
+    if args.dev:
+        sigrok_args += ["-d", args.dev, "-D"]
+    if args.channels:
+        sigrok_args += ["-C", args.channels]
+    if args.channel_group:
+        sigrok_args += ["-g", args.channel_group]
+    if with_rate:
+        sigrok_args += ["-c", f"samplerate={rate_text}"]
+    sigrok_args += list(args.sigrok_arg)
+    return sigrok_args
 
 
 def list_devices():
@@ -91,59 +118,87 @@ def list_devices():
     print("\n把通道名填进 --channels，例如 --channels D0,D1,D2", flush=True)
 
 
-def query_option(dev, option):
-    """Read one device option back, so a dropped request is not a silent lie."""
-    if not dev:
+RATE_UNITS = {"k": 1000, "m": 1000000, "g": 1000000000}
+
+
+def parse_rate(text):
+    """Turn sigrok's "4 MHz" into 4000000, and "20 kHz" into 20000."""
+    parts = text.replace("Hz", "").strip().split()
+    if len(parts) != 2:
         return None
-    proc = subprocess.run(["sigrok-cli", "-d", dev, "-D", "--get", option],
-                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    text = proc.stdout.decode(errors="replace").strip()
-    try:
-        return int(text)
-    except ValueError:
+    value, unit = parts
+    if not value.replace(".", "", 1).isdigit():
         return None
+    return int(float(value) * RATE_UNITS.get(unit[:1].lower(), 1))
+
+
+def probe_rate(args, rate_text):
+    """The rate a capture of this shape actually runs at, in Hz.
+
+    Two wrong answers had to be ruled out. A separate `sigrok-cli --get
+    samplerate` opens a fresh device handle and reports the 20 kHz default no
+    matter what the capture used, so it cannot be trusted at all. And the hex
+    output is the only place that prints the rate the acquisition ran at, so a
+    two-line capture of the same shape is what gets asked.
+    """
+    for with_rate in (True, False):
+        sigrok_args = sigrok_base(args, rate_text, with_rate) + ["-O", "hex", "--samples", "8"]
+        try:
+            _, text = run_text(sigrok_args)
+        except CaptureError:
+            continue
+        for line in text.splitlines():
+            if " at " in line and "Hz" in line:
+                rate = parse_rate(line.split(" at ", 1)[1])
+                if rate:
+                    return rate
+    return None
 
 
 def capture(args):
-    """Grab one capture. Returns (raw bytes, command line, rate actually used).
+    """Grab one capture. Returns (raw bytes, command line, rate used, rate_ok).
 
-    Some drivers refuse samplerate or limit_samples as start-time settings, and
-    which ones are refused is per device, so ask, then read back what the device
-    settled on rather than believing what was asked for.
+    Two things bite on real hardware and both cost a wrong verdict if ignored.
+
+    fx2lafw refuses samplerate as a start-time option whenever -g is passed, and
+    --channel-group defaults to empty because of it: with -g the capture silently
+    runs at the 20 kHz default, which cannot resolve a 100 kHz SWD clock and then
+    reports "nothing on the pads" with total confidence.
+
+    The same option also fails for a flapping USB link, so a failure is retried
+    before any option is given up on. Retrying matters: the device that produced
+    this bug failed the identical command intermittently for a minute.
     """
-    rate = f"{args.rate // 1000000}M" if args.rate >= 1000000 else f"{args.rate // 1000}k"
-    start_options = [f"samplerate={rate}", f"limit_samples={args.samples}"]
-
-    def build(options):
-        sigrok_args = []
-        if args.dev:
-            sigrok_args += ["-d", args.dev, "-D"]
-        if args.channels:
-            sigrok_args += ["-C", args.channels]
-        if args.channel_group:
-            sigrok_args += ["-g", args.channel_group]
-        for option in options:
-            sigrok_args += ["-c", option]
-        sigrok_args += ["-O", "binary"]
-        sigrok_args += list(args.sigrok_arg)
-        sigrok_args += ["--samples", str(args.samples)]
-        return sigrok_args
-
-    while True:
+    rate_text = (f"{args.rate // 1000000}M" if args.rate >= 1000000
+                 else f"{args.rate // 1000}k")
+    rate = args.rate
+    attempts = 3
+    for attempt in range(attempts):
+        cmd_args = sigrok_base(args, rate_text) + ["-O", "binary",
+                                                  "--samples", str(args.samples)]
         try:
-            cmd, data = run_sigrok(build(start_options))
-            break
+            cmd, data = run_sigrok(cmd_args)
+            return data, cmd, rate, True
         except CaptureError as error:
-            # libsigrok names the option it choked on, so drop exactly that one
-            # and ask again rather than guessing which of the two it dislikes.
-            drop = next((option for option in start_options
-                         if option.split("=")[0] in str(error)), None)
-            if drop is None:
+            if "samplerate" not in str(error):
                 raise
-            start_options.remove(drop)
-            print(f"设备不接受 {drop.split('=')[0]} 起始项，改为向设备读回实际值。", flush=True)
-
-    return data, cmd, query_option(args.dev, "samplerate") or args.rate
+            # The option is either genuinely unsupported or the link is flapping.
+            # A tiny hex capture tells the two apart: if the device really can do
+            # the requested rate, the failure was transient, so keep retrying.
+            actual = probe_rate(args, rate_text)
+            if actual == args.rate:
+                print(f"设置 samplerate 失败但设备支持它（第 {attempt + 1} 次），"
+                      f"按链路抖动重试。", flush=True)
+                time.sleep(0.5)
+                continue
+            if actual:
+                print(f"警告：设备只能跑 {actual} Hz，不是请求的 {args.rate} Hz。", flush=True)
+                print("      时序结论在这个采样率下不可信，先把采样率设对。", flush=True)
+                rate = actual
+            break
+    cmd, data = run_sigrok(sigrok_base(args, rate_text, False) + ["-O", "binary",
+                                                               "--samples", str(args.samples)])
+    return data, cmd, rate, False
 
 
 def channel(samples, index):
@@ -342,7 +397,7 @@ def score(raw, args, cmd=None, rate=None):
 
 
 def analyse(args):
-    raw, cmd, rate = capture(args)
+    raw, cmd, rate, rate_ok = capture(args)
     return score(raw, args, cmd, rate), raw
 
 
@@ -450,7 +505,9 @@ def main():
     parser.add_argument("--dev", help="sigrok 设备名，例如 generic:xxx 或 driver:serial")
     parser.add_argument("--channels", default="D0,D1,D2",
                         help="按 CH0,CH1,CH2 顺序给出的通道名列表")
-    parser.add_argument("--channel-group", default="logic", help="sigrok 通道组名")
+    parser.add_argument("--channel-group", default="",
+                        help="sigrok 通道组名。默认空：fx2lafw 只要看到 -g 就拒绝 "
+                             "samplerate 起始项，采集会悄悄退回 20 kHz 默认值")
     parser.add_argument("--clk", type=int, default=0, help="SWCLK 在通道列表里的下标")
     parser.add_argument("--dio", type=int, default=1, help="SWDIO 在通道列表里的下标")
     parser.add_argument("--ctl", type=int, default=2,
