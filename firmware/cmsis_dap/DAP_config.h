@@ -55,15 +55,20 @@
  * by this constant, so a three-fold error here makes every DAP_SWJ_Clock
  * request come out that much slower than the host asked for.
  *
- * Measured at H1.7 with a logic analyzer before this was changed to 10
- * (requested -> actual): 100 kHz -> 32.8 kHz, 500 kHz -> 154 kHz, 1 MHz ->
- * 286 kHz, 4 MHz -> 1.0 MHz. All four fit period = 0.244us + clock_delay *
- * 0.189us, which is the ~18 cycles per iteration this constant divides down to.
+ * Measured at H1.7 with a logic analyzer (requested -> actual):
+ *   before this change: 100 kHz -> 32.8 kHz, 500 kHz -> 154 kHz,
+ *                        1 MHz -> 286 kHz, 4 MHz -> 1.0 MHz
+ *   after:               100 kHz -> 105 kHz, 500 kHz -> 444 kHz,
+ *                        1 MHz -> 800 kHz, 4 MHz -> 2.0 MHz
+ * The before set fits period = 0.244us + clock_delay * 0.189us, which is the
+ * ~18 cycles per iteration this constant divides down to.
  *
  * Running slower than requested is safe for a target, which is why this went
- * unnoticed, but a host that asks for 1 MHz and gets 286 kHz is 3.5x slower
- * than it paid for. Past roughly 2 MHz the pin itself is the limit and no value
- * of this constant helps.
+ * unnoticed, but a host that asks for 1 MHz and got 286 kHz was 3.5x slower
+ * than it paid for. The remaining gap at 1 MHz is CMSIS-DAP's integer
+ * quantisation of the delay loop, not a calibration error: the steps are too
+ * coarse to land on 1.0 us. The ceiling on this port is about 2 MHz, where the
+ * GPIO writes themselves take 48 cycles per bit and no constant helps.
  */
 #define DELAY_SLOW_CYCLES       10U
 

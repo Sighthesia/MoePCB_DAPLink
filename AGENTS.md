@@ -211,7 +211,9 @@ python3 firmware/tools/dap_probe.py --idcode-loop 5 --clock 100000
 ```
 
 `DELAY_SLOW_CYCLES` 已按实测标定为 10（厂商默认 3 是 ARM 寄存器计数器的成本，
-这里是内存里的 volatile，每次迭代约 18 周期）。改之前请求 1 MHz 实际只有 286 kHz。
+这里是内存里的 volatile，每次迭代约 18 周期）。标定前请求 1 MHz 实际只有 286 kHz，
+标定后 800 kHz；100 kHz 从 32.8 kHz 回到 105 kHz。本板 SWD 时钟上限约 2 MHz
+（那时 GPIO 写本身就要 48 周期/bit），再高的请求无法兑现。
 
 ## 诊断边界
 
