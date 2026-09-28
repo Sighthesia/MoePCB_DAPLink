@@ -219,8 +219,22 @@ __STATIC_FORCEINLINE uint32_t PIN_SWDIO_IN (void) {
 }
 
 __STATIC_FORCEINLINE void PIN_SWDIO_OUT (uint32_t bit) {
-  if (bit) SWDIO_GPIO->BSHR = SWDIO_PIN;
-  else     SWDIO_GPIO->BCR  = SWDIO_PIN;
+  /* The & 0x1 is load-bearing, and upstream CMSIS-DAP has it. Callers shift a
+   * multi-bit word down and hand the whole thing over: `bit = request >> 0` in
+   * the SWD request phase, `val >>= 1` across the 32-bit data phase, and the
+   * same shift-by-one walk in SWD_Sequence. Without the mask the test becomes
+   * "is the rest of the word non-zero" rather than "is this bit set", and the
+   * compiler folds `request >> 0` into plain `request` because of it.
+   *
+   * Observed on the wire at the target's own SWDIO pin, 2026-09-28: a DP read
+   * of IDCODE (request 0x0E) put 11111101 on the wire instead of 10111101, so
+   * APnDP came out high and every DP read was decoded as an AP read. Measured
+   * across four request bytes: 0x0E lost APnDP, 0x0C lost APnDP and RnW, while
+   * 0x03 and 0x00 happened to come out right. Any read or write whose low bits
+   * sit below a high bit was corrupted, and the SWD_Sequence signature byte 0xA5
+   * went out as all ones for the same reason. */
+  if (bit & 0x1U) SWDIO_GPIO->BSHR = SWDIO_PIN;
+  else            SWDIO_GPIO->BCR  = SWDIO_PIN;
 }
 
 __STATIC_FORCEINLINE void PIN_SWDIO_OUT_ENABLE (void) {
