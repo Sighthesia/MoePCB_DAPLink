@@ -240,13 +240,79 @@ def run_burst(dap, seconds, clock_hz, chunk=255):
     print(f"  共 {rounds} 轮 / 约 {total} 个时钟（{total * period * 1e3:.0f} ms）")
 
 
+def run_drive(dap, swclk, swdio, seconds, clock_hz):
+    """把 SWCLK / SWDIO 设成静态电平并保持一段时间。
+
+    这是判"引脚到焊盘通不通"最干净的一招。CMSIS-DAP 的 DAP_SWJ_Pins 让固件
+    自己去写 GPIO，所以它走的是和真实 DAP 会话完全一样的代码路径；而静态电平
+    不需要抓时序，逻辑分析仪只要看电平变没变。
+
+    配合抓两段就能定论：固件让 SWCLK=1 之后 CH0 变高 = 那一路通；
+    电平纹丝不动 = 断的，或者探针不在那根线上。
+    """
+    value = (1 if swclk else 0) | (2 if swdio else 0)
+    print(f"\n== 静态驱动 SWCLK={swclk} SWDIO={swdio}（保持 {seconds:g} 秒）==")
+    dap.cmd([0x02, 0x01])                                   # DAP_Connect(SWD)
+    r = dap.cmd([0x10, value, 0x03, 0x00, 0x00, 0x00, 0x00])
+    if r is None:
+        print("  DAP_SWJ_Pins 超时。")
+        return
+    print(f"  DAP_SWJ_Pins -> {r.hex()[:8]}")
+    print("  现在可以抓逻辑分析仪。")
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        time.sleep(0.05)
+    # 交还给 CMSIS-DAP 的正常状态：SWCLK 低、SWDIO 高
+    dap.cmd([0x10, 0x02, 0x03, 0x00, 0x00, 0x00, 0x00])
+    dap.cmd([0x03])                                          # DAP_Disconnect
+    print(f"  已保持 {seconds:g} 秒并交还。")
+
+
+def run_transfer_loop(dap, seconds, clock_hz):
+    """反复做"线复位 + 读 DP IDCODE"，把真实 SWD 流量灌到线上。
+
+    和 --burst 的区别：--burst 只发时钟、DIO 全高，看不出数据对不对；
+    这里每一轮都是真正的 CMSIS-DAP 事务，DIO 上会出现请求位、周转和应答位，
+    所以它能证明 SWDIO 那一路真的在传数据，而不只是通电。
+    """
+    print(f"\n== 持续 SWD 事务（{seconds:g} 秒，{clock_hz} Hz）==")
+    dap.cmd([0x02, 0x01])
+    r = dap.cmd([0x11] + list(clock_hz.to_bytes(4, "little")))
+    if r is None or len(r) < 2 or r[1] != 0x00:
+        print(f"  DAP_SWJ_Clock 失败 -> {r.hex() if r else '超时'}")
+        return
+    dap.cmd([0x13, 0x00])
+    print("  时钟已设好，开始灌事务。")
+    deadline = time.monotonic() + seconds
+    rounds = 0
+    acks = {}
+    try:
+        while time.monotonic() < deadline:
+            dap.cmd([0x12, 0x40] + [0xFF] * 8)        # 线复位 64 个全 1
+            r = dap.cmd([0x05, 0x00, 0x01, 0x0E])      # 读 DP IDCODE
+            if r is not None and len(r) >= 3:
+                acks[r[2] & 0x07] = acks.get(r[2] & 0x07, 0) + 1
+            rounds += 1
+    except KeyboardInterrupt:
+        print("\n  已停止。")
+    finally:
+        dap.cmd([0x03])
+    summary = "、".join(f"0b{a:03b}×{c}" for a, c in sorted(acks.items())) or "无应答"
+    print(f"  共 {rounds} 轮事务，应答分布：{summary}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--swd", action="store_true", help="额外做 SWD 线序自检")
     ap.add_argument("--idcode", action="store_true",
                     help="读目标 DP IDCODE（判决步：线序自检接空气也会过）")
+    ap.add_argument("--idcode-loop", type=float, metavar="秒",
+                    help="反复读 IDCODE，灌真实 SWD 流量（DIO 上有数据）")
     ap.add_argument("--burst", type=float, metavar="秒",
                     help="持续发 SWCLK 脉冲，供逻辑分析仪抓（Ctrl-C 提前停）")
+    ap.add_argument("--drive", metavar="CLK,DIO",
+                    help="把 SWCLK/SWDIO 设成静态电平并保持，如 --drive 1,0")
+    ap.add_argument("--hold", type=float, default=5.0, help="--drive 保持秒数")
     ap.add_argument("--clock", type=int, default=1000000, help="SWD 时钟 Hz")
     ap.add_argument("--dev", help="手动指定 hidraw 节点，如 /dev/hidraw5")
     args = ap.parse_args()
@@ -259,8 +325,17 @@ def main():
     print(f"hidraw 节点: {path}\n")
     dap = DapLink(path)
     try:
+        if args.idcode_loop:
+            run_transfer_loop(dap, args.idcode_loop, args.clock)
+            return
         if args.burst:
             run_burst(dap, args.burst, args.clock)
+            return
+        if args.drive:
+            bits = [b.strip() for b in args.drive.split(",")]
+            if len(bits) != 2 or any(b not in ("0", "1") for b in bits):
+                sys.exit("--drive 格式是 --drive CLK,DIO，每位是 0 或 1")
+            run_drive(dap, bits[0] == "1", bits[1] == "1", args.hold, args.clock)
             return
         ok = run_info(dap)
         if args.swd:

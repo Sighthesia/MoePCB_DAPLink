@@ -46,6 +46,27 @@
 #define CPU_CLOCK               96000000U
 #define IO_PORT_WRITE_CYCLES    2U
 
+/* Calibrated on the bench, not the vendor default.
+ *
+ * DAP.h ships DELAY_SLOW_CYCLES = 3, the cost of one PIN_DELAY_SLOW iteration
+ * on an ARM core with a register-resident loop counter. Here the counter is a
+ * volatile in memory, so each iteration costs about 18 cycles instead: load,
+ * store, decrement, branch, nop. DAP_Set_Clock_Delay() divides the half-period
+ * by this constant, so a three-fold error here makes every DAP_SWJ_Clock
+ * request come out that much slower than the host asked for.
+ *
+ * Measured at H1.7 with a logic analyzer before this was changed to 10
+ * (requested -> actual): 100 kHz -> 32.8 kHz, 500 kHz -> 154 kHz, 1 MHz ->
+ * 286 kHz, 4 MHz -> 1.0 MHz. All four fit period = 0.244us + clock_delay *
+ * 0.189us, which is the ~18 cycles per iteration this constant divides down to.
+ *
+ * Running slower than requested is safe for a target, which is why this went
+ * unnoticed, but a host that asks for 1 MHz and gets 286 kHz is 3.5x slower
+ * than it paid for. Past roughly 2 MHz the pin itself is the limit and no value
+ * of this constant helps.
+ */
+#define DELAY_SLOW_CYCLES       10U
+
 #define DAP_SWD                 1
 #define DAP_JTAG                0
 #define DAP_JTAG_DEV_CNT        0U
