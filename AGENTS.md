@@ -10,6 +10,7 @@ CH32V208WBU6 PCB 调试器固件，目标是通过 USB HID 提供 ARM CMSIS-DAP/
 - `firmware/cmsis_dap/`：CMSIS-DAP 核心及本板 `DAP_config.h`；SWD 引脚对由 `SWD_PINS_CIRNO` 宏二选一，默认 PA5/PA7，`-DSWD_PINS_CIRNO` 时切到 PB13/PB15（见下文"引脚争议"）。
 - `firmware/tools/`：Linux hidraw 探测和 SWD 波形触发脚本。
 - `firmware/tools/SWD_SELFTEST.md`：上电自检流程，用来区分"硬件接线问题"和"逻辑分析仪程序问题"。
+- `firmware/tools/TOUCH_SELFTEST.md`：触摸上电自检流程，用来定 `TOUCH_THRESHOLD` 和背光极性。
 - `firmware/build/`：Make 生成的 `.bin/.hex/.elf/.map`，不要手工编辑。
 - `.agents/skills/`：项目内技能。改灯效前先看索引表。
 - `Netlist_ReimuMoePCB_DAPLink_2026-09-23.txt`：`reimu` 分支引脚事实来源；旧网表不要覆盖它。
@@ -52,6 +53,16 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> swd-selftest-
 检测步骤见 `firmware/tools/SWD_SELFTEST.md`，判读脚本是
 `firmware/tools/swd_selftest_check.py`。
 
+触摸上电自检（同样无 USB、无主机，把主机从链路里摘掉）：
+
+```bash
+make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> touch-selftest           # 实时差值
+make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> touch-selftest-baseline  # 上电基线
+```
+
+烧录：`wchisp flash firmware/build/cirno_touch_selftest.bin`。判读步骤见
+`firmware/tools/TOUCH_SELFTEST.md`，**定 `TOUCH_THRESHOLD` 和背光极性都必须先跑它**。
+
 选一个灯效烧进去看（`PATTERN` 只决定**上电模式**，默认 0）：
 
 ```bash
@@ -86,7 +97,7 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> PATTERN=2 all
 `PATTERN=5 BRIGHTNESS=0` 撞观感。
 
 运行时切换用 `LED_Animation_SetPattern()` / `LED_Animation_NextPattern()`
-（摸裙切模式的钩子，`PC3` 接线后由上升沿调用）。
+（摸裙切模式的钩子，`PA4` 上升沿由 `touch_input.c` 调用）。
 
 亮度也是四档运行时变量（默认档 **1**，即建表前的全部数值）：
 
@@ -103,7 +114,7 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> BRIGHTNESS=3 
 
 每样式各有一张表，档位之间**不成比例**；档 0 下 icy 底色只有 1/255，几乎全黑，
 这是范式认可的结果（参考同样如此）。运行时切换用 `LED_Animation_AddBrightness()`
-（摸头切亮度的钩子，`PC5` 接线后由上升沿调用）。活动指示不跟档位走，刻意保持高亮。
+（摸头切亮度的钩子，`PC5` 上升沿由 `touch_input.c` 调用）。活动指示不跟档位走，刻意保持高亮。
 
 **活动指示会覆盖图案**：DAP 有流量时灯带显示探针状态，停止约 0.6 秒后自动回到
 选中的图案。`gauge 0` = 待机图案 / `1~39` = 橙色蓄力 / `≥40` = 亮脉冲沿链扫 + 一颗超亮。
@@ -126,8 +137,31 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> BRIGHTNESS=3 
 - USB：PB6=D-、PB7=D+，不是 PA11/PA12。
 - SWD 输出：见下文「SWD 引脚争议」。目标是 `CLK_O` 经 R10、`DIO_O` 经 R12 到达 H1 焊盘。目标复位未连接，`U2.8/NRST` 只复位探针主控。
 - H1 测量点：H1.7=CLK_O、H1.9=DIO_O、H1.5=GND。
-- 待记录的 MoePCB 风格触摸输入：裙子=PC3、饰品=PC2、胸部=PC4、头部=PC5；当前待机光效固件暂不初始化、读取或响应这些引脚。
 - 目标 ARM 芯片不使用 WCH RISC-V 调试协议。
+- **触摸输入（cirno 分支）**：三路电容触摸已实现，见 `firmware/dap/touch_input.c`。
+  引脚是 **PA4(裙，AIN4) / PC4(胸，AIN14) / PC5(头，AIN15)**，各串 1kΩ 接裸铜箔焊盘
+  （cirno 网表 `TC_1/TC_2/TC_3`）。`PC2/PC3` 在 cirno 网表里是单脚空网络，不是触摸脚
+  ——AGENTS.md 早前"饰品=PC2、裙=PC3"是 **reimu 分支**的记录。
+  测量方法照搬 ADCTouch（内部上拉充电 + 采样保持电容分压），上电
+  `Touch_Input_Calibrate()` 记基线（500 次采样），运行时 20 次采样 / 20 ms 一次。
+  **`TOUCH_THRESHOLD` 是全固件唯一一处必须上机实测才能定的数**，
+  不要靠推理改默认值（同「SWD 引脚争议」那条规矩）。
+  `Touch_Input_Baseline() / Raw() / Delta()` 三个访问器就是为重新标定留的，
+  运行镜像里没人调用（会被 `--gc-sections` 丢掉），所以有专门的显示镜像：
+  `firmware/tools/TOUCH_SELFTEST.md`。
+- 触摸语义（照参考 0002 Cirduino）：头=**上升沿**切亮度档、胸=**电平**持续 angry、
+  裙=**上升沿**先 `acknowledge()` 再切图案。上升沿 flag 只在松开时清，按住只触发一次。
+  服务在主循环里调用，**绝不放中断**（ADC 转换是阻塞的）。
+- 背光单色 LED 在 **PA6**（网表 `LED ; U2.22`），驱动是 `firmware/dap/backlight.c`。
+  极性按参考板 LED0 取低电平点亮，**网表读不出来**（该网只有 U2.22 一个脚，元件表里
+  没有这颗 LED），所以同样是实测决定：烧 `touch-selftest`，看上电头 4 秒背光亮在
+  哪一段，亮在 `Set(1)` 那两段就加 `-DCIRNO_BACKLIGHT_ACTIVE_HIGH=1`。
+- **全局情绪 morph 层已实现**（`angry`）：在 `LedUpdate()` 内把 `cmd_hue` morph 向 353°
+  并把 `cmd_sat/cmd_val` 抬到不低于 gauge，**只改 `cmd_*`**，不绕过追従写 `raw_*`。
+  `cold/heat/drunk` 留接口未实现；`pulsation` 刻意不做。
+- **`acknowledge()` 是非阻塞的**（`LED_Animation_Acknowledge()`）：只置帧计数，由
+  `LED_Animation_Service()` 按 10 ms/帧推进 6 帧（背光亮 + 灯带全灭 60 ms）。
+  阻塞 60 ms 会卡住 USB 和 DAP。期间覆盖活动指示和图案，这是参考板行为。
 - 通过 USB ISP 烧录时让芯片进入 `4348:55e0` bootloader；`wchisp` 每次 USB 会话只执行一个操作，已进入 bootloader 后直接烧录对应分支镜像：`reimu` 使用 `firmware/build/reimu_usb_dap_native_runtime.bin`，`cirno` 使用 `firmware/build/cirno_usb_dap_native_runtime.bin`，不要先执行 `probe`。
 
 ## SWD 引脚争议

@@ -16,6 +16,7 @@
 #include "DAP_config.h"
 #include "DAP.h"
 #include "led_animation.h"
+#include "touch_input.h"
 
 #if defined(REIMU_RT_PAD_FLASH) || defined(REIMU_RT_PAD_BIG) || defined(REIMU_RT_PAD_HUGE)
 /* Bisection debug-e/k/n: grow flash usage with inert padding while keeping
@@ -83,11 +84,23 @@ int main(void)
      * calls WS2812_Init() later; doing it here is idempotent. */
     WS2812_Init();
     LED_Animation_Init();
+    /* Touch is baselined here, after the animation and before the loop starts,
+     * exactly as the reference records ADCTouch.read(pin, 500) in setup().
+     * The baseline is a power-up measurement of untouched pads, so it has to
+     * be taken once and never re-derived; nobody may be resting on a pad while
+     * it runs. It costs about 5 ms of blocking conversions, which only ever
+     * costs the first couple of animation frames. */
+    Touch_Input_Init();
+    Touch_Input_Calibrate();
 #endif
 
     while (1)
     {
 #if !defined(REIMU_RT_NO_DAP)
+        /* Same level as the animation service and never in an interrupt: an
+         * ADC conversion is blocking, and a blocking conversion in an ISR
+         * would stall the USB endpoint mid-packet. */
+        Touch_Input_Service();
         LED_Animation_Service();
 #endif
 #if defined(REIMU_RT_NO_DAP)

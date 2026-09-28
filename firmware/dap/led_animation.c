@@ -1,6 +1,7 @@
 #include "ch32v20x.h"
 #include "ws2812.h"
 #include "led_animation.h"
+#include "backlight.h"
 
 /* Five patterns on one runtime selector, the equivalent of the reference's
  * PATTERN_MODE. 0002 Cirduino runs icy sub-mode A, icy sub-mode B and gaming and
@@ -200,6 +201,52 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
  * the level drops by one every three frames instead of every frame. */
 #define CIRNO_DECAY_STEPS       3U
 
+/* ---- mood overlay: angry ---------------------------------------------------- */
+
+/* MoePCB keeps one gauge per mood and morphs the commanded hue toward that
+ * mood's target colour inside update(), which is why "hold the chest and the
+ * whole strip goes red" needs no style change at all. Only angry is wired up
+ * here -- it is what the chest touch drives. cold / heat / drunk have no input
+ * on this board, so they are left out rather than stubbed.
+ *
+ * Target -7 is the reference's number for drunk and fury alike, i.e. 353
+ * degrees: magenta. */
+#define CIRNO_ANGRY_TARGET_DEG 353U
+
+/* Gauge steps, per frame. The reference's tail of update() is
+ *   rising:  if (FuryGauge + 6) < 255  FuryGauge += 5;   if (FuryGauge < 255) FuryGauge += 1;
+ *   falling: if (0 < FuryGauge - 12)   FuryGauge -= 12;  if (0 < FuryGauge)    FuryGauge -= 1;
+ * Two things about that. The +5 is a typo -- the guard on the same line tests
+ * +6 and the pattern of the other three lines is "bound-check, then move by
+ * that much", so 6 is the intended step and is what this file uses.
+ *
+ * The big step is halved because this board runs at 100 Hz and the reference
+ * at 50 Hz, and the pitfall list's rule is to halve any frame count carried
+ * over from it. The +1 / -1 pair is not halved: it is not part of the ramp at
+ * all but the floor that keeps a gauge moving once the big step's share of the
+ * remaining distance has been consumed, and halving 1 gives 0, which would
+ * stall the gauge. Net result is +4 per frame and -7 per frame, i.e. about
+ * 0.64 s to get angry and 0.36 s to settle, against the reference's 0.85 s and
+ * 0.39 s. The rise is a little quicker than the reference because the floor
+ * step it cannot give up is now twice as often; the fall lands on it. */
+#define CIRNO_ANGRY_RISE_STEP  3U
+#define CIRNO_ANGRY_FALL_STEP  6U
+#define CIRNO_ANGRY_FLOOR_STEP 1U
+
+/* ---- acknowledge() ---------------------------------------------------------- */
+
+/* MoePCB::acknowledge() is a blocking call: backlight on, strip cleared, spin
+ * 60 ms, backlight off. This firmware also carries a CMSIS-DAP probe on the
+ * same cooperative main loop, and 60 ms of busy-wait is 60 ms of dead USB and
+ * a host-visible stall on every command. So the same sequence is replayed as a
+ * non-blocking state machine, one step per 10 ms frame inside
+ * LED_Animation_Service().
+ *
+ * 60 ms is 6 frames at CIRNO_FRAME_MS. The counter is loaded with one more
+ * than that on purpose: RenderFrame() asks "is there a frame left?" before it
+ * draws, so counting N down to zero would only ever blank N-1 frames. */
+#define CIRNO_ACK_FRAMES 6U
+
 /* Boot wipe: light each LED once in sequence. Without it the first sparkle is
  * seconds away (event_wait counts down at 100 fps) and the strip looks frozen
  * to anyone watching right after power-up. */
@@ -287,9 +334,9 @@ static uint8_t icy_last_led;
 static uint8_t flare_phase;
 
 /* Runtime pattern selector, the equivalent of the reference's PATTERN_MODE.
- * 0002 Cirduino cycles 0/1/2 on a rising edge of the skirt touch; nothing on
- * this board is wired to a touch yet, so LED_Animation_NextPattern() is the
- * hook a future PC3 handler would call. */
+ * 0002 Cirduino cycles 0/1/2 on a rising edge of the skirt touch; this board
+ * has six modes, and the skirt touch (PA4) reaches this through
+ * LED_Animation_NextPattern(). */
 static uint8_t pattern_mode;
 
 /* Runtime brightness level 0..3, the equivalent of the reference's _brightness.
@@ -297,6 +344,19 @@ static uint8_t pattern_mode;
  * has no initialiser at all and whatever begin() leaves in RAM, this one is
  * given an explicit default. */
 static uint8_t brightness;
+
+/* Anger gauge, the equivalent of the reference's FuryGauge: 0 is neutral, 255
+ * is the whole strip at hue 353. Driven by LED_Animation_SetAngry(), which the
+ * chest touch holds and releases, and walked in LedUpdate() so the ramp is
+ * visible rather than a jump. fury_active is the reference's angly_flag, kept
+ * separate from the gauge so that releasing the chest starts a fall instead of
+ * instantly cancelling one. */
+static uint8_t fury_gauge;
+static uint8_t fury_active;
+
+/* Frames of the acknowledge() sequence still to be drawn, 0 when idle. See
+ * CIRNO_ACK_FRAMES for why the initial load is one more than that. */
+static uint8_t ack_frames_left;
 
 /* Shared timebase counters, stepped inside LedUpdate() exactly as the library
  * does it in its own update().
@@ -479,6 +539,30 @@ static uint16_t HueBlend(uint16_t from, uint16_t to, uint8_t fraction)
     return HueWrap((int32_t)from + (span * (int32_t)fraction) / 255);
 }
 
+/* MoePCB::morph(), the mood overlay's hue blend.
+ *
+ * The reference is
+ *   Gauge == 0 ? H : H*(255-Gauge)/255 + T*(Gauge/255)
+ * where T is whichever representation of the target sits within half a wheel
+ * of H: it tests "(180 + target) > H" and uses target itself in that case and
+ * target+360 otherwise. That test is a shortest-arc rule in disguise, which is
+ * exactly what HueBlend() already implements on this board's 0..1535 hue steps,
+ * so the arithmetic is not repeated here.
+ *
+ * Reusing HueBlend() also folds the result back onto the wheel, where the
+ * reference hands update() a value that can be negative and leans on a single
+ * wrap there. That single wrap is the bug behind its rainbow sub-mode garbage
+ * (see the pitfall list), and a mood that keeps re-wrapping would put an angry
+ * strip back in the same place as an icy one. */
+static uint16_t MorphHue(uint16_t hue, uint32_t target_degrees, uint8_t gauge)
+{
+    if (gauge == 0U)
+    {
+        return hue;
+    }
+    return HueBlend(hue, HueFromDegrees(target_degrees), gauge);
+}
+
 static void ColorFromHue(uint16_t hue, uint8_t saturation, uint8_t value,
                          uint8_t *red, uint8_t *green, uint8_t *blue)
 {
@@ -601,16 +685,46 @@ static void LedUpdate(void)
      * uses it subtracts a phase from it expecting that wrap. */
     ++general_cnt;
 
-    /* Mood overlay hook (angry / cold / heat / drunk). Nothing drives it yet --
-     * this board has no touch or IR input wired up. When one arrives, morph the
-     * commanded hue toward its target along the shorter arc and raise cmd_sat /
-     * cmd_val to at least the gauge, exactly as MoePCB::update() does before the
-     * chase below. It belongs here rather than in a style so that every style
-     * inherits it without being touched. */
+    /* Mood overlay: the block MoePCB::update() puts at the top of its per-LED
+     * loop, applied to cmd_* at the head of the loop below. See there. */
 
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
         int16_t step_q;
+
+        /* Mood overlay, exactly where MoePCB::update() has it: the style has
+         * already written the commanded H/S/V, and morphing it here rather
+         * than in a style is what lets every pattern inherit the mood for
+         * free. angry is the only one wired up -- the chest touch holds the
+         * chest pad and calls LED_Animation_SetAngry().
+         *
+         * It only ever writes cmd_*, never raw_*. The two-layer model is the
+         * whole mechanism that keeps a global overlay from having to know
+         * about styles, and bypassing the chase here would both break that
+         * and steal the easing from the gauge: the same 1/10 and 1/30 that
+         * soften a sparkle also soften the anger ramp. The reference lifts
+         * S_raw and V_raw directly with max(), which this board deliberately
+         * does not copy.
+         *
+         * Held off during acknowledge(), because the overlay raises cmd_val
+         * to the gauge and would light the strip right back up out of the
+         * blackout the moment the chest was held across a skirt touch. The
+         * reference never has that conflict: its acknowledge() masks the timer
+         * interrupt, so update() does not run at all while the strip is
+         * blank. */
+        if ((fury_gauge != 0U) && (ack_frames_left == 0U))
+        {
+            cmd_hue[i] = MorphHue(cmd_hue[i], CIRNO_ANGRY_TARGET_DEG,
+                                  fury_gauge);
+            if (cmd_sat[i] < fury_gauge)
+            {
+                cmd_sat[i] = fury_gauge;
+            }
+            if (cmd_val[i] < fury_gauge)
+            {
+                cmd_val[i] = fury_gauge;
+            }
+        }
 
         /* Hue is the one channel the reference cuts rather than eases. */
         raw_hue[i] = (uint16_t)(cmd_hue[i] % CIRNO_HUE_STEPS);
@@ -648,6 +762,43 @@ static void LedUpdate(void)
         ColorFromHue(raw_hue[i], raw_sat[i],
                      (uint8_t)(raw_val_half[i] / 2U), &red, &green, &blue);
         WS2812_SetPixel(i, red, green, blue);
+    }
+
+    /* The anger gauge walks at the bottom of update(), where the reference has
+     * it -- after the pixels have been sent, so this frame is drawn at the
+     * previous gauge and the ramp starts on the next one. Stepping it here
+     * rather than in the touch handler is what keeps the ramp tied to the
+     * frame clock: LED_Animation_SetAngry() only ever raises or clears a
+     * flag, and how fast the strip gets angry is not its business. */
+    if (fury_active != 0U)
+    {
+        if (fury_gauge <= (uint8_t)(255U - CIRNO_ANGRY_RISE_STEP))
+        {
+            fury_gauge = (uint8_t)(fury_gauge + CIRNO_ANGRY_RISE_STEP);
+        }
+        else
+        {
+            fury_gauge = 255U;
+        }
+        if (fury_gauge < 255U)
+        {
+            fury_gauge = (uint8_t)(fury_gauge + CIRNO_ANGRY_FLOOR_STEP);
+        }
+    }
+    else if (fury_gauge != 0U)
+    {
+        /* The reference's falling arm is "if (0 < FuryGauge - 12) -= 12; if
+         * (0 < FuryGauge) -= 1;", which leaves a gauge of 12 or less to be
+         * walked down by the floor step alone. Kept as-is so the tail of the
+         * fall looks the same as the reference's. */
+        if (fury_gauge > CIRNO_ANGRY_FALL_STEP)
+        {
+            fury_gauge = (uint8_t)(fury_gauge - CIRNO_ANGRY_FALL_STEP);
+        }
+        if (fury_gauge > 0U)
+        {
+            fury_gauge = (uint8_t)(fury_gauge - CIRNO_ANGRY_FLOOR_STEP);
+        }
     }
 
     WS2812_Show();
@@ -1327,29 +1478,91 @@ static void AdvancePattern(void)
     }
 }
 
+/* ---- acknowledge() ---------------------------------------------------------- */
+
+/* Blank the strip for the acknowledge window, with the backlight on.
+ *
+ * Instant, the way the reference's _pixels.clear() + show() is instant. Left to
+ * the chase it would take the V walk three frames to get from a lit pattern
+ * down to black and another few seconds to climb back, which is not a
+ * confirmation blink. snap_pending is the mechanism this file already uses for
+ * "land this value on the actual layer this frame", so nothing here writes raw_*
+ * and WS2812_Show() still happens exactly once, inside LedUpdate(). */
+static void RenderAcknowledge(void)
+{
+    uint8_t i;
+
+    for (i = 0U; i < WS2812_LED_COUNT; ++i)
+    {
+        cmd_hue[i] = 0U;
+        cmd_sat[i] = 0U;
+        cmd_val[i] = 0U;
+        snap_pending[i] = 1U;
+    }
+}
+
+/* Force every LED onto the value the current render just commanded, so the
+ * strip comes back out of the blackout at full strength. */
+static void SnapAll(void)
+{
+    uint8_t i;
+
+    for (i = 0U; i < WS2812_LED_COUNT; ++i)
+    {
+        snap_pending[i] = 1U;
+    }
+}
+
 static void RenderFrame(void)
 {
-    if (boot_frames < CIRNO_BOOT_FRAMES)
+    if (ack_frames_left != 0U)
     {
-        RenderBootWipe();
-    }
-    else if (activity_gauge > 0U)
-    {
-        /* Activity takes over the strip from whichever pattern is selected,
-         * exactly as the reference's gauge == 0 branch falls back to
-         * pattern_normal(). */
-        RenderActivity();
+        /* acknowledge() outranks the boot wipe and the activity override the
+         * same way the reference's blocking call blanks the strip whatever was
+         * on it. Nothing here is "wrong" with the probe state; it is just not
+         * what the user is being shown for the next 60 ms. */
+        RenderAcknowledge();
+        Backlight_Set(1U);
     }
     else
     {
-        RenderPattern();
+        Backlight_Set(0U);
+
+        if (boot_frames < CIRNO_BOOT_FRAMES)
+        {
+            RenderBootWipe();
+        }
+        else if (activity_gauge > 0U)
+        {
+            /* Activity takes over the strip from whichever pattern is selected,
+             * exactly as the reference's gauge == 0 branch falls back to
+             * pattern_normal(). */
+            RenderActivity();
+        }
+        else
+        {
+            RenderPattern();
+        }
     }
     LedUpdate();
 }
 
 static void AdvanceFrame(void)
 {
-    if (boot_frames < CIRNO_BOOT_FRAMES)
+    if (ack_frames_left != 0U)
+    {
+        --ack_frames_left;
+        if (ack_frames_left == 0U)
+        {
+            /* Last frame: RenderFrame() has just handed the strip back, and it
+             * has to come back lit. The reference does not ease out either --
+             * brightness_add() writes V_raw directly right after
+             * acknowledge() returns -- and the mood overlay aside, the V chase
+             * would need seconds to walk back up from black. */
+            SnapAll();
+        }
+    }
+    else if (boot_frames < CIRNO_BOOT_FRAMES)
     {
         ++boot_frames;
     }
@@ -1367,6 +1580,11 @@ static void AdvanceFrame(void)
 void LED_Animation_Init(void)
 {
     uint8_t i;
+
+    /* Also in the diagnostic build: the backlight is the board's only
+     * acknowledgement channel and acknowledge() must not be able to leave it
+     * floating just because the survey mode skipped the animation state. */
+    Backlight_Init();
 
 #ifdef CIRNO_LED_DIAG
     WS2812_Clear();
@@ -1386,6 +1604,9 @@ void LED_Animation_Init(void)
     random_state = 0xA57BU;
     pattern_mode = CIRNO_BOOT_PATTERN;
     brightness = CIRNO_BOOT_BRIGHTNESS;
+    fury_gauge = 0U;
+    fury_active = 0U;
+    ack_frames_left = 0U;
     boot_frames = 0U;
     decay_phase = 0U;
     flare_phase = 0U;
@@ -1484,7 +1705,10 @@ void LED_Animation_SetBrightness(uint8_t level)
         }
         /* The reference changes brightness with easing deliberately ignored
          * ("イージングを無視してすぐに明るさを変更する") and plays an
-         * acknowledge() afterwards. */
+         * acknowledge() afterwards. The acknowledge is not played here: on this
+         * board it belongs to the skirt touch, which cannot both change the
+         * level and confirm itself, and a level change is already plainly
+         * visible on the strip, which is what the acknowledge was confirming. */
         snap_pending[i] = 1U;
     }
 }
@@ -1493,6 +1717,32 @@ void LED_Animation_AddBrightness(void)
 {
     /* The reference's brightness_add() cycle, which its head touch drives. */
     LED_Animation_SetBrightness((uint8_t)((brightness + 1U) & 3U));
+}
+
+void LED_Animation_SetAngry(uint8_t angry)
+{
+    /* The reference's angry(bool), which only raises or clears a flag; the
+     * gauge itself walks in LedUpdate() so the ramp is tied to the frame
+     * clock. Setting the flag again while it is already up is a no-op, which
+     * is why the chest can be a plain level input. */
+    fury_active = (angry != 0U) ? 1U : 0U;
+}
+
+uint8_t LED_Animation_Angry(void)
+{
+    return fury_active;
+}
+
+void LED_Animation_Acknowledge(void)
+{
+    /* Non-blocking stand-in for MoePCB::acknowledge(). The reference blocks for
+     * 60 ms; this only arms the frame counter, and RenderFrame()/AdvanceFrame()
+     * do the rest one frame at a time.
+     *
+     * Calling it again mid-sequence restarts the blink, which is what the
+     * reference's blocking version does too -- a second call would spin the
+     * full 60 ms from its own start. */
+    ack_frames_left = CIRNO_ACK_FRAMES + 1U;
 }
 
 void LED_Activity_Talk(void)
@@ -1517,6 +1767,17 @@ void LED_Activity_Event(void)
      * or reset a session. Jumps straight to the release stage rather than
      * making the user wait through the charge. */
     activity_gauge = CIRNO_ACTIVITY_GAUGE_MAX;
+}
+
+uint32_t LED_Animation_Millis(void)
+{
+    /* The 1 kHz SysTick poll that already paces the frames, handed out so
+     * other services in the cooperative main loop can pace themselves off the
+     * same clock. It exists so the touch input does not have to open a second
+     * timer: STK_CTLR's STRE bit has to stay exactly as LED_TickStart() left
+     * it, and a second timebase is the one thing that would tempt anyone to
+     * touch it. */
+    return LED_Millis();
 }
 
 void LED_Animation_Service(void)

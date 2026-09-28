@@ -36,9 +36,9 @@ CPPFLAGS := -DCH32V20x_D8W -I. -I$(DAP_DIR) -I$(CMSIS_DIR) -I$(DEBUG) -I$(SRC)/P
 CFLAGS := -march=rv32imac -mabi=ilp32 -std=gnu99 -Os -g3 -ffreestanding -fno-common -ffunction-sections -fdata-sections -Wall -Wextra -Werror
 DAP_CFLAGS := $(filter-out -Werror,$(CFLAGS)) -Wno-unused-parameter -Wno-attributes
 LDFLAGS := -march=rv32imac -mabi=ilp32 -nostdlib -TLink.ld -Wl,--gc-sections,-Map=$(TARGET).map
-SOURCES := main.c $(DAP_DIR)/led_animation.c $(DAP_DIR)/ws2812.c $(EXAMPLE)/system_ch32v20x.c $(SRC)/Peripheral/src/ch32v20x_gpio.c $(SRC)/Peripheral/src/ch32v20x_rcc.c
+SOURCES := main.c $(DAP_DIR)/led_animation.c $(DAP_DIR)/backlight.c $(DAP_DIR)/ws2812.c $(EXAMPLE)/system_ch32v20x.c $(SRC)/Peripheral/src/ch32v20x_gpio.c $(SRC)/Peripheral/src/ch32v20x_rcc.c
 STARTUP := $(SRC)/Startup/startup_ch32v20x_D8W.S
-HEADERS := ch32v20x_conf.h $(DAP_DIR)/led_animation.h $(wildcard $(SRC)/Peripheral/inc/*.h $(SRC)/Core/*.h $(EXAMPLE)/*.h)
+HEADERS := ch32v20x_conf.h $(DAP_DIR)/led_animation.h $(DAP_DIR)/backlight.h $(wildcard $(SRC)/Peripheral/inc/*.h $(SRC)/Core/*.h $(EXAMPLE)/*.h)
 
 DAP_SOURCES := $(DAP_DIR)/daplink_main.c \
                $(DAP_DIR)/usb_hid_dap.c \
@@ -276,6 +276,8 @@ endif
 USB_DAP_NATIVE_RUNTIME_SOURCES := $(DAP_DIR)/usb_dap_native_runtime_main.c \
                                    $(DAP_DIR)/usb_dap_native_runtime.c \
                                    $(DAP_DIR)/led_animation.c \
+                                   $(DAP_DIR)/touch_input.c \
+                                   $(DAP_DIR)/backlight.c \
                                    $(DAP_DIR)/ws2812.c \
                                   $(DAP_DIR)/usb_hid_probe_device.c \
                                   $(DAP_DIR)/usb_hid_probe_desc.c \
@@ -287,9 +289,12 @@ USB_DAP_NATIVE_RUNTIME_SOURCES := $(DAP_DIR)/usb_dap_native_runtime_main.c \
                                   $(EXAMPLE)/system_ch32v20x.c \
                                   $(SRC)/Peripheral/src/ch32v20x_gpio.c \
                                   $(SRC)/Peripheral/src/ch32v20x_rcc.c \
+                                   $(SRC)/Peripheral/src/ch32v20x_adc.c \
                                    $(SRC)/Peripheral/src/ch32v20x_misc.c
 
 USB_DAP_NATIVE_RUNTIME_HEADERS := $(DAP_DIR)/led_animation.h \
+                                  $(DAP_DIR)/touch_input.h \
+                                  $(DAP_DIR)/backlight.h \
                                   $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) \
                                   $(wildcard $(CMSIS_DIR)/*.h)
 
@@ -500,6 +505,68 @@ $(SWD_SELFTEST_NETLIST_TARGET).hex: $(SWD_SELFTEST_NETLIST_TARGET).elf
 $(SWD_SELFTEST_NETLIST_TARGET).bin: $(SWD_SELFTEST_NETLIST_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
+# Touch self-test images. No USB, no host, no animation module: the ADC touch
+# driver, the backlight driver and the WS2812 sender, and nothing else that
+# could contend for the strip or the frame clock. The only job is to put the
+# three measured numbers somewhere a person can read them off, so that
+# TOUCH_THRESHOLD can be set from the board instead of guessed.
+#   touch-selftest           the live view: the largest delta across the three
+#                            pads, as a 12-bit bar (see firmware/tools/
+#                            TOUCH_SELFTEST.md)
+#   touch-selftest-baseline  a frozen per-pad sweep of the power-up baselines,
+#                            one second per pad. Same source, one -D, so the
+#                            two images cannot disagree about how a reading is
+#                            turned into a number.
+TOUCH_SELFTEST_TARGET := $(BUILD)/cirno_touch_selftest
+TOUCH_SELFTEST_BASELINE_TARGET := $(BUILD)/cirno_touch_selftest_baseline
+
+.PHONY: touch-selftest touch-selftest-baseline
+touch-selftest: $(TOUCH_SELFTEST_TARGET).hex $(TOUCH_SELFTEST_TARGET).bin
+
+touch-selftest-baseline: $(TOUCH_SELFTEST_BASELINE_TARGET).hex $(TOUCH_SELFTEST_BASELINE_TARGET).bin
+
+# led_animation.c is deliberately absent. Its WS2812_Show() is the one
+# sanctioned send point and its frame clock is the one sanctioned timebase;
+# linking either would put a second writer on the colour buffer, which is
+# exactly what this image has to avoid while it is displaying a number.
+# touch_input.c pulls in the LED actions through Touch_Input_Service(), which
+# the image never calls -- it uses Touch_Input_Poll() instead -- and
+# --gc-sections drops the rest.
+TOUCH_SELFTEST_SOURCES := $(DAP_DIR)/touch_selftest_main.c \
+                          $(DAP_DIR)/touch_input.c \
+                          $(DAP_DIR)/backlight.c \
+                          $(DAP_DIR)/ws2812.c \
+                          $(DAP_DIR)/dap_util.c \
+                          $(EXAMPLE)/system_ch32v20x.c \
+                          $(SRC)/Peripheral/src/ch32v20x_gpio.c \
+                          $(SRC)/Peripheral/src/ch32v20x_rcc.c \
+                          $(SRC)/Peripheral/src/ch32v20x_adc.c \
+                          $(SRC)/Peripheral/src/ch32v20x_misc.c
+
+TOUCH_SELFTEST_HEADERS := $(DAP_DIR)/touch_input.h \
+                          $(DAP_DIR)/backlight.h \
+                          $(DAP_DIR)/ws2812.h
+
+$(TOUCH_SELFTEST_TARGET).elf: $(TOUCH_SELFTEST_SOURCES) $(STARTUP) $(TOUCH_SELFTEST_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(TOUCH_SELFTEST_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(TOUCH_SELFTEST_TARGET).map -o $@
+	$(SIZE) $@
+
+$(TOUCH_SELFTEST_TARGET).hex: $(TOUCH_SELFTEST_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(TOUCH_SELFTEST_TARGET).bin: $(TOUCH_SELFTEST_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
+$(TOUCH_SELFTEST_BASELINE_TARGET).elf: $(TOUCH_SELFTEST_SOURCES) $(STARTUP) $(TOUCH_SELFTEST_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DTOUCH_SELFTEST_FROZEN_BASELINE $(TOUCH_SELFTEST_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(TOUCH_SELFTEST_BASELINE_TARGET).map -o $@
+	$(SIZE) $@
+
+$(TOUCH_SELFTEST_BASELINE_TARGET).hex: $(TOUCH_SELFTEST_BASELINE_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(TOUCH_SELFTEST_BASELINE_TARGET).bin: $(TOUCH_SELFTEST_BASELINE_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
 check: check-sdk
 	$(CC) $(CPPFLAGS) $(CFLAGS) -fsyntax-only $(SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -fsyntax-only $(DAP_SOURCES)
@@ -507,3 +574,5 @@ check: check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -fsyntax-only $(USB_DAP_NATIVE_RUNTIME_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(SWD_SELFTEST_CLOCK_DEFS) -fsyntax-only $(SWD_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(SWD_SELFTEST_CLOCK_DEFS) -DSWD_PINS_CIRNO -fsyntax-only $(SWD_SELFTEST_SOURCES)
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -fsyntax-only $(TOUCH_SELFTEST_SOURCES)
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DTOUCH_SELFTEST_FROZEN_BASELINE -fsyntax-only $(TOUCH_SELFTEST_SOURCES)

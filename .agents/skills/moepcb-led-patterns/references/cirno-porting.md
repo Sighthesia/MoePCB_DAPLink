@@ -22,7 +22,8 @@
 | 数据输出 | **PA2 单路** | 网表标 PA13/U2.48，与实物不符，以实测为准 |
 | 帧节拍 | `CIRNO_FRAME_MS = 10`（100Hz） | `led_animation.c` |
 | 颜色格式 | GRB / 800kHz | `ws2812.c` |
-| 触摸输入 | `PC2`(饰品) `PC3`(裙) `PC4`(胸) `PC5`(头) — **当前未初始化、未读取、未响应** | AGENTS.md |
+| 触摸输入 | **PA4**(裙/AIN4) **PC4**(胸/AIN14) **PC5**(头/AIN15)，各串 1kΩ 接裸铜箔 | `firmware/dap/touch_input.c` |
+| 背光 | PA6 单色 LED，`acknowledge()` 闪它 | `firmware/dap/backlight.c` |
 | 无 IR | — | 本板无红外 |
 | 无 CPU 温度传感器 | CH32V208 无内置温感 | — |
 
@@ -40,7 +41,7 @@
 | 20ms 节拍 + 协作式主循环 | ✅ SysTick + `STRE`（`led_animation.c:75`） |
 | 单一 render 函数 + 单一 advance 函数 | ✅ `RenderFrame()` / `AdvanceFrame()` |
 | **两层值 + `update()` 追従** | ✅ `cmd_hue/cmd_sat/cmd_val` → `raw_*` → `LedUpdate()`（H 硬切、S 每帧 1/10、V 每帧 1/30、暗端 ±0.5） |
-| **情绪 morph 钩子位置** | ✅ `LedUpdate()` 内的标注块，暂不驱动（本板无触摸/IR） |
+| **情绪 morph 钩子位置** | ✅ `LedUpdate()` 内的标注块 + `MorphHue()`，`angry` 已接真实触摸 |
 | 样式可直写实际值实现瞬亮 | ✅ `LedSnap()` + `snap_pending[]`，所有闪烁/走查均瞬亮 |
 | 低亮度基底 + 稀疏高光（`icy` 语义） | ✅ `CIRNO_ICY_*` + `AdvanceIcyMode()` / `RenderIcyMode()`（`LED_PATTERNICY`） |
 | `icy` 子模式 B（阶梯感 + 保持上次） | ✅ `LED_PATTERNICY_STEPPED`：1/50 概率、区间随机亮度、**不衰减**（冻结即数字感） |
@@ -67,7 +68,7 @@
 | `LED_PATTERN_RIPPLE` (4) | V 3~60 | 无（Reimu 分支自创） | 一道亮带沿链走过，每 6 次事件逐颗走查 |
 | `LED_PATTERN_STAR` (5) | 底色 0，闪点 10~165 | 0005 `twinklestar(A)` | 灯带真正全黑，只有零星一点闪一下 |
 
-摸裙切模式的钩子是 `LED_Animation_NextPattern()`；本板 `PC3` 未接线，所以目前没有调用者。
+摸裙切模式的钩子是 `LED_Animation_NextPattern()`，由 `touch_input.c` 的裙触摸上升沿调用。
 
 ---
 
@@ -126,14 +127,33 @@
 参考的 `map(0,255 -> 0,360)` 在 position=255 时会算出 360°，本板显式折回 0
 （参考靠像素库把 360 当红色，语义上等价，但不该依赖下游兜底）。
 
-### 2. 全局 morph 覆盖层 — 性价比最高，**钩子已就位**
+### 2. ~~全局 morph 覆盖层~~ — **已完成（只有 `angry`）**
 
-`LedUpdate()` 里已留出标注好的插入点：把 `cmd_hue[i]` 沿较短方向 morph 向目标色相，
-并把 `cmd_sat[i]` / `cmd_val[i]` 抬到不低于 gauge，再交给下面的追従。
-**不需要改任何样式代码**——这正是两层值结构的意义。
+`LedUpdate()` 里标注的插入点已填：`MorphHue()` 把 `cmd_hue` 沿较短弧 morph 向 353°
+（参考的 `morph()` 就是一条最短弧规则，复用 `HueBlend()` 即可），并把 `cmd_sat` /
+`cmd_val` 抬到不低于 gauge。**只写 `cmd_*`**，追従层照旧接手，所以没有任何样式代码
+被动过——这正是两层值结构的意义。
 
-本板尚无触摸输入，可先用 DAP 活动状态做钩子（例如"SWD 正在忙" → 琥珀色脉动）。
-`HueBlend()` 已实现较短方向插值，可直接复用。
+`fury_active`（参考的 `angly_flag`）由 `LED_Animation_SetAngry()` 置位/清除，
+`touch_input.c` 的胸触摸是**电平**输入，按住就一直是怒的。gauge 在 `LedUpdate()`
+尾部步进（和参考在 `update()` 尾部一样，在送显之后），因此爬升速度挂在帧钟上，
+和触摸服务周期无关。
+
+一处**有意的偏离**：参考用 `max()` 直接抬 `S_raw` / `V_raw`，本板抬 `cmd_sat` /
+`cmd_val`。抬 `raw_*` 会绕过追従，破坏两层值模型，也会把 gauge 自己的缓动一起抢走。
+后果是 anger 爬升是渐变而不是瞬变，这是对的。
+
+一处**有意的偏离**：大步长按 100 Hz 折半（`+6`→`+3`，`-12`→`-6`），保底 `±1` 不折半
+（折半就是 0，gauge 会卡死）。净效果每帧 `+4` / `-7`，即约 0.64 s 变怒、0.36 s 收，
+参考是 0.85 s / 0.39 s。涨落比参考快一点，因为折不了半的保底步现在频率翻倍。
+
+`cold/heat/drunk` 留了常量位但未接输入。`pulsation` 刻意不做：它在参考里是库内部量，
+本板没有对应物，硬加会牵扯已经调定好的活动指示观感。
+
+情绪层与 `acknowledge()` 有一个交叉点必须留意：overlay 会把 `cmd_val` 抬到 gauge，
+若不挡住，按住胸的同时点裙，acknowledge 的全灭会立刻被重新点亮。因此
+`LedUpdate()` 的 overlay 条件里带了 `ack_frames_left == 0`——参考没有这个冲突，
+它的 `acknowledge()` 把定时器中断屏蔽了，`update()` 根本不跑。
 
 ### 3. ~~Master Spark 三段式~~ — **已完成，接了真实 DAP 事件**
 
@@ -326,8 +346,9 @@
 | 样式直写实际值（瞬亮） | `LedSnap()` + `snap_pending[]` |
 | `brightness` 0~3 | ✅ `brightness` 运行时变量 + 7 张四档表；`LED_Animation_AddBrightness()` 复刻 `brightness_add()`，默认档 1 |
 | `brightness_add()` 的立即生效 | ✅ 换档时置 `snap_pending[]`，不经过缓变（参考："イージングを無視して"） |
-| `acknowledge()` | **缺**（参考的 `brightness_add()` 结尾会调它确认） |
-| `angry/cold/heat` morph | **缺**，但钩子在 `LedUpdate()` 内已标注 |
+| `acknowledge()` | ✅ `LED_Animation_Acknowledge()` + `RenderAcknowledge()`：**非阻塞**状态机，`ack_frames_left` 计数，`AdvanceFrame()` 减、`RenderFrame()` 画，6 帧 = 60 ms；背光走 `backlight.c` 的 PA6 |
+| `angry` morph | ✅ `MorphHue()` + `fury_gauge` / `fury_active`，只写 `cmd_*`；`cold/heat/drunk` 留空 |
+| 触摸上升沿 flag | ✅ `touch_input.c` 的 `touch_pressed[]`，每次服务周期重算，松开才清 |
 | `gauge` 三段式状态机 | ✅ `activity_gauge` + `RenderActivity()`，**覆盖选中图案**，0 时交还 |
 | `masterspark_charge()` | ✅ `ActivityCharge()`：直写实际值（`snap_pending`），线性 ±4/帧 |
 | `masterspark(led, phase, hakkero)` | ✅ `ActivityRelease()`：相位 0..10 沿链铺开 + 逻辑 1 号灯全程 V=255 |
@@ -338,7 +359,39 @@
 | `update()` | `LedUpdate()`（时基 + 钩子 + 追従 + 唯一 `WS2812_Show()`） |
 | `MoePCB_Task()` | `LED_Animation_Service()`（协作式主循环调用） |
 | `begin()` | `LED_Animation_Init()`（调用方需先 `WS2812_Init()`） |
-| `acknowledge()` | **缺** |
+| `acknowledge()` | ✅ `LED_Animation_Acknowledge()`：非阻塞状态机，`ack_frames_left` 计数，`AdvanceFrame()` 减、`RenderFrame()` 画，6 帧 = 60 ms；背光走 `backlight.c` 的 PA6 |
+| 毫秒时基 | ✅ `LED_Animation_Millis()`，把已有的 SysTick 轮询暴露出去，避免开第二个定时器 |
+| 测量只读半边 | ✅ `Touch_Input_Poll()`（采样+判定，不节流不碰灯），`Touch_Input_Service()` = 节流 + Poll + 灯效动作；自检镜像只用前者 |
+| 自检镜像 | ✅ `touch_selftest_main.c`：**不链接 `led_animation.c`**，所以没有第二个颜色缓冲写入者；帧节拍用 `Delay_Us()` 而不是第二个时基（`Delay_Us()` 会重配并关掉 SysTick，挨着动画模块是 bug，这里无害正因它不在） |
+
+### 触摸与确认这两个新模块的坑
+
+- **`TOUCH_THRESHOLD` 是全固件唯一一处必须上机实测才能定的数。** 参考板用
+  `read - offset > 50`（10 位 ADC），本板 12 位；ADCTouch 测的是电容分压比而不是
+  绝对电压，所以按满量程换算成 200（50 × 4096/1024）。**这是从参考板推出来的初值，
+  不是本板的答案。** 焊盘面积、走线长度、手上
+  有汗都会改这个差值。`Touch_Input_Baseline() / Raw() / Delta()` 就是为重新标定
+  留的读数出口，**运行镜像里没有人调用它们**（`--gc-sections` 会直接丢掉），所以另有
+  `touch-selftest` / `touch-selftest-baseline` 两张镜像专门把它们显示在灯带上。
+  完整步骤见 `firmware/tools/TOUCH_SELFTEST.md`——和 SWD 引脚争议同一条规矩：
+  **用实测决定，别靠推理改默认值。**
+- **上电基线只能在 `LED_Animation_Init()` 之后、进主循环之前标一次。** 运行时
+  20 采样 / 20 ms（三路共 120 次阻塞转换，约 0.2 ms，占 1%）；上电 500 采样
+  （三路共 3000 次，约 5 ms），只能在启动时做。
+- **CH32V20x 的 ADC 没有内部地通道**（IN16 是温感、IN17 是内部基准），所以
+  ADCTouch 的"把采样保持电容放到地"那一步用**一个被拉低的 GPIO** 实现（PA1，
+  cirno 网表的单脚网），只在那次转换的几百纳秒里拉低，随即恢复浮空输入——即使
+  网表有偏差也不会把它长期钉在 0 V。结构照 `ADCTouchSensor` 的 STM32 移植
+  （arpruss，MIT，https://github.com/arpruss/adctouchsensor）。
+- **采样时焊盘脚要配成 `GPIO_Mode_AIN` 而不是普通输入**：普通输入会经施密特
+  触发器把焊盘上的电荷放掉，读数被压平。
+- **等 EOC 必须带超时。** 转换不结束就把主循环（连同 USB）永久停死，对一个
+  CMSIS-DAP 探针是最坏的故障，所以 `TOUCH_ADC_TIMEOUT` 到点就返回上一次读数。
+- **确认全灭与情绪层互斥**：overlay 会把 `cmd_val` 抬到 gauge，若不挡住，按住胸的
+  同时点裙，acknowledge 的全灭会立刻被重新点亮。`LedUpdate()` 的 overlay 条件
+  因此带了 `ack_frames_left == 0`——参考没有这个冲突，它的 `acknowledge()` 屏蔽了
+  定时器中断，`update()` 根本不跑。
+- **触摸服务绝不能进中断**：ADC 转换是阻塞的，ISR 里做会卡在 USB 中途丢包。
 
 改完记得构建验证（见 AGENTS.md）：
 
@@ -373,7 +426,13 @@ make -C firmware SDK_DIR=../vendor/ch32v20x \
 - [ ] 随机数消耗步数是否随事件变化？若是，`MixRandom()` 是否还在？
 - [ ] `map(0,255 -> 0,360)` 折出 360 的情形是否显式折回？
 - [ ] 没有在 `ws2812.c` 的发送函数里加新的 CSR 访问？
-- [ ] SysTick 的 `STRE` 还在？
+- [ ] SysTick 的 `STRE` 还在？没有为别的服务新开定时器（用 `LED_Animation_Millis()`）？
+- [ ] 情绪层只写 `cmd_*`？overlay 抬的是 `cmd_sat`/`cmd_val` 而不是 `raw_*`？
+- [ ] 确认序列非阻塞？`acknowledge()` 不含任何 `delay` / 忙等？
+- [ ] 触摸服务在主循环里，不在中断里？运行时采样数是 20 而不是 500？
+- [ ] 上电基线在进主循环之前标完，且标定时没有人压在焊盘上？
+- [ ] 改了任何与触摸/阈值/背光极性有关的东西，烧过 `touch-selftest` 实测了吗？
+      （这三个数都推不出来，见 `firmware/tools/TOUCH_SELFTEST.md`）
 - [ ] 改动没有破坏 6 个 `PATTERN=` 模式、4 个 `BRIGHTNESS=` 档和 `-DCIRNO_LED_DIAG` 的**整链**构建？
       （`make check` 只验默认配置，务必每个 `PATTERN=n` 各编一次——`-fsyntax-only`
       不会报 unused-function，必须真链接才能发现某个模式下的死代码）
