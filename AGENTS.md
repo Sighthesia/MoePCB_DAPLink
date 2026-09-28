@@ -189,6 +189,30 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> BRIGHTNESS=3 
 `DAP_config.h` 里 SWDIO 的方向切换必须按引脚号选 `CFGLR`/`CFGHR`：0-7 在 `CFGLR`，
 8-15 在 `CFGHR`。PB15 走错寄存器的话引脚会一直停在输入模式。
 
+## SWD 引脚已实测确认
+
+2026-09-28 用逻辑分析仪在 H1.7/H1.9 上实测，**PB13/PB15 这一对是对的**：
+
+- 固件把两根线设成任意静态电平，焊盘侧逐位跟随（0↔1），零跳变；
+- 主机发 SWD 时 H1.7 出现干净方波，周期稳定；
+- 真实 DAP 事务下 H1.9 每 110 个时钟一个低脉冲，周期零抖动。
+
+110 正好是一次事务的长度（64 线复位 + 8 请求 + 1 周转 + 3 应答 + 34 退避）。
+所以 `DAP_config.h` 的默认值应当改成 `SWD_PINS_CIRNO` 语义（PB13/PB15）；
+保留 PA5/PA7 只是为了还能和 `reimu` 分支对比。
+
+测量手段（复现用）：
+
+```bash
+# 静态电平：驱高才是唯一无歧义的证据，仪器内部下拉造不出 1
+python3 firmware/tools/dap_probe.py --drive 1,1 --hold 10
+# 持续真实事务：CH0 看时钟，CH1 看数据
+python3 firmware/tools/dap_probe.py --idcode-loop 5 --clock 100000
+```
+
+`DELAY_SLOW_CYCLES` 已按实测标定为 10（厂商默认 3 是 ARM 寄存器计数器的成本，
+这里是内存里的 volatile，每次迭代约 18 周期）。改之前请求 1 MHz 实际只有 286 kHz。
+
 ## 诊断边界
 
 - SWD 目标访问的有效 ACK 是 `0b001`；`0b111` 是无效/无目标响应，不能当作 IDCODE 成功。
