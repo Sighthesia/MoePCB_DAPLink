@@ -69,6 +69,11 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> touch-selftes
 make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> PATTERN=2 all usb-dap-native-runtime
 ```
 
+`SWDPINS=cirno` 把运行镜像的 SWD 引脚对切到 PB13/PB15（网表那一对），产物文件名会带
+`_cirno` 后缀。这是**不用逻辑分析仪就能定论**的办法：烧进去之后板子就是一个真正的
+DAPLink，`python3 firmware/tools/dap_probe.py --swd` 能直接读目标 IDCODE。
+读到 `0b001` + 合法 IDCODE = SWD 通路本来就是通的；超时或 `0b111` = 那一路真的不通。
+
 | `PATTERN` | 模式 | 观感 |
 |---|---|---|
 | 0 | `LED_PATTERNICY` | 幽蓝微光，偶尔一颗亮起缓缓褪去（默认） |

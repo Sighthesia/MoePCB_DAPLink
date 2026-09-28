@@ -14,7 +14,8 @@ DAP_TARGET := $(BUILD)/cirno_dap
 USB_HID_PROBE_TARGET := $(BUILD)/cirno_usb_hid_probe
 USB_DAP_ISOLATION_TARGET := $(BUILD)/cirno_usb_dap_isolation
 USB_DAP_NATIVE_TARGET := $(BUILD)/cirno_usb_dap_native
-USB_DAP_NATIVE_RUNTIME_TARGET := $(BUILD)/cirno_usb_dap_native_runtime
+# USB_DAP_NATIVE_RUNTIME_TARGET is defined further down, next to SWDPINS,
+# because its name carries the SWD pin pair and so cannot be decided up here.
 USB_DAP_DEBUG_A_TARGET := $(BUILD)/cirno_usb_dap_debug_a
 USB_DAP_DEBUG_B_TARGET := $(BUILD)/cirno_usb_dap_debug_b
 USB_DAP_DEBUG_C_TARGET := $(BUILD)/cirno_usb_dap_debug_c
@@ -30,6 +31,30 @@ USB_DAP_DEBUG_L_TARGET := $(BUILD)/cirno_usb_dap_debug_l
 USB_DAP_DEBUG_N_TARGET := $(BUILD)/cirno_usb_dap_debug_n
 SWD_SELFTEST_TARGET := $(BUILD)/cirno_swd_selftest
 SWD_SELFTEST_NETLIST_TARGET := $(BUILD)/cirno_swd_selftest_netlist
+
+# Which MCU pins carry SWD on this board. See the "SWD 引脚争议" section of
+# AGENTS.md: the cirno netlist routes R10/R12 from PB13/PB15 while every image
+# built so far has used PA5/PA7, and the two netlists disagree. The default stays
+# PA5/PA7 so nothing existing changes; SWDPINS=cirno moves the runtime image onto
+# the pair the netlist claims, which is what turns dap_probe.py --swd into a
+# decisive test that needs no logic analyzer.
+SWDPINS ?= pa
+ifeq ($(SWDPINS),pa)
+SWDPIN_DEFS :=
+SWDPIN_SUFFIX :=
+else ifeq ($(SWDPINS),cirno)
+SWDPIN_DEFS := -DSWD_PINS_CIRNO
+SWDPIN_SUFFIX := _cirno
+else
+$(error SWDPINS must be pa or cirno -- got '$(SWDPINS)')
+endif
+
+# The pin pair goes into the file name on purpose. Nothing in make's dependency
+# graph notices a changed SWDPINS, so a single shared output name would go on
+# serving whichever pair was built first, and flashing the wrong one looks
+# exactly like "the SWD path is dead". The name has to say what is inside.
+USB_DAP_NATIVE_RUNTIME_TARGET := $(BUILD)/cirno_usb_dap_native_runtime$(SWDPIN_SUFFIX)
+
 DAP_DIR := dap
 CMSIS_DIR := cmsis_dap
 CPPFLAGS := -DCH32V20x_D8W -I. -I$(DAP_DIR) -I$(CMSIS_DIR) -I$(DEBUG) -I$(SRC)/Peripheral/inc -I$(SRC)/Core -I$(EXAMPLE)
@@ -273,6 +298,7 @@ else
 $(error PATTERN must be 0, 1, 2, 3, 4 or 5 -- got '$(PATTERN)')
 endif
 
+
 USB_DAP_NATIVE_RUNTIME_SOURCES := $(DAP_DIR)/usb_dap_native_runtime_main.c \
                                    $(DAP_DIR)/usb_dap_native_runtime.c \
                                    $(DAP_DIR)/led_animation.c \
@@ -299,7 +325,7 @@ USB_DAP_NATIVE_RUNTIME_HEADERS := $(DAP_DIR)/led_animation.h \
                                   $(wildcard $(CMSIS_DIR)/*.h)
 
 $(USB_DAP_NATIVE_RUNTIME_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
-	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_NATIVE_RUNTIME_TARGET).map -o $@
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_NATIVE_RUNTIME_TARGET).map -o $@
 	$(SIZE) $@
 
 $(USB_DAP_NATIVE_RUNTIME_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_TARGET).elf
