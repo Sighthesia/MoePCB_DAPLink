@@ -304,11 +304,56 @@ def run_transfer_loop(dap, seconds, clock_hz):
     print(f"  共 {rounds} 轮事务，应答分布：{summary}")
 
 
+def run_swdio_level(dap, clocks=64):
+    """读 SWDIO 在"输入+本机内部上拉"下的电平，判断线上有没有东西在拉低它。
+
+    这是判"H1 到目标那段线到底通没通"唯一靠得住的办法。理由：
+    - 静态电平和空闲电平都没用。CH1 浮空时读数是 0，和被驱低一样；而一个
+      接上但空闲的目标，它的 SWDIO 是无上下拉的输入，对节点电压几乎没有贡献，
+      所以"接上"和"没接"测出来完全相同（实测 0.9978 / 115 次每毫秒，两种接法一样）。
+    - 但 DAP_SWD_Sequence 带 DIN 时，固件会把 DIO 切成输入并打开内部上拉再采样。
+      此时本机 40k 上拉在场：线上什么都没接就只有分析器自己的偏置在拉，读回全 1；
+      如果目标（或任何东西）把线拉低，就会读回 0。
+
+    所以 0xFF = 线上没有东西在拉低它；0x00 = 有东西在拉低它（目标真的接上了并驱动，
+    或者这根线短到地）；中间值 = 分压悬空。
+    """
+    print(f"\n== SWDIO 输入上拉下的电平（{clocks} 个时钟采样）==")
+    dap.cmd([0x02, 0x01])
+    r = dap.cmd([0x11] + list((100000).to_bytes(4, "little")))
+    if r is None or len(r) < 2 or r[1] != 0x00:
+        print(f"  DAP_SWJ_Clock 失败 -> {r.hex() if r else '超时'}")
+        return None
+    dap.cmd([0x13, 0x00])
+    # 0x1D=ID_DAP_SWD_Sequence, 1 个序列, info = 0x80(DIN) | clocks
+    info = 0x80 | (clocks & 0x3F)
+    r = dap.cmd([0x1D, 0x01, info])
+    dap.cmd([0x03])
+    if r is None or len(r) < 2:
+        print("  采样超时")
+        return None
+    data = r[2:2 + ((clocks + 7) // 8)]
+    if not data:
+        print("  响应里没有采样数据")
+        return None
+    value = data[0]
+    if value == 0xFF:
+        verdict = "线上没有东西拉低它：这一段没接到目标，或目标完全没电"
+    elif value == 0x00:
+        verdict = "有东西把这根线拉低了：目标真的接上并驱动，或者这根线短到地"
+    else:
+        verdict = "悬空分压：既没被拉高也没被拉低，检查接线和共地"
+    print(f"  采样值 0x{value:02x}   {verdict}")
+    return value
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--swd", action="store_true", help="额外做 SWD 线序自检")
     ap.add_argument("--idcode", action="store_true",
                     help="读目标 DP IDCODE（判决步：线序自检接空气也会过）")
+    ap.add_argument("--swdio-level", action="store_true",
+                    help="读 SWDIO 在输入上拉下的电平，判断线上有没有东西拉低它")
     ap.add_argument("--idcode-loop", type=float, metavar="秒",
                     help="反复读 IDCODE，灌真实 SWD 流量（DIO 上有数据）")
     ap.add_argument("--burst", type=float, metavar="秒",
@@ -330,6 +375,9 @@ def main():
     print(f"hidraw 节点: {path}\n")
     dap = DapLink(path)
     try:
+        if args.swdio_level:
+            run_swdio_level(dap)
+            return
         if args.idcode_loop:
             run_transfer_loop(dap, args.idcode_loop, args.clock)
             return
