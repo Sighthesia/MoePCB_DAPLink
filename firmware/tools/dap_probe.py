@@ -168,8 +168,17 @@ def run_idcode(dap, clock_hz=1000000):
     dap.cmd([0x13, 0x00])                         # DAP_SWD_Configure(周转=1, 无数据相位)
     dap.cmd([0x12, 0x40] + [0xFF] * 8)            # 线复位 64 个全 1 时钟
 
-    # 0x05=ID_DAP_Transfer, 0x00=DAP index, 0x01=一次传输, 0x0E=DP 读 A[3:2]=11
-    r = dap.cmd([0x05, 0x00, 0x01, 0x0E])
+    # DAP_Transfer：count 是"实际传输次数 - 1"，所以 0x01 = 两次传输，
+    # 必须给两个请求字节。之前这里写的是 count=0x01 却只给一个 0x0E，
+    # 探针会把填充的 0x00 当成第二个请求字节发到线上。
+    #
+    # 读 DP IDR 本来就必须走 posted read：第一次传输拿到的是上一轮 RDBUFF，
+    # 第二次才拿到真正的 IDR。所以要 0x0C（DP 读 SELECT）再 0x0E（DP 读 IDR）。
+    #
+    # 判据是 2026-09-29 得到的：同一块探针、同一根线、同一目标，pyocd 驱动时
+    # 拿到的是 FAULT ACK (0b100)，说明目标**认出了帧**、SWD 通路是通的；
+    # 而这条命令拿到的是 0b111（目标根本没认出帧）。差别只在命令格式。
+    r = dap.cmd([0x05, 0x00, 0x01, 0x0C, 0x0E])
     dap.cmd([0x03])                               # DAP_Disconnect
     if r is None:
         print("  DP IDCODE 读 -> 超时无响应")
@@ -189,6 +198,8 @@ def run_idcode(dap, clock_hz=1000000):
             print("        查目标供电、SWDIO 到目标那一段、目标是否进调试状态。")
         else:
             print(f"  结论：ACK 0b{ack:03b} 不是有效应答，有效的只有 0b001。")
+            print("        0b100 (FAULT) 说明目标**认出了请求帧**但这次访问失败，")
+            print("        和 0b111（根本没认出帧）是两回事，排查方向完全不同。")
         return None
 
     idcode = int.from_bytes(r[3:7], "little") if len(r) >= 7 else 0
@@ -292,7 +303,10 @@ def run_transfer_loop(dap, seconds, clock_hz):
     try:
         while time.monotonic() < deadline:
             dap.cmd([0x12, 0x40] + [0xFF] * 8)        # 线复位 64 个全 1
-            r = dap.cmd([0x05, 0x00, 0x01, 0x0E])      # 读 DP IDCODE
+            # 读 DP IDCODE 必须走 posted read：count=0x01 是两次传输，
+            # 依次读 0x0C(SELECT) 和 0x0E(IDR)，第二次才拿到真正的值。
+            # 写成 count=0x01 只配一个请求字节是错的，见 run_idcode() 里的说明。
+            r = dap.cmd([0x05, 0x00, 0x01, 0x0C, 0x0E])
             if r is not None and len(r) >= 3:
                 acks[r[2] & 0x07] = acks.get(r[2] & 0x07, 0) + 1
             rounds += 1
