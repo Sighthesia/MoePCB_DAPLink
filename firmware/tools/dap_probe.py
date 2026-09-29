@@ -168,29 +168,35 @@ def run_idcode(dap, clock_hz=1000000):
     dap.cmd([0x13, 0x00])                         # DAP_SWD_Configure(周转=1, 无数据相位)
     dap.cmd([0x12, 0x40] + [0xFF] * 8)            # 线复位 64 个全 1 时钟
 
-    # DAP_Transfer：count 是"实际传输次数 - 1"，所以 0x01 = 两次传输，
-    # 必须给两个请求字节。之前这里写的是 count=0x01 却只给一个 0x0E，
-    # 探针会把填充的 0x00 当成第二个请求字节发到线上。
+    # DAP_Transfer 的 Transfer Count 在本实现里是**字面次数**，不是"次数-1"：
+    # DAP.c 里是 while (request_count != 0) { request_count--; ... }，
+    # 所以 0x00 = 零次传输（一次 SWD 都不发生），0x01 = 一次，0x02 = 两次。
+    # 这点由反汇编确认：packet[2] 装进 s3，0x2f02 的 bnez s3 直接跳过整个循环，
+    # 于是 response_value 停在 li a0,0 的初值上——报出来是 0x00，
+    # 那不是线上读数，是固件常量。
     #
-    # 读 DP IDR 本来就必须走 posted read：第一次传输拿到的是上一轮 RDBUFF，
-    # 第二次才拿到真正的 IDR。所以要 0x0C（DP 读 SELECT）再 0x0E（DP 读 IDR）。
+    # 读 DPIDR 必须做 posted read（ADiv5 的 DP 读是投递式的）：
+    # 第一次传输拿回上一轮留在 RDBUFF 里的值，第二次才拿到真正的 DPIDR。
+    # 请求字节 = APnDP0 | RnW1 | A2A3=11 = 0x0E（DAP.h:152-155, 205-210）。
     #
-    # 判据是 2026-09-29 得到的：同一块探针、同一根线、同一目标，pyocd 驱动时
-    # 拿到的是 FAULT ACK (0b100)，说明目标**认出了帧**、SWD 通路是通的；
-    # 而这条命令拿到的是 0b111（目标根本没认出帧）。差别只在命令格式。
-    r = dap.cmd([0x05, 0x00, 0x01, 0x0C, 0x0E])
+    # 注意 0x0C 只能读不能写：RnW 位是 0，写它是往只读的 DPIDR 里写。
+    r = dap.cmd([0x05, 0x00, 0x02, 0x0E, 0x0E])
     dap.cmd([0x03])                               # DAP_Disconnect
     if r is None:
         print("  DP IDCODE 读 -> 超时无响应")
         print("  结论：探针在 USB 上活着，但 SWD 传输没有回包。")
         return None
+    # 应答 = <回显0x05><完成传输数><ACK0><数据0><ACK1><数据1>...
+    # 注意没有报告号：hidraw 读回来就是 DAP 应答本身。
+    # 真正的 IDCODE 在**最后一个** ACK 后面。
     if len(r) < 3 or r[0] != 0x05:
         print(f"  DP IDCODE 读 -> 响应异常: {r.hex()}")
         return None
-
-    ack = r[2] & 0x07
-    print(f"  原始响应      -> {r[:7].hex()}   ACK=0b{ack:03b}"
-          f" 传输状态=0b{r[1]:02b}")
+    count = r[1]
+    acks = [r[2 + i * 4] & 7 for i in range(count + 1)] if len(r) > 2 else []
+    ack = acks[-1] if acks else -1
+    print(f"  原始响应      -> {r[:15].hex()}   ACK=0b{ack:03b}"
+          f" 完成传输数={count} 各次ACK={[f'0b{a:03b}' for a in acks]}")
     if ack != ACK_OK:
         if ack == ACK_NO_TARGET:
             print("  结论：SWDIO 上有上拉，但没有任何调试口应答。")
@@ -202,7 +208,8 @@ def run_idcode(dap, clock_hz=1000000):
             print("        和 0b111（根本没认出帧）是两回事，排查方向完全不同。")
         return None
 
-    idcode = int.from_bytes(r[3:7], "little") if len(r) >= 7 else 0
+    off = 2 + (len(acks) - 1) * 4 + 1
+    idcode = int.from_bytes(r[off:off + 4], "little") if len(r) >= off + 4 else 0
     core = KNOWN_CORES.get(idcode)
     sane = idcode not in (0x00000000, 0xFFFFFFFF) and (idcode & 1) == 1
     print(f"  IDCODE        -> 0x{idcode:08x}"
@@ -303,12 +310,16 @@ def run_transfer_loop(dap, seconds, clock_hz):
     try:
         while time.monotonic() < deadline:
             dap.cmd([0x12, 0x40] + [0xFF] * 8)        # 线复位 64 个全 1
-            # 读 DP IDCODE 必须走 posted read：count=0x01 是两次传输，
-            # 依次读 0x0C(SELECT) 和 0x0E(IDR)，第二次才拿到真正的值。
-            # 写成 count=0x01 只配一个请求字节是错的，见 run_idcode() 里的说明。
-            r = dap.cmd([0x05, 0x00, 0x01, 0x0C, 0x0E])
-            if r is not None and len(r) >= 3:
-                acks[r[2] & 0x07] = acks.get(r[2] & 0x07, 0) + 1
+            # posted read：count 是字面次数，0x02 = 两次传输。
+            # 请求字节两个都是 0x0E（读 DPIDR），第二次才拿到真正的值。
+            # 详见 run_idcode() 里的说明。
+            r = dap.cmd([0x05, 0x00, 0x02, 0x0E, 0x0E])
+            if r is not None and len(r) > 2:
+                cnt = r[1]
+                for i in range(min(cnt + 1, 2)):
+                    if len(r) > 2 + i * 4:
+                        a = r[2 + i * 4] & 0x07
+                        acks[a] = acks.get(a, 0) + 1
             rounds += 1
     except KeyboardInterrupt:
         print("\n  已停止。")
