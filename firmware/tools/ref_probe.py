@@ -188,11 +188,15 @@ def read_idcode(d, clk, resets=2):
     return ack, val
 
 
-def read_via_pyocd(clock_list):
-    """优先用 pyocd 读：它懂标准 CMSIS-DAP 的全部细节，不用逆向任何探针。
+def read_via_pyocd(clock_list, serial=None):
+    """用 pyocd 读：它懂标准 CMSIS-DAP 的全部细节，不用逆向任何探针。
 
     Horco 那块（faed:4870）就是标准 v2，接口是厂商类批量端点、协议遵循规范，
     只有 pyocd 能直接驱动。手写封包只对 XRUSB 那种非标探针才必要。
+
+    serial 用唯一 ID 指定探针。**不要用 get_all_connected_probes()[0]** ——
+    枚举顺序不固定，会挑到另一块探针，而两根 SWD 线只接在其中一块上，
+    驱动错的那块等于什么都没发，还很容易被误读成"探针有问题"。
     """
     try:
         from pyocd.core.helpers import ConnectHelper
@@ -200,8 +204,8 @@ def read_via_pyocd(clock_list):
         print("  没装 pyocd")
         return None
     try:
-        session = ConnectHelper.session_with_chosen_probe(return_first=True,
-                                                          target_override='cortex_m')
+        session = ConnectHelper.session_with_chosen_probe(
+            return_first=True, target_override='cortex_m', unique_id=serial)
     except Exception as e:
         print(f"  pyocd 打不开探针: {type(e).__name__}: {e}")
         return None
@@ -256,6 +260,8 @@ def main():
     ap.add_argument("--list", action="store_true", help="列出总线上的 CMSIS-DAP 候选")
     ap.add_argument("--clocks", default="1000000,100000,10000")
     ap.add_argument("--raw", action="store_true", help="不用 pyocd，直接打 DAP 命令")
+    ap.add_argument("--serial", help="pyocd 唯一 ID，用来指定用哪块探针，"
+                                     "如 700414658431(Horco) / 0123456789(本板)")
     args = ap.parse_args()
 
     if args.list:
@@ -280,7 +286,7 @@ def main():
 
     if not args.dev or args.raw:
         print("=== 用 pyocd 读（标准 CMSIS-DAP 探针走这条）===")
-        r = read_via_pyocd(clocks)
+        r = read_via_pyocd(clocks, args.serial)
         if r is not None:
             ok = [v for v in r.values() if v and v != 0xFFFFFFFF]
             print()
