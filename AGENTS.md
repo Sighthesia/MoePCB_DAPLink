@@ -248,29 +248,51 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> BRIGHTNESS=3 
 
 **2026-09-29 结论：目标板和 SWD 接线都没问题，故障在本探针这一侧。**
 
-Horco 参考探针（`faed:4870`，标准 CMSIS-DAP v2）用 pyocd 读同一套线、同一个 F103：
+这条是**同时刻**测出来的，不是拿历史读数对比：Horco（`faed:4870`，标准 CMSIS-DAP v2）
+和本探针同时插在总线上，SWD 线接同一套，Horco 读 F103 立刻得到：
 
 ```
 1000000 Hz  IDCODE=0x1BA01477   厂商位=0x477(ST)  器件位=0xBA01(STM32F1)
  100000 Hz  IDCODE=0x1BA01477
   10000 Hz  IDCODE=0x1BA01477
-连续 40 次：成功 40，失败 0
 ```
 
-本探针在**同一套线、同一朝向上**读同一颗 F103，三个速率全 `0b111`。Horco 能读通同时证明
-**线没有交叉**（交叉的话它也会失败），所以"确认硬件没问题"这一条是成立的。
+同一时刻、同一两根线、同一个目标，本探针 370 次读全部 `05 00 07`（ACK 0b111），
+10 kHz / 100 kHz / 1 MHz、带不带线复位、任意发包节奏都一致。
 **换一块别人做的探针读同一套线，是这套排障里唯一能一刀切开"探针 / 目标"的东西，
-缺了它就只能推理，很容易把固件 bug 和硬件问题互相误判。** 工具见 `firmware/tools/ref_probe.py`。
+缺了它就只能推理，很容易把固件 bug 和硬件问题互相误判。** 工具 `firmware/tools/ref_probe.py`。
+
+### 已经排除的（别再走一遍）
+
+- **SWCLK / SWDIO 接反**：H1 上 7↔9 对调，两种接法都 `0b111`。两种接法里至少有一种是对的，
+  两种都失败说明问题不在对应关系上。
+- **`SWJ_Sequence` 被写坏**：与 ARM CMSIS-DAP / DAPLink 源码**逐字相同**。
+  `DAP_SWJ_Sequence` 本来就一定产生时钟（规范原文 "Sequence generated on SWDIO/TMS
+  **with clock @SWCLK/TCK**"），info 字节 bit1 不是时钟使能。
+- **释放方向没生效**：`PIN_SWDIO_OUT_DISABLE` 的 `BSHR`→CFGHR `0x8` 序列确实在生成代码里。
+  CFG nibble `0x8` = `GPIO_Mode_IPU`（`0x48`）的低四位，写对了。
+- **`clock_delay` 为 0**：`CPU_CLOCK=96000000`、`IO_PORT_WRITE_CYCLES=2`、
+  `DELAY_SLOW_CYCLES=10`，100 kHz 算出 48，实测 105 kHz，延时在生效。
+- **DAP 命令层有缺陷**：pyocd trace 里每条命令的应答首字节都回显正确，
+  `DAP_Transfer` 应答格式 `05 <count> <ACK>` 也是标准的。
+- **USB 应答错位**：9 条命令首字节全对，0 错位。
+
+### 还没排除的
+
+**目标应答的波形从头到尾没被观测过。** 手上唯一能测的仪器是 FX2 8ch，这轮会话掉了 9 次线，
+所以上面"请求字节到了目标引脚"那条只作参考、不作判据。要收尾必须拿到**同一测量点**上
+Horco 的波形：既能逐位比请求，也能第一次看到目标应答长什么样。
 
 - **本探针的 USB 产品字符串必须叫 `CMSIS-DAP`。** 之前是 WCH SDK 默认的 `CH32V20x`，
   pyocd 的 `FindDap` 用 `is_known_device_string(dev.product) || 已知 VID:PID` 挑探针，
   两者都不满足，于是 **pyocd / openocd 等标准 CMSIS-DAP 主机全都认不出本探针**，
   只有自家的 `dap_probe.py` 能用。改 `usb_hid_probe_desc.c` 的 `MyProdInfo`
   （注意首字节长度：`"CMSIS-DAP"` 是 9 字符 → `0x14`，不是 `"CH32V20x"` 的 `0x12`）。
-  验证方式：`pyocd list` 里应该出现本探针。
-- 两块探针对同一目标给出**不同**的 ACK：本探针 `dap_probe.py` 读 IDCODE 是 `0b111`，
-  pyocd 读 IDR 报 `FAULT ACK (0b100)`。同一目标同两根线，所以差异来自请求内容或主机时序，
-  不是"目标有时应、有时不应"。
+  验证方式：`pyocd list` 里应出现 `wch.cn CMSIS-DAP`。
+- **本探针的 `DAP_Info(0x05)` 回空**，能力位取不到，pyocd 是问 `0xF0` 才拿到的。
+  没查清是协议错配还是实现漏了。
+- **两块探针对同一请求给的 ACK 不同**：本探针 `dap_probe.py` 读 IDCODE 是 `0b111`，
+  pyocd 读 IDR 报 `FAULT ACK (0b100)`。本探针自己的读数 370/370 稳定在 `0b111`。
 
 ## 诊断边界
 
