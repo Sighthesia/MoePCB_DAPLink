@@ -244,6 +244,34 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> BRIGHTNESS=3 
   （每个 `request>>k` 的奇偶性只由第 k 位决定，求和进位不进 LSB），所以掩码修好之后
   请求相位和数据相位的校验位都是对的。**不要因为看到"不是 popcount"就去改它。**
 
+## 判决基准：用第二块探针读同一套线
+
+**2026-09-29 结论：目标板和 SWD 接线都没问题，故障在本探针这一侧。**
+
+Horco 参考探针（`faed:4870`，标准 CMSIS-DAP v2）用 pyocd 读同一套线、同一个 F103：
+
+```
+1000000 Hz  IDCODE=0x1BA01477   厂商位=0x477(ST)  器件位=0xBA01(STM32F1)
+ 100000 Hz  IDCODE=0x1BA01477
+  10000 Hz  IDCODE=0x1BA01477
+连续 40 次：成功 40，失败 0
+```
+
+本探针在**同一套线、同一朝向上**读同一颗 F103，三个速率全 `0b111`。Horco 能读通同时证明
+**线没有交叉**（交叉的话它也会失败），所以"确认硬件没问题"这一条是成立的。
+**换一块别人做的探针读同一套线，是这套排障里唯一能一刀切开"探针 / 目标"的东西，
+缺了它就只能推理，很容易把固件 bug 和硬件问题互相误判。** 工具见 `firmware/tools/ref_probe.py`。
+
+- **本探针的 USB 产品字符串必须叫 `CMSIS-DAP`。** 之前是 WCH SDK 默认的 `CH32V20x`，
+  pyocd 的 `FindDap` 用 `is_known_device_string(dev.product) || 已知 VID:PID` 挑探针，
+  两者都不满足，于是 **pyocd / openocd 等标准 CMSIS-DAP 主机全都认不出本探针**，
+  只有自家的 `dap_probe.py` 能用。改 `usb_hid_probe_desc.c` 的 `MyProdInfo`
+  （注意首字节长度：`"CMSIS-DAP"` 是 9 字符 → `0x14`，不是 `"CH32V20x"` 的 `0x12`）。
+  验证方式：`pyocd list` 里应该出现本探针。
+- 两块探针对同一目标给出**不同**的 ACK：本探针 `dap_probe.py` 读 IDCODE 是 `0b111`，
+  pyocd 读 IDR 报 `FAULT ACK (0b100)`。同一目标同两根线，所以差异来自请求内容或主机时序，
+  不是"目标有时应、有时不应"。
+
 ## 诊断边界
 
 - SWD 目标访问的有效 ACK 是 `0b001`；`0b111` 是无效/无目标响应，不能当作 IDCODE 成功。

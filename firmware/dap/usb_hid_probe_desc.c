@@ -116,9 +116,14 @@ const uint8_t  MyManuInfo[] =
 };
 
 /* Product Information */
+/* Must say "CMSIS-DAP". Hosts identify a probe by this string or by a known
+ * VID:PID; pyocd's FindDap checks is_known_device_string(dev.product) and skips
+ * anything it does not recognise, so shipping "CH32V20x" here makes the probe
+ * invisible to pyocd, openocd and every other standard CMSIS-DAP host -- only
+ * our own dap_probe.py could talk to it. */
 const uint8_t  MyProdInfo[] =
 {
-    0x12, 0x03, 'C', 0, 'H', 0, '3', 0, '2', 0, 'V', 0, '2', 0, '0', 0, 'x', 0
+    0x14, 0x03, 'C', 0, 'M', 0, 'S', 0, 'I', 0, 'S', 0, '-', 0, 'D', 0, 'A', 0, 'P', 0
 };
 
 /* Serial Number Information */
