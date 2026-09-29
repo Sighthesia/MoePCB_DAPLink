@@ -262,6 +262,10 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> BRIGHTNESS=3 
 **换一块别人做的探针读同一套线，是这套排障里唯一能一刀切开"探针 / 目标"的东西，
 缺了它就只能推理，很容易把固件 bug 和硬件问题互相误判。** 工具 `firmware/tools/ref_probe.py`。
 
+把这件事当台面流程做（要哪块硬件、怎么刷、接线怎么换、判读表、已知的坑）在
+`firmware/tools/CROSSCHECK.md`。核心一条：**先证明参考探针这条通道能读出
+`0x1BA01477`，再用它对本板下结论**；反过来会拿坏通道当证据。
+
 ### 已经排除的（别再走一遍）
 
 - **SWCLK / SWDIO 接反**：H1 上 7↔9 对调，两种接法都 `0b111`。两种接法里至少有一种是对的，
