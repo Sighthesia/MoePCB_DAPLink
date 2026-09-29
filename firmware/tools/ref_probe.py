@@ -43,17 +43,32 @@ ACK = {0x00: "0x00 OK(无动作)", 0x01: "0x01 0b001 OK", 0x02: "0x02 0b010 WAIT
 
 
 def find_hidraw(vid, pid):
-    """按 USB ID 找 hidraw 节点。VID:PID 在各厂商命名里大小写不一，两种都试。"""
-    want = {f"{vid:04x}:{pid:04x}".lower(), f"{vid:04X}:{pid:04X}".lower()}
+    """按 USB ID 找 hidraw 节点。
+
+    /sys/class/hidraw/*/device/uevent 里的 HID_ID 形如
+    HID_ID=0003:0000FAED:00004870 —— 总线号和 VID/PID 都是零填充到 4 个十六进制位
+    （FAED 会写成 0000FAED）。按 4 位字面量去 grep 是匹配不上的，所以这里解析出
+    字段再按整数比。
+    """
     for n in sorted(os.listdir("/sys/class/hidraw")):
         uevent = f"/sys/class/hidraw/{n}/device/uevent"
         try:
             with open(uevent) as f:
-                text = f.read().lower()
+                lines = f.read().splitlines()
         except OSError:
             continue
-        if any(k in text for k in want):
-            return f"/dev/{n}"
+        for line in lines:
+            if not line.startswith("HID_ID="):
+                continue
+            fields = line[len("HID_ID="):].split(":")
+            if len(fields) != 3:
+                continue
+            try:
+                _, hvid, hpid = (int(x, 16) for x in fields)
+            except ValueError:
+                continue
+            if hvid == vid and hpid == pid:
+                return f"/dev/{n}"
     return None
 
 
@@ -173,21 +188,83 @@ def read_idcode(d, clk, resets=2):
     return ack, val
 
 
+def read_via_pyocd(clock_list):
+    """优先用 pyocd 读：它懂标准 CMSIS-DAP 的全部细节，不用逆向任何探针。
+
+    Horco 那块（faed:4870）就是标准 v2，接口是厂商类批量端点、协议遵循规范，
+    只有 pyocd 能直接驱动。手写封包只对 XRUSB 那种非标探针才必要。
+    """
+    try:
+        from pyocd.core.helpers import ConnectHelper
+    except ImportError:
+        print("  没装 pyocd")
+        return None
+    try:
+        session = ConnectHelper.session_with_chosen_probe(return_first=True,
+                                                          target_override='cortex_m')
+    except Exception as e:
+        print(f"  pyocd 打不开探针: {type(e).__name__}: {e}")
+        return None
+    with session:
+        session.open()
+        dp = session.target.dp
+        print(f"  探针 {session.probe.description}  唯一ID {session.probe.unique_id}")
+        results = {}
+        for hz in clock_list:
+            try:
+                dp.disconnect()
+                dp.connect()
+                dp.set_clock(hz)
+                val = dp.dpidr.idr
+            except Exception as e:
+                print(f"  {hz:>8} Hz  失败: {type(e).__name__}")
+                results[hz] = None
+                continue
+            bad = val in (0, 0xFFFFFFFF)
+            print(f"  {hz:>8} Hz  IDCODE=0x{val:08X}   "
+                  + ("<== 读不到" if bad
+                     else f"<== 读到了  厂商位=0x{val & 0xFFF:03X} "
+                          f"器件位=0x{(val >> 12) & 0xFFFF:04X}"))
+            results[hz] = val
+        dp.disconnect()
+    return results
+
+
+def read_raw(d, clock_list):
+    """直接打 DAP 命令，用于 pyocd 摸不到的探针（比如非标的 XRUSB）。"""
+    print(f"  直接命令通道 {d.path}（{d.kind}）")
+    good = 0
+    for hz in clock_list:
+        r = read_idcode(d, hz)
+        if r is None:
+            print(f"  {hz:>8} Hz  探针无响应")
+            continue
+        ack, val = r
+        ok = ack == 0x01
+        good += ok
+        print(f"  {hz:>8} Hz  ACK={ACK.get(ack, hex(ack))}  IDCODE=0x{val:08X}"
+              + ("   <== 读到了" if ok else ""))
+    d.cmd([DAP_DISCONNECT, 0x00])
+    return good
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--dev", help="探针 USB ID，如 0d28:2040 或 hid:1a86:8019")
-    ap.add_argument("--list", action="store_true", help="列出在总线上的 CMSIS-DAP 候选")
+    ap.add_argument("--dev", help="探针 USB ID，如 0d28:2040 或 hid:1a86:8019。"
+                                   "省略则走 pyocd 自动挑探针")
+    ap.add_argument("--list", action="store_true", help="列出总线上的 CMSIS-DAP 候选")
     ap.add_argument("--clocks", default="1000000,100000,10000")
-    ap.add_argument("--count", type=int, default=40, help="每个时钟率的重复次数")
+    ap.add_argument("--raw", action="store_true", help="不用 pyocd，直接打 DAP 命令")
     args = ap.parse_args()
 
     if args.list:
         import subprocess
         out = subprocess.run(["lsusb"], stdout=subprocess.PIPE).stdout.decode(errors="replace")
-        print("总线上的 USB 设备（找 CMSIS-DAP / DAPLink / 1a86:8019 / 0d28:2040）：")
+        print("总线上的 USB 设备：")
         for line in out.splitlines():
-            if any(k in line for k in ("1a86:80", "0d28:", "1d50:", "1366:", "0483:", "0d28")):
+            if any(k in line for k in ("1a86:80", "0d28:", "1d50:", "1366:", "0483:",
+                                       "faed:", "ceba:")):
                 print("  " + line)
         for n in sorted(os.listdir("/sys/class/hidraw")):
             try:
@@ -199,63 +276,35 @@ def main():
             print(f"  /dev/{n}  " + " ".join(x.strip() for x in ids))
         return
 
-    if not args.dev:
-        ap.error("要指定 --dev，或用 --list 看有哪些探针")
+    clocks = [int(x) for x in args.clocks.split(",")]
 
+    if not args.dev or args.raw:
+        print("=== 用 pyocd 读（标准 CMSIS-DAP 探针走这条）===")
+        r = read_via_pyocd(clocks)
+        if r is not None:
+            ok = [v for v in r.values() if v and v != 0xFFFFFFFF]
+            print()
+            print("=> 参考探针读到了目标。线和目标都没问题，问题在探针这一侧。"
+                  if ok else "=> 参考探针没读到目标。")
+            if not ok:
+                print("   先确认 SWD 线真的接在这块探针上 —— 线还留在另一块板上，"
+                      "这个读数没有任何意义。")
+            return
+        if not args.dev:
+            sys.exit("pyocd 这条路走不通，用 --dev 指定 USB ID 再试直接命令通道")
+
+    print(f"\n=== 用 {args.dev} 直接打 DAP 命令 ===")
     try:
         d = open_probe(args.dev)
     except Exception as e:
         sys.exit(f"打不开 {args.dev}: {e}")
-
-    print(f"参考探针 {d.path}（{d.kind}）")
     ver, txt = describe(d)
-    print(f"  DAP_Info 0x04 = {ver.hex(' ') if ver else '(无响应)'}"
-          f"  {txt}")
+    print(f"探针 {d.path}（{d.kind}）")
+    print(f"  DAP_Info 0x04 = {ver.hex(' ') if ver else '(无响应)'}  {txt}")
     if not ver:
         d.close()
         sys.exit("探针不应答，这次读数没有意义。")
-
-    clocks = [int(x) for x in args.clocks.split(",")]
-    print("\n=== 读 DP IDCODE（请求字节 0x0E）===")
-    got_any = False
-    for clk in clocks:
-        r = read_idcode(d, clk)
-        if r is None:
-            print(f"  {clk:>8} Hz  探针无响应")
-            continue
-        ack, val = r
-        ok = ack == 0x01
-        got_any |= ok
-        print(f"  {clk:>8} Hz  ACK={ACK.get(ack, hex(ack))}  IDCODE=0x{val:08X}"
-              + ("   <== 读到目标" if ok else ""))
-
-    print(f"\n=== 连续 {args.count} 次 @ {clocks[-1] if clocks else 100000} Hz ===")
-    clk = clocks[-1] if clocks else 100000
-    d.cmd([DAP_CONNECT, 0x00])
-    d.cmd([DAP_SWJ_PINS, 0x00, 0x00])
-    d.cmd([DAP_SWJ_CLOCK] + list(struct.pack("<I", clk)))
-    d.cmd([DAP_SWJ_SEQUENCE, 0x40] + [0xFF] * 8)
-    hist, vals = {}, set()
-    for _ in range(args.count):
-        r = read_idcode(d, clk, resets=1)
-        if r:
-            ack, val = r
-            hist[ack] = hist.get(ack, 0) + 1
-            if ack == 0x01:
-                vals.add(val)
-    print("  ACK 分布:", {ACK.get(k, hex(k)): v for k, v in hist.items()} or "(无响应)")
-    for v in sorted(vals):
-        print(f"  IDCODE = 0x{v:08X}  厂商位=0x{v & 0xFFF:03X}  "
-              f"器件位=0x{(v >> 12) & 0xFFFF:04X}")
-
-    print()
-    if vals:
-        print("=> 参考探针读到了目标。线和目标都没问题，问题在探针这一侧。")
-    else:
-        print("=> 参考探针也读不到目标。")
-        print("   先确认那两根 SWD 线现在真的接在这块探针上 —— 线还留在原板上，")
-        print("   这个读数没有任何意义。")
-    d.cmd([DAP_DISCONNECT, 0x00])
+    read_raw(d, clocks)
     d.close()
 
 
