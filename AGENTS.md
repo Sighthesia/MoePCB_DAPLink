@@ -293,6 +293,50 @@ Horco 的波形：既能逐位比请求，也能第一次看到目标应答长�
   没查清是协议错配还是实现漏了。
 - **两块探针对同一请求给的 ACK 不同**：本探针 `dap_probe.py` 读 IDCODE 是 `0b111`，
   pyocd 读 IDR 报 `FAULT ACK (0b100)`。本探针自己的读数 370/370 稳定在 `0b111`。
+  **FAULT 意味着目标认出了帧**，所以 SWD 通路是通的，两者差别在主机发的字节上。
+  本探针所有 DP 读（A2A3 四个组合 × 1 MHz/100 kHz/10 kHz/1 kHz/100 Hz）一律 `0b111`；
+  时钟、线复位长度、周转/数据相位配置都试过，没有一个组合出得来。
+
+## 这块固件的两个协议细节（反汇编确认，别再搞错）
+
+- **`DAP_Transfer` 的 Transfer Count 是字面次数，不是"次数 - 1"。** `DAP.c` 里是
+  `while (request_count != 0) { request_count--; ... }`，所以 **`0x00` = 零次传输**。
+  机器码上很明确：`packet[2]` 装进 `s3`，`0x2f02` 的 `bnez s3,2f48` 直接跳过整个循环体，
+  `response_value` 停在 `0x2ef6` 的 `li a0,0` 初值上，最后被 `0x2f30` 的
+  `sb a0,2(s11)` 写进应答的 ACK 字节。
+  **所以 count=0x00 报出来的 `00` 是固件常量，不是线上读数。** 我曾经拿这些行当
+  "线被拉低"的证据下了一串结论，全是错的——那些测试根本没发过 SWD。
+- **读 DPIDR 的请求字节是 `0x0E`，不是 `0x0C`。** `DAP.h:152-155` 定义
+  `APnDP=bit0, RnW=bit1, A2=bit2, A3=bit3`，`DAP.h:205-210` 定义
+  `DP_ABORT=0x00(只写) / DP_SELECT=0x08(SW只写) / DP_RDBUFF=0x0C(只读)`。
+  所以 `A[3:2]=11` 就是偏移 `0x0C`，**只读**；`0x0C` 的 RnW 位是 0，往里写是
+  往只读寄存器写。读就是 `0x0E`（RnW=1）。
+  读 DPIDR 还必须做 posted read：第一次传输只拿回上一轮留在 RDBUFF 的值，
+  第二次才拿到真值，所以要 `05 00 02 0E 0E`（count=0x02 = 两次传输，两个 `0x0E`）。
+- **`DAP_Info(0x05)` 回空是正确行为，不是 bug。** `DAP.h:125` 是
+  `#define DAP_ID_CAPABILITIES 0xF0U`，而 `0x05` = `DAP_ID_DEVICE_VENDOR`
+  （`DAP.h:120`），是字符串 ID，其 getter 在 `DAP_config.h:140-142` 就是个
+  返回 0 的桩。`DAP_Info(0xF0)` 正常返回 `0x11`（SWD | AtomicCommands）。
+  此前记的"能力位取不到"是**记错了 info ID**，删掉即可。
+
+## 释放路径已逐条验证正确（2026-09-29，反汇编 + DWARF）
+
+`SWD_Transfer` slow 版在 `0x3974`，应答相位的释放序列在 `0x3b9a`–`0x3bb6`：
+
+```
+3b9a: sw  a2,-1008(a3)   BSHR  = SWDIO_PIN      先设 ODR=1 选上拉
+3ba4: lw  a4,-1020(a3)   读 CFGHR
+3ba8: and a4,a4,0x0FFFFFFF                      清掉 PB15 的 nibble
+3bb0: lui a2,0x80000    = 0x80000000 = 0x8 << 28   PB15 shift = (15-8)*4 = 28
+3bb4: or  a4,a4,a2
+3bb6: sw  a4,-1020(a3)   写回 CFGHR = 输入 + 上拉
+```
+
+**无条件执行一次**，park bit 之后直落，不在任何条件分支里；`0x3bb6` 到三次
+`SW_READ_BIT`（`0x3bfe/0x3c3c/0x3c7e`）之间没有别的 CFGHR 写，turnaround 循环
+（`0x3dd8`–`0x3dfc`）只动 SWCLK。三条收尾路径（OK `0x3d40` / WAIT-FAULT `0x3fda` /
+协议错误 `0x40f0`）都执行 `PIN_SWDIO_OUT_ENABLE()` 收回推挽并置高，
+`CFGHR` 写的都是 `0x30000000 = 0x3 << 28`。**没有一条路径把引脚留在输入态。**
 
 ## 诊断边界
 
