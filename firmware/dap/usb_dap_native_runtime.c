@@ -200,8 +200,15 @@ static void dap_rt_send_pending(void)
  * led_animation.c stays free of any DAP protocol dependency. A session event
  * gets its own signal because the host fires ID_DAP_Info dozens of times while
  * enumerating, and treating each one as an event would machine-gun the
- * display; routine traffic just winds the strip up. */
-static void dap_rt_note_activity(uint8_t command)
+ * display; routine traffic just winds the strip up.
+ *
+ * Exported, not static: the CMSIS-DAP v2 bulk transport
+ * (firmware/dap/usb_dap_v2.c) sits in front of the same DAP_ExecuteCommand()
+ * and must not classify traffic a second time. It lives in the runtime
+ * adapter rather than in the v2 file because this is a property of the probe
+ * session, not of a transport -- and because that keeps the v1 path free of
+ * any dependency on the v2 module. */
+void DAP_Activity_Note(uint8_t command)
 {
     switch (command)
     {
@@ -267,7 +274,7 @@ void DAP_Native_Runtime_Service(void)
         /* Keep ready set while copying so an ISR cannot replace this request. */
         memcpy(ctrl_req, dap_rt_ctrl_req, rlen);
         dap_rt_ctrl_req_ready = 0;
-        dap_rt_note_activity(ctrl_req[0]);
+        DAP_Activity_Note(ctrl_req[0]);
         ret = DAP_ExecuteCommand(ctrl_req, dap_rt_ctrl_resp);
         out_len = (uint16_t)(ret & 0xFFFFU);
         if (out_len > DAP_PACKET_SIZE)
@@ -285,7 +292,7 @@ void DAP_Native_Runtime_Service(void)
     if (dap_rt_ring_pop(&dap_rt_req, req, &len))
     {
         generation = dap_rt_generation;
-        dap_rt_note_activity(req[0]);
+        DAP_Activity_Note(req[0]);
         ret = DAP_ExecuteCommand(req, resp);
         out_len = (uint16_t)(ret & 0xFFFFU);
         if (out_len > DAP_PACKET_SIZE)

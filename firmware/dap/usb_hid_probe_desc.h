@@ -58,6 +58,13 @@
 #define DEF_USBD_MANU_DESC_LEN       ((uint16_t)MyManuInfo[0])
 #define DEF_USBD_PROD_DESC_LEN       ((uint16_t)MyProdInfo[0])
 #define DEF_USBD_SN_DESC_LEN         ((uint16_t)MySerNumInfo[0])
+#ifdef REIMU_DAP_V2
+/* String descriptor 4, the CMSIS-DAP v2 interface name. Defined here rather
+ * than reusing the SDK's DEF_STRING_DESC_* block because those live in
+ * ch32v20x_usb.h and index 4 is ours. */
+#define DEF_STRING_DESC_DAP_V2       0x04
+#define DEF_USBD_DAP_V2_DESC_LEN     ((uint16_t)MyDapV2Info[0])
+#endif
 
 /******************************************************************************/
 /* external variables */
@@ -68,4 +75,7 @@ extern const uint8_t MyManuInfo[];
 extern const uint8_t MyProdInfo[];
 extern const uint8_t MySerNumInfo[];
 extern const uint8_t  MyHIDReportDesc[];
+#ifdef REIMU_DAP_V2
+extern const uint8_t MyDapV2Info[];
+#endif
 #endif /* USER_USB_DESC_H_ */

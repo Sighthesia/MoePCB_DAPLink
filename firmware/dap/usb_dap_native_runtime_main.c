@@ -13,6 +13,9 @@
 #include "usb_hid_probe_device.h"
 #include "usb_hid_probe_class.h"
 #include "usb_dap_native_runtime.h"
+#ifdef REIMU_DAP_V2
+#include "usb_dap_v2.h"
+#endif
 #include "DAP_config.h"
 #include "DAP.h"
 #include "led_animation.h"
@@ -172,6 +175,14 @@ int main(void)
         {
 #if !defined(REIMU_RT_SETUP_ONLY)
             DAP_Native_Runtime_Service();
+#if defined(REIMU_DAP_V2)
+            /* The v2 bulk interface shares the same DAP_ExecuteCommand()
+             * core, so it gets its own service call right behind the HID one.
+             * It gates itself on nothing: EP3/EP4 only carry traffic after
+             * the host has configured the device, which is exactly the
+             * dap_started condition this whole block is inside. */
+            USB_DAP_V2_Service();
+#endif
 #endif
         }
 #endif

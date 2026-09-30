@@ -12,6 +12,7 @@
 
 #include "usb_hid_probe_device.h"
 #include "usb_hid_probe_class.h"
+#include "usb_dap_v2.h"
 /*******************************************************************************/
 /* Variable Definition */
 
@@ -40,6 +41,18 @@ volatile uint8_t USBFS_HidProtocol;
 __attribute__ ((aligned(4))) uint8_t USBFS_EP0_Buf[DEF_USBD_UEP0_SIZE];   
 __attribute__ ((aligned(4))) uint8_t USBFS_EP2_Buf[DEF_USB_EP2_FS_SIZE]; 
 
+#ifdef REIMU_DAP_V2
+/* CMSIS-DAP v2 bulk pair. One 64-byte buffer each, exactly like the HID pair:
+ * the reply is a bare DAP response of at most DAP_PACKET_SIZE bytes, and
+ * DAP_PACKET_SIZE is what DAP_Info(0x04) advertises, so nothing ever has to
+ * leave in a single transfer. Alignment and placement match
+ * USBFS_EP0_Buf/USBFS_EP2_Buf: the hardware decodes only the low 16 bits of
+ * UEPn_DMA, so a buffer has to live in the low 32K of RAM, and 4-byte alignment
+ * is what the driver writes. */
+__attribute__ ((aligned(4))) uint8_t USBFS_EP3_Buf[DEF_USB_EP3_FS_SIZE];
+__attribute__ ((aligned(4))) uint8_t USBFS_EP4_Buf[DEF_USB_EP4_FS_SIZE];
+#endif
+
 /* USB IN Endpoint Busy Flag */
 volatile uint8_t  USBFS_Endp_Busy[ DEF_UEP_NUM ];
 
@@ -67,6 +80,19 @@ __attribute__((weak)) uint16_t USB_HID_Probe_OnGetReport(uint8_t *buf, uint16_t 
 }
 
 __attribute__((weak)) void USB_HID_Probe_OnBusReset(void)
+{
+}
+
+/* CMSIS-DAP v2 (bulk) hooks, same arrangement: usb_dap_v2.c overrides them in
+ * the images that define REIMU_DAP_V2, and every other image keeps these
+ * no-ops. They are outside the #ifdef because the ISR cases that call them
+ * are already inside it, and an unused weak no-op costs nothing. */
+__attribute__((weak)) void USB_DAP_V2_OnEp3Out(const uint8_t *buf, uint16_t len)
+{
+    (void)buf; (void)len;
+}
+
+__attribute__((weak)) void USB_DAP_V2_OnBusReset(void)
 {
 }
 
@@ -187,6 +213,12 @@ void USBFS_RCC_Init( void )
  */
 void USBFS_Device_Endp_Init( void )
 {
+    /* Each MOD register is split into two nibbles, one per endpoint, and
+     * UEPn_BUF_MOD is the low bit of each endpoint's own nibble:
+     *   UEP4_1_MOD  high nibble = UEP1, low nibble = UEP4
+     *   UEP2_3_MOD  high nibble = UEP3, low nibble = UEP2
+     * A clear nibble disables the endpoint, so the HID endpoints keep their
+     * existing single 64-byte buffers untouched. */
     USBFSD->UEP4_1_MOD = USBFS_UEP1_RX_EN;
     USBFSD->UEP2_3_MOD = USBFS_UEP2_TX_EN;
 
@@ -198,6 +230,18 @@ void USBFS_Device_Endp_Init( void )
     USBFSD->UEP0_RX_CTRL = USBFS_UEP_R_RES_ACK;
     USBFSD->UEP1_RX_CTRL = USBFS_UEP_R_RES_ACK;
     USBFSD->UEP2_TX_CTRL = USBFS_UEP_T_RES_NAK;
+
+#ifdef REIMU_DAP_V2
+    /* Same starting state as the HID pair: OUT arms, IN NAKs until the main
+     * loop has a reply staged. */
+    USBFSD->UEP4_1_MOD |= USBFS_UEP4_TX_EN;
+    USBFSD->UEP2_3_MOD |= USBFS_UEP3_RX_EN;
+    USBFSD->UEP3_DMA = (uint32_t)USBFS_EP3_Buf;
+    USBFSD->UEP4_DMA = (uint32_t)USBFS_EP4_Buf;
+    USBFSD->UEP3_RX_CTRL = USBFS_UEP_R_RES_ACK;
+    USBFSD->UEP4_TX_CTRL = USBFS_UEP_T_RES_NAK;
+#endif
+
     /* Clear End-points Busy Status */
     for(uint8_t i=0; i<DEF_UEP_NUM; i++ )
     {
@@ -432,6 +476,19 @@ void USBFS_IRQHandler_C( void )
                             USBFS_Endp_Busy[ DEF_UEP2 ] = 0;
                             break;
 
+#ifdef REIMU_DAP_V2
+                    /* end-point 4 data in interrupt (CMSIS-DAP v2 replies).
+                     * Same shape as UEP2: back to NAK, flip the prepared
+                     * toggle, drop the busy flag. Nothing else: a reply is at
+                     * most one packet long, so the next one can be staged as
+                     * soon as the main loop comes round. */
+                    case USBFS_UIS_TOKEN_IN | DEF_UEP4:
+                            USBFSD->UEP4_TX_CTRL = (USBFSD->UEP4_TX_CTRL & ~USBFS_UEP_T_RES_MASK) | USBFS_UEP_T_RES_NAK;
+                            USBFSD->UEP4_TX_CTRL ^= USBFS_UEP_T_TOG;
+                            USBFS_Endp_Busy[ DEF_UEP4 ] = 0;
+                            break;
+#endif
+
 
                     default :
                         break;
@@ -507,6 +564,21 @@ void USBFS_IRQHandler_C( void )
                             }
                         }
                         break;
+#ifdef REIMU_DAP_V2
+                    /* end-point 3 data out interrupt (CMSIS-DAP v2 commands).
+                     * EP3 uses a single buffer that never moves, so unlike EP1
+                     * there is no ring pointer to rewind: flipping the toggle
+                     * and staying in ACK is all the re-arming it needs. One
+                     * packet is one DAP command; usb_dap_v2.c copies it out
+                     * before the next packet lands on the same buffer. */
+                    case USBFS_UIS_TOKEN_OUT | DEF_UEP3:
+                        if ( intst & USBFS_UIS_TOG_OK )
+                        {
+                            USBFSD->UEP3_RX_CTRL ^= USBFS_UEP_R_TOG;
+                            USB_DAP_V2_OnEp3Out( USBFS_EP3_Buf, (uint16_t)USBFSD->RX_LEN );
+                        }
+                        break;
+#endif
                     default:
                         break;
 
@@ -680,6 +752,16 @@ void USBFS_IRQHandler_C( void )
                                             pUSBFS_Descr = MySerNumInfo;
                                             len = DEF_USBD_SN_DESC_LEN;
                                             break;
+#ifdef REIMU_DAP_V2
+                                            /* String descriptor 4: the name of
+                                             * the v2 interface, which is what
+                                             * iInterface 4 in that interface
+                                             * descriptor points at. */
+                                            case DEF_STRING_DESC_DAP_V2:
+                                                pUSBFS_Descr = MyDapV2Info;
+                                                len = DEF_USBD_DAP_V2_DESC_LEN;
+                                                break;
+#endif
 
                                         default:
                                             errflag = 0xFF;
@@ -929,6 +1011,9 @@ void USBFS_IRQHandler_C( void )
         USBFSD->DEV_ADDR = 0;
         USBFS_Device_Endp_Init( );
         USB_HID_Probe_OnBusReset();
+        /* Separate from the HID hook so a target that only speaks v2 still
+         * gets told; both are weak no-ops when neither transport is built. */
+        USB_DAP_V2_OnBusReset();
         USBFSD->INT_FG = USBFS_UIF_BUS_RST;
     }
     else if( intflag & USBFS_UIF_SUSPEND )

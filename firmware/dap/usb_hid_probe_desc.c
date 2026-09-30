@@ -38,8 +38,13 @@ const uint8_t  MyCfgDescr[] =
     /* Configuration Descriptor */
     0x09,                           // bLength
     0x02,                           // bDescriptorType
-    0x29, 0x00,                     // wTotalLength
+#ifdef REIMU_DAP_V2
+    0x40, 0x00,                     // wTotalLength 64: 41 HID + 23 v2 bulk
+    0x02,                           // bNumInterfaces
+#else
+    0x29, 0x00,                     // wTotalLength 41
     0x01,                           // bNumInterfaces
+#endif
     0x01,                           // bConfigurationValue
     0x03,                           // iConfiguration (String Index)
     0x80,                           // bmAttributes Remote Wakeup
@@ -80,6 +85,39 @@ const uint8_t  MyCfgDescr[] =
     0x03,                           // bmAttributes
     0x40, 0x00,                     // wMaxPacketSize
     0x01,                           // bInterval: 1mS
+
+#ifdef REIMU_DAP_V2
+    /* Interface Descriptor 1: CMSIS-DAP v2, the bulk transport. Class 0xFF
+     * vendor-specific, matching DAPLink's own descriptor, so a host
+     * recognises the interface by the bulk endpoints rather than by a class
+     * code. Reached through string index 4, "CMSIS-DAP v2".
+     * 23 bytes on top of the 41 above, hence wTotalLength 0x40. */
+    0x09,                           // bLength
+    0x04,                           // bDescriptorType (Interface)
+    0x01,                           // bInterfaceNumber 1
+    0x00,                           // bAlternateSetting
+    0x02,                           // bNumEndpoints 2
+    0xFF,                           // bInterfaceClass: vendor specific
+    0x00,                           // bInterfaceSubClass
+    0x00,                           // bInterfaceProtocol
+    0x04,                           // iInterface: "CMSIS-DAP v2"
+
+    /* Endpoint Descriptor: OUT 3, bulk, 64 bytes, no polling interval */
+    0x07,                           // bLength
+    0x05,                           // bDescriptorType
+    0x03,                           // bEndpointAddress: OUT Endpoint 3
+    0x02,                           // bmAttributes: bulk
+    0x40, 0x00,                     // wMaxPacketSize
+    0x00,                           // bInterval: unused for bulk
+
+    /* Endpoint Descriptor: IN 4, bulk, 64 bytes */
+    0x07,                           // bLength
+    0x05,                           // bDescriptorType
+    0x84,                           // bEndpointAddress: IN Endpoint 4
+    0x02,                           // bmAttributes: bulk
+    0x40, 0x00,                     // wMaxPacketSize
+    0x00,                           // bInterval: unused for bulk
+#endif
 };
 
 /* HID Report Descriptor */
@@ -132,3 +170,17 @@ const uint8_t  MySerNumInfo[] =
     0x16, 0x03, '0', 0, '1', 0, '2', 0, '3', 0, '4', 0, '5', 0
               , '6', 0, '7', 0, '8', 0, '9', 0
 };
+
+#ifdef REIMU_DAP_V2
+/* Interface 1 name, string index 4. "CMSIS-DAP v2" is twelve characters, not
+ * ten: bLength = 2 + 2*12 = 0x1A. Getting this wrong is silent in the source
+ * and visible only on the wire -- a host would read a 22-byte descriptor
+ * carrying 12 characters and take "CMSIS-DAP " for the name. The index is only
+ * referenced by iInterface in the v2 interface descriptor, so adding it here
+ * cannot move the indices the HID side uses (1 manufacturer, 2 product,
+ * 3 serial). */
+const uint8_t  MyDapV2Info[] =
+{
+    0x1A, 0x03, 'C', 0, 'M', 0, 'S', 0, 'I', 0, 'S', 0, '-', 0, 'D', 0, 'A', 0, 'P', 0, ' ', 0, 'v', 0, '2', 0
+};
+#endif

@@ -20,4 +20,9 @@ void DAP_Native_Runtime_Service(void);
  * Useful for host-side diagnostics when debugging an image on hardware. */
 uint32_t DAP_Native_Runtime_GetDroppedRequests(void);
 
+/* Feed the strip what the probe is doing, from whichever transport the command
+ * arrived on. Shared with the CMSIS-DAP v2 bulk transport
+ * (firmware/dap/usb_dap_v2.c) so the two paths cannot drift apart. */
+void DAP_Activity_Note(uint8_t command);
+
 #endif

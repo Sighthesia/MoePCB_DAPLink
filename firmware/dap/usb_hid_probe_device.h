@@ -97,6 +97,12 @@ extern volatile uint8_t  USBFS_DevEnumStatus;
 extern __attribute__ ((aligned(4))) uint8_t USBFS_EP0_Buf[];
 extern __attribute__ ((aligned(4))) uint8_t USBFS_EP2_Buf[];
 
+/* CMSIS-DAP v2 bulk pair, one 64-byte buffer each. Defined only by
+ * usb_hid_probe_device.c in a REIMU_DAP_V2 build -- the same images that also
+ * link usb_dap_v2.c, which is the only user. */
+extern __attribute__ ((aligned(4))) uint8_t USBFS_EP3_Buf[];
+extern __attribute__ ((aligned(4))) uint8_t USBFS_EP4_Buf[];
+
 
 /* USB IN Endpoint Busy Flag */
 extern volatile uint8_t  USBFS_Endp_Busy[ ];
@@ -121,6 +127,10 @@ extern uint8_t  USB_HID_Probe_OnEp1Out(const uint8_t *buf, uint16_t len);
 extern void     USB_HID_Probe_OnSetupReport(const uint8_t *buf, uint16_t len);
 extern uint16_t USB_HID_Probe_OnGetReport(uint8_t *buf, uint16_t max_len);
 extern void     USB_HID_Probe_OnBusReset(void);
+
+/* CMSIS-DAP v2 (bulk) hooks, declared in usb_dap_v2.h and weak here. */
+extern void     USB_DAP_V2_OnEp3Out(const uint8_t *buf, uint16_t len);
+extern void     USB_DAP_V2_OnBusReset(void);
 
 #ifdef __cplusplus
 }

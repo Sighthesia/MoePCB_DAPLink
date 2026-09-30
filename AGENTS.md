@@ -146,6 +146,32 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> BRIGHTNESS=3 
 - 逻辑分析仪触发：先启动 `sigrok-cli`，再运行 `python3 firmware/tools/swd_trigger.py --count 20`；可用 `--dev`、`--clock`、`--sequence-bits` 调整。脚本不控制目标复位。
 - 不要并发运行多个 hidraw 客户端；响应会互相错位。USB 重插/复位后等待 hidraw 节点重新建立再测试。
 
+### 两个 CMSIS-DAP 接口（2026-09-30）
+
+运行态镜像是一个 **2 接口复合设备**，两条路都通到同一个 `DAP_ExecuteCommand()`：
+
+| 接口 | 类 | 端点 | 说明 |
+|---|---|---|---|
+| 0 | HID `0x03` | OUT `0x01` / IN `0x82`，interrupt 64 B | CMSIS-DAP v1，**和以前逐字节未变** |
+| 1 | 厂商类 `0xFF` | OUT `0x03` / IN `0x84`，bulk 64 B | CMSIS-DAP v2，接口名串索引 4 = `"CMSIS-DAP v2"` |
+
+- **线格式是裸 DAP 命令/应答，没有 4 字节头。** pyocd `pyusb_v2_backend.py`
+  的 `write()` 直接 `ep_out.write(data)`，OpenOCD 的 cmsis-dap 驱动同样如此；DAPLink 自己
+  在这个接口上加的那 4 字节头是它的私有扩展，不是 CMSIS-DAP v2 标准。**加了头会主动坏事**：
+  pyocd 在 v1/v2 都有时**默认优先选 v2**（`dap_access_cmsis_dap.py` 的 `_get_interfaces`，
+  除非设 `cmsis_dap.prefer_v1`），带头的 v2 接口会被选中然后一个字节都答不出来。万一真遇上，
+  逃生口是 `--prefer-v1`，HID 那条路一直可用。
+- **一次 USB 包 = 一条 DAP 命令。** 主机先问 `DAP_Info(0x04)` 拿包长然后绝不超；那个值是
+  `DAP_PACKET_SIZE`（64），也正好是端点 `wMaxPacketSize`，所以 ISR 里不需要重组，只要
+  在下一个包覆盖之前把 `USBFS_EP3_Buf` 拷出来。`usb_dap_v2.c` 里有 `#error` 盯着这个等式，
+  谁改了两边任何一个数字都会编译失败。
+- 描述符改动全部在 `#ifdef REIMU_DAP_V2` 里，只由 runtime 镜像打开（`RUNTIME_DEFS`）。
+  其余目标（`usb-hid-probe`、`usb-dap-native`、`daplink`、各自检镜像）不链接 `usb_dap_v2.c`，
+  描述符逐字节和以前一致。
+- Linux 上 v2 是厂商类批量端点，pyocd 用 libusb 走，权限问题和 hidraw 不是一回事；
+  出现 `EACCES` 时照 pyocd 的提示装 udev 规则。**Windows 上这个接口需要绑 WinUSB**（Zadig
+  或厂商 INF），本仓库没有提供 INF。
+
 ## 硬件映射与烧录
 
 - USB：PB6=D-、PB7=D+，不是 PA11/PA12。
@@ -219,6 +245,27 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> BRIGHTNESS=3 
 
 `DAP_config.h` 里 SWDIO 的方向切换必须按引脚号选 `CFGLR`/`CFGHR`：0-7 在 `CFGLR`，
 8-15 在 `CFGHR`。PB15 走错寄存器的话引脚会一直停在输入模式。
+
+### 已与能读通目标的参考实现逐条核对一致的部分（2026-09-30）
+
+拿一份**能正常读出 IDCODE 的同类探针实现**对照过，下面五项完全一致，所以它们不是当前故障的
+来源，排查时不必再怀疑：
+
+| 项目 | 现状 |
+|---|---|
+| SWCLK / SWDIO 引脚 | PB13 / PB15 |
+| 方向切输出 | `CFGHR` nibble = `0x3`（推挽 50 MHz） |
+| 方向切输入 | `CFGHR` nibble = `0x8`（输入 + 上拉） |
+| 驱位前的掩码 | 每一位（APnDP/RnW/A2/A3/数据相位）都先 `& 1` |
+| 请求帧 | 8 个时钟：start/APnDP/RnW/A2/A3/parity/stop=0/park=1，校验位取 LSB |
+
+**这条结论的意义：「SWD 协议层写错了」这条线可以关掉了。** 故障若在探针这一侧，只可能在
+USB 传输层、命令层或电气环境里，不在位时序里。
+
+顺带一条可参考的差异：参考实现**在 SWCLK 低电平期间采样** SWDIO（上升沿之前读），我们在
+上升沿之后加两拍延时再读。ARM DP 在上升沿后更新输出并保持到下一个上升沿，所以两个位置都在
+有效窗口内，参考实现的余量略大。这不是已知故障，但若日后要压低 SWD 速率上限，采样时刻是
+第一个该动的地方。
 
 ### SWD 时钟标定
 
