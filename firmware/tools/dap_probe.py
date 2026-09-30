@@ -431,6 +431,76 @@ def run_dp_loop(dap, rounds, clock_hz):
     return 0 if len(acks) == 1 else 1
 
 
+# DAP_SWJ_Pins 的位定义（DAP.h:144-149）。nRESET 是 bit7，SWCLK bit0，SWDIO bit1。
+SWJ_PIN_NRESET = 1 << 7
+SWJ_PIN_SWCLK = 1 << 0
+SWJ_PIN_SWDIO = 1 << 1
+
+
+def run_connect_under_reset(dap, clock_hz, rounds=5):
+    """connect-under-reset：按住目标复位不放，在复位态里读 DP IDCODE。
+
+    这是「调试口不应答」的标准解法。目标跑进 Stop/Standby 之后调试域会掉线，
+    正常的 connect 读不到 DP；但**目标被按在复位里时，DP 是活的** —— 所以要在
+    复位还按着的时候完成线复位和 DPIDR 读，读完再释放。
+
+    顺序不能换：必须先按住复位，再做线复位（那几十个时钟才作用在复位态的 DP 上），
+    然后才是 DPIDR 读。中途一旦释放，目标跑起来就又掉了。
+
+    固件侧要求 nRESET 真的接了线且 PIN_nRESET_OUT 不是空桩 —— 读回的引脚电平
+    在这里当旁证打印出来：nRESET 读回 0 说明真的按住了；读回 1 说明这根线没通，
+    后面所有读数都不成立。
+    """
+    print(f"\n== connect-under-reset（{clock_hz // 1000} kHz，每格 {rounds} 轮）==")
+    dap.cmd([0x02, 0x01])                                     # DAP_Connect(SWD)
+    dap.cmd([0x11] + list(clock_hz.to_bytes(4, "little")))    # DAP_SWJ_Clock
+    set_turnaround(dap, 1, False)
+
+    good = 0
+    for i in range(rounds):
+        # 1) 按住 nRESET（DAP_SWJ_Pins：value 位=目标电平，select 位=要驱动的脚）
+        r = dap.cmd([0x10, 0x00, SWJ_PIN_NRESET, 0x00, 0x00, 0x00, 0x00])
+        if r is None or len(r) < 2:
+            print(f"  第 {i+1} 轮：DAP_SWJ_Pins 按下复位无响应")
+            dap.cmd([0x03])
+            return 1
+        pins = r[1]
+        # 2) 引脚读回里 nRESET 那一位必须是 0，否则说明复位线没通
+        if (pins >> 7) & 1:
+            print(f"  第 {i+1} 轮：nRESET 读回 = 1（**没按住**）")
+            print("    引脚读回 = 0x%02X。位7=1 说明 PA3->R14->H1.11 这条路"
+                  "没接到目标的 NRST，后面的读数一律不作数。" % pins)
+            dap.cmd([0x03])
+            return 1
+
+        # 3) 目标还在复位里，做线复位 + 读 DPIDR
+        line_reset(dap)
+        res = dp_transfer(dap, POSTED_DPIDR, clock_hz, resets=0)
+        ack, idcode = res[0] if res else (None, None)
+
+        # 4) 释放复位，让目标自己跑起来
+        dap.cmd([0x10, SWJ_PIN_NRESET, SWJ_PIN_NRESET, 0x00, 0x00, 0x00, 0x00])
+
+        if ack is None:
+            print(f"  第 {i+1} 轮：探针对复位态无响应")
+        elif ack == ACK_OK:
+            good += 1
+            print(f"  第 {i+1} 轮：ACK=0b{ack:03b}  **IDCODE=0x{idcode:08X}**")
+        else:
+            print(f"  第 {i+1} 轮：ACK=0b{ack:03b}  复位态下仍无有效应答")
+    dap.cmd([0x03])
+    print()
+    if good:
+        print(f"  结论：{good}/{rounds} 轮在复位态下读到了 DPIDR。")
+        print("  目标平时不应答是因为调试域掉了（低功耗或固件改了调试状态），"
+              "不是接线或探针的问题。")
+        return 0
+    print(f"  结论：按住复位也读不到（{good}/{rounds}）。")
+    print("  那么问题不在低功耗。要么复位线没接到目标（看上面 nRESET 的读回），")
+    print("  要么这根 SWD 线本来就没接到目标的 SWDIO。")
+    return 1
+
+
 def run_idcode(dap, clock_hz=1000000, turnaround=1, data_phase=False):
     """读目标 DP IDCODE —— 这一步才是"SWD 通路通不通"的判决。
 
@@ -668,6 +738,10 @@ def main():
     ap.add_argument("--dp-loop", type=int, metavar="轮数",
                     help="同一条 DP 读重复 N 次，统计 ACK 分布（ACK 不唯一时"
                          "后面所有单次判读都不成立）")
+    ap.add_argument("--connect-under-reset", action="store_true",
+                    help="按住目标复位不放，在复位态里读 DPIDR（调试域掉了的解法）")
+    ap.add_argument("--reset-target", action="store_true",
+                    help="只发一次 DAP_ResetTarget 复位脉冲")
     ap.add_argument("--scan-rounds", type=int, default=3,
                     help="--turnaround-scan 每格读几轮，默认 3")
     ap.add_argument("--swdio-level", action="store_true",
@@ -703,6 +777,13 @@ def main():
             return
         if args.dp_loop:
             sys.exit(run_dp_loop(dap, args.dp_loop, args.clock))
+        if args.reset_target:
+            r = dap.cmd([0x0A])
+            print(f"\n== DAP_ResetTarget -> {r.hex() if r else '超时'}"
+                  f"（1 = 固件真的驱动了 PA3/H1.11）")
+            return
+        if args.connect_under_reset:
+            sys.exit(run_connect_under_reset(dap, args.clock, args.scan_rounds))
         if args.idcode_loop:
             run_transfer_loop(dap, args.idcode_loop, args.clock)
             return

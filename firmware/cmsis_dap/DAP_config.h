@@ -172,6 +172,17 @@ __STATIC_INLINE void PORT_SWD_SETUP (void) {
   g.GPIO_Mode = GPIO_Mode_Out_PP;
   GPIO_Init(SWDIO_GPIO, &g);
 
+#if (DAP_NRESET_ENABLE != 0)
+  /* nRESET 上电必须是「已释放」= 高。NRST 是低有效，目标板自己有上拉；
+   * 这里若留低，等于上电就把目标按在复位里，等于没有复位线。 */
+  RCC_APB2PeriphClockCmd(DAP_NRESET_GPIO_CLOCKS, ENABLE);
+  GPIO_SetBits(DAP_NRESET_GPIO, DAP_NRESET_PIN);
+  g.GPIO_Pin   = DAP_NRESET_PIN;
+  g.GPIO_Speed = GPIO_Speed_2MHz;
+  g.GPIO_Mode  = GPIO_Mode_Out_PP;
+  GPIO_Init(DAP_NRESET_GPIO, &g);
+#endif
+
 }
 
 __STATIC_INLINE void PORT_JTAG_SETUP (void) {}
@@ -254,8 +265,52 @@ __STATIC_FORCEINLINE void PIN_SWDIO_OUT_DISABLE (void) {
 
 /* --- nRESET -------------------------------------------------------------- */
 
+/* PA3 -> R14 -> H1.11，netlist 里叫 DIR_O，是 H1 上唯一空着的复位通路。
+ * 这条线原先没接目标，2026-09-30 用户把目标的 NRST 接到 H1.11 之后，
+ * connect-under-reset 才成为可能 —— 而那正是「调试口不应答」的标准解法：
+ * 目标停在复位态时 DP 仍然活着，进了低功耗或者调试域掉了就只能靠这个拉回来。
+ *
+ * DAP_NRESET_ENABLE 置 0 就退回原来的空桩行为，方便没接复位线时编译对照。
+ * 开关必须是独立的数字：GPIOA 是指针宏，不能拿来做 #if 的条件。 */
+#define DAP_NRESET_ENABLE       1
+#define DAP_NRESET_GPIO         GPIOA
+#define DAP_NRESET_PIN          GPIO_Pin_3
+#define DAP_NRESET_GPIO_CLOCKS  RCC_APB2Periph_GPIOA
+
+/* 目标复位脉冲时长。ARM 的约定是至少 20 ms；H7 复位后要等内部电源稳定，
+ * 这里给足 25 ms 再释放。
+ *
+ * 延时自己实现：运行镜像的源文件清单里没有 debug.c，Delay_Ms 链不上。
+ * 这个循环在 96 MHz 下约 1 ms 一轮，具体宽度要用示波器在 H1.11 上量，别照着
+ * 注释里的估计值当真值。 */
+#define DAP_NRESET_ASSERT_MS    25U
+
+__STATIC_INLINE void DAP_DelayMs (uint32_t ms) {
+  volatile uint32_t n;
+  while (ms--) {
+    n = 24000U;
+    while (n--) {
+    }
+  }
+}
+
+#if (DAP_NRESET_ENABLE != 0)
+__STATIC_FORCEINLINE uint32_t PIN_nRESET_IN (void) {
+  return (DAP_NRESET_GPIO->INDR & DAP_NRESET_PIN) ? 1U : 0U;
+}
+
+/* NRST 低有效：bit=1 是释放（高），bit=0 是按住在复位（低）。 */
+__STATIC_FORCEINLINE void PIN_nRESET_OUT (uint32_t bit) {
+  if (bit & 1U) {
+    DAP_NRESET_GPIO->BSHR = DAP_NRESET_PIN;
+  } else {
+    DAP_NRESET_GPIO->BCR  = DAP_NRESET_PIN;
+  }
+}
+#else
 __STATIC_FORCEINLINE uint32_t PIN_nRESET_IN (void) { return 1U; }
 __STATIC_FORCEINLINE void PIN_nRESET_OUT (uint32_t bit) { (void)bit; }
+#endif
 
 __STATIC_FORCEINLINE uint32_t PIN_TDI_IN (void) { return 0U; }
 __STATIC_FORCEINLINE void PIN_TDI_OUT (uint32_t bit) { (void)bit; }
@@ -280,7 +335,18 @@ __STATIC_INLINE void DAP_SETUP (void) {
 }
 
 __STATIC_INLINE uint8_t RESET_TARGET (void) {
+#if (DAP_NRESET_ENABLE != 0)
+  /* 拉低 -> 保持 -> 释放。释放之后目标自己从复位跑起来。
+   * 主机随后发 connect-under-reset 序列时能在目标还在复位里就读到 DPIDR，
+   * 这是调试域已掉线时唯一还能拿到读数的办法。 */
+  PIN_nRESET_OUT(0U);
+  DAP_DelayMs(DAP_NRESET_ASSERT_MS);
+  PIN_nRESET_OUT(1U);
+  DAP_DelayMs(10U);
+  return 1U;
+#else
   return 0U;
+#endif
 }
 
 #endif /* __DAP_CONFIG_H__ */
