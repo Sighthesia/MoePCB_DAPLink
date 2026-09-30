@@ -437,6 +437,45 @@ SWJ_PIN_SWCLK = 1 << 0
 SWJ_PIN_SWDIO = 1 << 1
 
 
+def run_nreset_hold(dap, seconds, clock_hz):
+    """把 nRESET 按住若干秒，用来在示波器上量这条线到底通不通。
+
+    为什么需要单独一条命令：`DAP_ResetTarget` 的复位脉冲只有 25 ms，示波器很难
+    稳定抓到，而且它返回 1 只说明固件写了 BSHR/BCR —— **引脚即使还是输入态，
+    写寄存器也会成功**，所以那个返回值证明不了引脚被配成输出。
+
+    按住不动就够了：示波器一眼能看出 H1.11 有没有跟着变。同时把引脚读回打出来，
+    读回 1 = 线没通或者引脚没被驱动，后面所有读数都不成立。
+    """
+    print(f"\n== 按住 nRESET {seconds:g} 秒 ==")
+    dap.cmd([0x02, 0x01])
+    dap.cmd([0x11] + list(clock_hz.to_bytes(4, "little")))
+
+    # 选 nRESET、脚，目标电平 = 低
+    r = dap.cmd([0x10, 0x00, SWJ_PIN_NRESET, 0x00, 0x00, 0x00, 0x00])
+    print(f"  按下后引脚读回 = {r[1]:08b} (0x{r[1]:02X})" if r and len(r) > 1
+          else "  按下无响应")
+    if r and len(r) > 1 and not ((r[1] >> 7) & 1):
+        print("  -> nRESET 读回 0，引脚真的被拉低了。去示波器上看 H1.11。")
+    else:
+        print("  -> nRESET 读回 1：**这一位没被驱动**。要么 PA3->R14->H1.11 "
+              "这条路不通，要么引脚没被配成输出。")
+        print("     注意：DAP_ResetTarget 返回 1 并不能证明引脚是输出 —— "
+              "写 BSHR/BCR 在输入态下也照样成功。")
+    print(f"  现在保持按住 {seconds:g} 秒……")
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        time.sleep(0.05)
+
+    # 释放
+    dap.cmd([0x10, SWJ_PIN_NRESET, SWJ_PIN_NRESET, 0x00, 0x00, 0x00, 0x00])
+    r = dap.cmd([0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
+    print(f"  释放后引脚读回 = {r[1]:08b} (0x{r[1]:02X})" if r and len(r) > 1
+          else "  释放无响应")
+    dap.cmd([0x03])
+    return 0
+
+
 def run_connect_under_reset(dap, clock_hz, rounds=5):
     """connect-under-reset：按住目标复位不放，在复位态里读 DP IDCODE。
 
@@ -742,6 +781,8 @@ def main():
                     help="按住目标复位不放，在复位态里读 DPIDR（调试域掉了的解法）")
     ap.add_argument("--reset-target", action="store_true",
                     help="只发一次 DAP_ResetTarget 复位脉冲")
+    ap.add_argument("--nreset-hold", type=float, metavar="秒",
+                    help="把 nRESET 按住若干秒，配合示波器量这条线通不通")
     ap.add_argument("--scan-rounds", type=int, default=3,
                     help="--turnaround-scan 每格读几轮，默认 3")
     ap.add_argument("--swdio-level", action="store_true",
@@ -777,6 +818,9 @@ def main():
             return
         if args.dp_loop:
             sys.exit(run_dp_loop(dap, args.dp_loop, args.clock))
+        if args.nreset_hold:
+            run_nreset_hold(dap, args.nreset_hold, args.clock)
+            return
         if args.reset_target:
             r = dap.cmd([0x0A])
             print(f"\n== DAP_ResetTarget -> {r.hex() if r else '超时'}"

@@ -155,6 +155,46 @@ __STATIC_INLINE uint8_t DAP_GetProductFirmwareVersionString (char *str) {
   (void)str; return 0U;
 }
 
+/* --- nRESET 配置（必须定义在 PORT_SWD_SETUP 之前）----------------------
+ *
+ * PA3 -> R14 -> H1.11，netlist 里叫 DIR_O，是 H1 上唯一空着的复位通路。
+ * 这条线原先没接目标，2026-09-30 用户把目标的 NRST 接到 H1.11 之后，
+ * connect-under-reset 才成为可能 —— 而那正是「调试口不应答」的标准解法：
+ * 目标停在复位态时 DP 仍然活着，进了低功耗或者调试域掉了就只能靠这个拉回来。
+ *
+ * DAP_NRESET_ENABLE 置 0 就退回原来的空桩行为，方便没接复位线时编译对照。
+ * 开关必须是独立的数字：GPIOA 是指针宏，不能拿来做 #if 的条件。
+ *
+ * **定义位置有坑，踩过一次**：这组宏原先放在下面的「--- nRESET ---」段里，
+ * 而 PORT_SWD_SETUP 在它上面。预处理器按顺序处理，PORT_SWD_SETUP 里那句
+ * `#if (DAP_NRESET_ENABLE != 0)` 看到的是尚未定义的标识符，当成 0，**整段
+ * GPIO_Init 被丢掉了**。表现是：PIN_nRESET_OUT 照样编译（它在自己的 #if 之后），
+ * BSHR/BCR 照样写成功，DAP_ResetTarget 照样返回 1 —— 但 PA3 一直是输入态，
+ * 引脚读回永远是 1，示波器上那条线钉在 3.33 V 不动。
+ * 「写寄存器成功」根本不能证明引脚被配成了输出。
+ */
+#define DAP_NRESET_ENABLE       1
+#define DAP_NRESET_GPIO         GPIOA
+#define DAP_NRESET_PIN          GPIO_Pin_3
+#define DAP_NRESET_GPIO_CLOCKS  RCC_APB2Periph_GPIOA
+
+/* 目标复位脉冲时长。ARM 的约定是至少 20 ms；H7 复位后要等内部电源稳定，
+ * 这里给足 25 ms 再释放。
+ *
+ * 延时自己实现：运行镜像的源文件清单里没有 debug.c，Delay_Ms 链不上。
+ * 这个循环在 96 MHz 下的实际宽度要用示波器在 H1.11 上量，别照着注释里的
+ * 估计值当真值。 */
+#define DAP_NRESET_ASSERT_MS    25U
+
+__STATIC_INLINE void DAP_DelayMs (uint32_t ms) {
+  volatile uint32_t n;
+  while (ms--) {
+    n = 24000U;
+    while (n--) {
+    }
+  }
+}
+
 /* --- Port setup --------------------------------------------------------- */
 
 __STATIC_INLINE void PORT_SWD_SETUP (void) {
@@ -263,36 +303,8 @@ __STATIC_FORCEINLINE void PIN_SWDIO_OUT_DISABLE (void) {
   *cfg = (*cfg & ~(0xFU << shift)) | (0x8U << shift);
 }
 
-/* --- nRESET -------------------------------------------------------------- */
-
-/* PA3 -> R14 -> H1.11，netlist 里叫 DIR_O，是 H1 上唯一空着的复位通路。
- * 这条线原先没接目标，2026-09-30 用户把目标的 NRST 接到 H1.11 之后，
- * connect-under-reset 才成为可能 —— 而那正是「调试口不应答」的标准解法：
- * 目标停在复位态时 DP 仍然活着，进了低功耗或者调试域掉了就只能靠这个拉回来。
- *
- * DAP_NRESET_ENABLE 置 0 就退回原来的空桩行为，方便没接复位线时编译对照。
- * 开关必须是独立的数字：GPIOA 是指针宏，不能拿来做 #if 的条件。 */
-#define DAP_NRESET_ENABLE       1
-#define DAP_NRESET_GPIO         GPIOA
-#define DAP_NRESET_PIN          GPIO_Pin_3
-#define DAP_NRESET_GPIO_CLOCKS  RCC_APB2Periph_GPIOA
-
-/* 目标复位脉冲时长。ARM 的约定是至少 20 ms；H7 复位后要等内部电源稳定，
- * 这里给足 25 ms 再释放。
- *
- * 延时自己实现：运行镜像的源文件清单里没有 debug.c，Delay_Ms 链不上。
- * 这个循环在 96 MHz 下约 1 ms 一轮，具体宽度要用示波器在 H1.11 上量，别照着
- * 注释里的估计值当真值。 */
-#define DAP_NRESET_ASSERT_MS    25U
-
-__STATIC_INLINE void DAP_DelayMs (uint32_t ms) {
-  volatile uint32_t n;
-  while (ms--) {
-    n = 24000U;
-    while (n--) {
-    }
-  }
-}
+/* --- nRESET 引脚访问 ------------------------------------------------------
+ * 引脚和开关的定义在文件上面 PORT_SWD_SETUP 那一段，理由见那里的说明。 */
 
 #if (DAP_NRESET_ENABLE != 0)
 __STATIC_FORCEINLINE uint32_t PIN_nRESET_IN (void) {
