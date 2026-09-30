@@ -246,6 +246,191 @@ def run_turnaround_scan(dap, clock_hz, rounds=3):
     return 1
 
 
+def line_reset(dap):
+    """ADIv5 标准的线复位：51 个高 → 16 个低 → 51 个高。
+
+    规范（ADIv5 §3.1.1 Line reset）要求：SWDIO 连续至少 50 个高时钟，之后至少
+    16 个低时钟，然后才能发第一个请求。改对之后**读数没有变化**，仍然是 0b111 ——
+    所以线复位形状**不是**本故障的原因。这里保留正确的形状，只是因为它本来就该
+    这么发，不要因为"改了也没用"就退回不合规范的形式（那种写法在别的目标上会出问题）。
+
+    记一条方法教训：改成规范形状之后很容易顺手写成"修好了"，但同一根线同一秒的读数
+    才是判据。
+    """
+    dap.cmd([0x12, 51] + [0xFF] * 7)      # 51 个高
+    dap.cmd([0x12, 16, 0x00, 0x00])       # 16 个低
+    dap.cmd([0x12, 51] + [0xFF] * 7)      # 51 个高
+
+
+def dp_transfer(dap, ops, clock_hz, turnaround=1, data_phase=False, resets=1):
+    """通用 DAP_Transfer：ops 是 (请求字节, 数据或 None) 的列表。
+
+    **必须先发 DAP_Connect(SWD)。** 少了这一步，固件里 `DAP_Data.debug_port` 仍是
+    DAP_PORT_AUTODETECT(0)，`DAP_Transfer` 的 switch 落到 `default:` 的
+    `DAP_Dummy_Transfer`，回三个字节 `05 00 00` —— 那是固件常量，**不是线上的读数**。
+    2026-09-30 排障时踩过：pyocd 在一种打开方式下不发 DAP_Connect，于是它报出来的
+    FAULT / No ACK 全是空实现的返回值，"写有应答读没有"那个假不对称也是这么来的。
+    判 ACK 之前先确认 DAP_Connect 发了。
+
+    DAP_Transfer 的包格式（固件侧 DAP_ProcessCommand 会先把 request 指针推过命令
+    ID，所以 DAP_SWD_Transfer 里那句 `request++; // Ignore DAP index` 跳掉的其实是
+    **DAP Index** 字节，Transfer Count 落在包里的第 3 个字节）：
+
+        [0] 0x05 命令   [1] DAP Index   [2] Transfer Count（字面次数）
+        [3] 整条传输的 Request(APnDP/RnW)   [4..] 每项 1 字节请求 (+ 写则 4 字节数据)
+
+    每项的请求字节位域（DAP.h:152-155）：bit0 APnDP(0=DP,1=AP)、bit1 RnW(0=写,1=读)、
+    bit2 A2、bit3 A3。DP 寄存器偏移只有 4 位，所以 A[3:2] 就是偏移的高 2 位：
+
+        偏移 0x00 DPIDR/ABORT  0x04 CTRL/STAT  0x08 SELECT  0x0C RDBUFF
+        读       0x02          0x06            0x0A        0x0E
+        写       0x00          0x04            0x08        0x0C
+
+    返回 [(ACK, 数据或 None), ...]，一次传输一项。
+    """
+    dap.cmd([0x02, 0x01])                                    # DAP_Connect(SWD)
+    if r_is_bad(dap.cmd([0x11] + list(clock_hz.to_bytes(4, "little")))):
+        return None
+    set_turnaround(dap, turnaround, data_phase)
+    for _ in range(resets):
+        line_reset(dap)
+
+    req = [0x05, 0x00, len(ops), 0x00]                      # 整条传输 = DP 读
+    for rb, data in ops:
+        req.append(rb)
+        if data is not None:
+            req += list(data.to_bytes(4, "little"))
+    r = dap.cmd(req)
+    dap.cmd([0x03])                                         # DAP_Disconnect
+    if r is None or len(r) < 3 or r[0] != 0x05:
+        return None
+    out = []
+    pos = 2
+    for rb, data in ops:
+        if pos >= len(r):
+            break
+        ack = r[pos] & 0x07
+        if ack == ACK_OK and pos + 4 < len(r):
+            out.append((ack, int.from_bytes(r[pos + 1:pos + 5], "little")))
+            pos += 5
+        elif ack == ACK_OK:
+            out.append((ack, None))
+            pos += 1
+        else:
+            out.append((ack, None))
+            pos += 1
+    return out
+
+
+def r_is_bad(r):
+    return r is None or len(r) < 2 or r[1] != 0x00
+
+
+# 读 DPIDR 的正确两步投递式序列，见 dp_transfer() 的说明。
+POSTED_DPIDR = [(0x02, None), (0x0E, None)]
+
+DP_REGS = {
+    0x00: "DPIDR / ABORT",
+    0x04: "CTRL/STAT",
+    0x08: "SELECT",
+    0x0C: "RDBUFF",
+}
+
+
+def run_dp_scan(dap, clock_hz):
+    """把 DP 上的四个寄存器挨个读一遍、挨个写一遍，逐次报 ACK。
+
+    为什么要这么扫：AGENTS.md 记着一个至今没解释的不对称 —— **DP 写有应答
+    (FAULT 0b100)，DP 读一律 0b111**。0b100 意味着目标**认出了帧**，0b111 意味着没
+    认出，两者指向完全不同的原因。既然写能被认出，就该知道读到底卡在哪一步：
+    是请求字节本身没被认，还是应答相位根本没读到。
+
+    顺带把 DPIDR 的正确读法一起验掉。`--idcode` 一直在发 `0x0E 0x0E`，而 0x0E 是
+    **读 RDBUFF**，不是读 DPIDR（DPIDR 是偏移 0x00，读它要 0x02）。连着读两次
+    RDBUFF 拿不到 DPIDR。正确的投递式读法是：先投递读 DPIDR(0x02)，再读
+    RDBUFF(0x0E) 取回结果。
+    """
+    print(f"\n== DP 寄存器扫描（{clock_hz // 1000} kHz）==")
+    print("  ACK 0b001=OK  0b100=FAULT(目标认出了帧)  0b111=没应答(无分辨力)")
+
+    print("\n-- 逐个读 --")
+    for off, name in DP_REGS.items():
+        rb = off | 0x02                                     # RnW=1
+        res = dp_transfer(dap, [(rb, None)], clock_hz)
+        if res is None:
+            print(f"  读 0x{off:02X} {name:<12} 探针无响应")
+        else:
+            ack, val = res[0]
+            tail = f"  值={val:08X}" if val is not None else ""
+            print(f"  读 0x{off:02X} {name:<12} ACK=0b{ack:03b}{tail}")
+
+    print("\n-- 逐个写（写 0，不改状态；SELECT 写 0 = 选 AP0）--")
+    for off, name in DP_REGS.items():
+        rb = off & 0xFC                                     # RnW=0
+        res = dp_transfer(dap, [(rb, 0)], clock_hz)
+        if res is None:
+            print(f"  写 0x{off:02X} {name:<12} 探针无响应")
+        else:
+            print(f"  写 0x{off:02X} {name:<12} ACK=0b{res[0][0]:03b}")
+
+    print("\n-- DPIDR 正确投递式读：先 0x02 投递，再 0x0E 取回 --")
+    res = dp_transfer(dap, POSTED_DPIDR, clock_hz)
+    if res is None:
+        print("  探针无响应")
+    else:
+        for (rb, _), (ack, val) in zip(POSTED_DPIDR, res):
+            tail = f"  值={val:08X}" if val is not None else ""
+            print(f"  请求 0x{rb:02X}  ACK=0b{ack:03b}{tail}")
+
+    print("\n-- 对照：旧写法 0x0E 0x0E（连读两次 RDBUFF，拿不到 DPIDR）--")
+    res = dp_transfer(dap, [(0x0E, None), (0x0E, None)], clock_hz)
+    if res is not None:
+        for i, (ack, val) in enumerate(res):
+            tail = f"  值={val:08X}" if val is not None else ""
+            print(f"  第 {i + 1} 项 0x0E  ACK=0b{ack:03b}{tail}")
+
+
+def run_dp_loop(dap, rounds, clock_hz):
+    """把**完全相同**的一条 DP 读重复 rounds 次，统计 ACK 和返回值的分布。
+
+    为什么要统计分布而不是看一次：2026-09-30 这轮里，同一条读在不同轮次给出过
+    0b111、0b100(FAULT)、0 三种互不相同的 ACK。**ACK 不稳定本身就是结论** ——
+    说明读到的不是线上的确定性应答，而是噪声/错位被当成了应答。单看一次，
+    任何一种都会被当成"有意义的结果"。
+
+    所以这个统计是本项目最该先跑的一步：分布集中在一个值上才有判读价值，
+    分布散开就说明后面所有基于 ACK 的结论都不成立。
+    """
+    print(f"\n== 同一条 DP 读重复 {rounds} 次（{clock_hz // 1000} kHz）==")
+    acks = {}
+    values = {}
+    for _ in range(rounds):
+        res = dp_transfer(dap, POSTED_DPIDR, clock_hz)
+        if res is None:
+            acks["探针无响应"] = acks.get("探针无响应", 0) + 1
+            continue
+        for ack, val in res:
+            key = f"0b{ack:03b}"
+            acks[key] = acks.get(key, 0) + 1
+            if val is not None:
+                values[val] = values.get(val, 0) + 1
+    dap.cmd([0x03])
+    total = sum(acks.values()) or 1
+    print("  ACK 分布：")
+    for k, v in sorted(acks.items()):
+        print(f"    {k:<12} ×{v:<5} ({100 * v / total:.1f}%)")
+    if len(acks) > 1:
+        print("  -> ACK 不唯一。这条读**没有确定性的应答**，任何单次读数都不可判读：")
+        print("     把它当成\"目标不应答\"或者\"目标认出了帧\"都是在解读噪声。")
+    if values:
+        print("  取回的值分布：")
+        for k, v in sorted(values.items()):
+            print(f"    0x{k:08X}  ×{v}")
+    else:
+        print("  一次都没取回过值。")
+    return 0 if len(acks) == 1 else 1
+
+
 def run_idcode(dap, clock_hz=1000000, turnaround=1, data_phase=False):
     """读目标 DP IDCODE —— 这一步才是"SWD 通路通不通"的判决。
 
@@ -478,6 +663,11 @@ def main():
                     help="写传输也总是发数据相位")
     ap.add_argument("--turnaround-scan", action="store_true",
                     help="周转 1..4 全扫一遍：分辨\"等待不够\"还是\"目标不应答\"")
+    ap.add_argument("--dp-scan", action="store_true",
+                    help="DP 四个寄存器逐个读写，逐次报 ACK（查\"写有应答读没有\"）")
+    ap.add_argument("--dp-loop", type=int, metavar="轮数",
+                    help="同一条 DP 读重复 N 次，统计 ACK 分布（ACK 不唯一时"
+                         "后面所有单次判读都不成立）")
     ap.add_argument("--scan-rounds", type=int, default=3,
                     help="--turnaround-scan 每格读几轮，默认 3")
     ap.add_argument("--swdio-level", action="store_true",
@@ -508,6 +698,11 @@ def main():
             return
         if args.turnaround_scan:
             sys.exit(run_turnaround_scan(dap, args.clock, args.scan_rounds))
+        if args.dp_scan:
+            run_dp_scan(dap, args.clock)
+            return
+        if args.dp_loop:
+            sys.exit(run_dp_loop(dap, args.dp_loop, args.clock))
         if args.idcode_loop:
             run_transfer_loop(dap, args.idcode_loop, args.clock)
             return
