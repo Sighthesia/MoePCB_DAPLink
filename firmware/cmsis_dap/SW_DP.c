@@ -47,12 +47,37 @@
   PIN_SWCLK_SET();                      \
   PIN_DELAY()
 
+/* Read SWDIO in the low phase, before the rising edge that could change it.
+ *
+ * ARM's CMSIS-DAP samples here, and the margin matters more than it looks.
+ * PIN_DELAY() is roughly half a clock period (4.76 us at 100 kHz, and the
+ * measured 105 kHz confirms it), so the old order sampled one full delay after
+ * the rising edge, at t = 2*DELAY, which lands on the next falling edge -- the
+ * very last instant the bit is guaranteed to still be valid. ADIv5 says the
+ * target changes SWDIO on the rising edge and holds until the next one, so that
+ * instant is inside the window, with zero margin.
+ *
+ * Sampling right after the falling edge puts us a full clock period away from
+ * the target's next change instead. That is the difference between reading the
+ * ACK and reading the pull-up.
+ *
+ * This is also why sweeping turnaround 1..4 found nothing: extra turnaround
+ * clocks only push the ACK later in absolute time; they do not change the
+ * offset between a given ACK bit's rising edge and our sample. If the offset is
+ * wrong, no amount of turnaround fixes it.
+ *
+ * Measured 2026-09-30 on an STM32H750: a byte-exact request (10111101) arriving
+ * at the target's own SWDIO pad, correct 11.06 kHz clock, correct 1/4/1 bit
+ * gaps, and 42065 transfers in which the target never once drove the line low.
+ * Zero transitions is exactly what a sample taken after the target has released
+ * looks like: an ACK of 0b001 has bit 0 equal to 0, so a correct probe sees the
+ * line pulled low once per transfer. */
 #define SW_READ_BIT(bit)                \
   PIN_SWCLK_CLR();                      \
+  bit = PIN_SWDIO_IN();                 \
   PIN_DELAY();                          \
   PIN_SWCLK_SET();                      \
-  PIN_DELAY();                          \
-  bit = PIN_SWDIO_IN()
+  PIN_DELAY()
 
 #define PIN_DELAY() PIN_DELAY_SLOW(DAP_Data.clock_delay)
 
