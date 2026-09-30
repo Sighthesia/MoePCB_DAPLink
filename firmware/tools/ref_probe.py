@@ -175,7 +175,11 @@ def describe(d):
 
 
 def read_idcode(d, clk, resets=2):
-    d.cmd([DAP_CONNECT, 0x00])
+    # DAP_Connect 的 Port：0 = JTAG，**1 = SWD**。传 0 会让固件切到 JTAG 模式，
+    # PORT_SWD_SETUP() 不执行，SWD 引脚停在复位态的输入上——线上什么都看不到，
+    # 而 DAP_Transfer 照样回一个长度正确的应答，ACK 恒 0b111。
+    # 那种"读数"和没接探针完全一样，不能当成对照结果。
+    d.cmd([DAP_CONNECT, 0x01])
     d.cmd([DAP_SWJ_PINS, 0x00, 0x00])
     d.cmd([DAP_SWJ_CLOCK] + list(struct.pack("<I", clk)))
     for _ in range(resets):
