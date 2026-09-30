@@ -152,20 +152,115 @@ KNOWN_CORES = {
 }
 
 
-def run_idcode(dap, clock_hz=1000000):
+def set_turnaround(dap, turnaround, data_phase=False):
+    """DAP_SWD_Configure：设 SWD 周转时钟数（1~4）和是否总是发数据相位。
+
+    周转是探针放开 SWDIO 之后、开始采 ACK 之前空转的时钟数。固件里
+    `DAP_Data.swd_conf.turnaround = (value & 0x03) + 1`，所以线上的取值是 1~4。
+
+    为什么值得单独扫：周转期间 SWDIO 上是本机那根 40k 内部上拉在撑着，目标
+    要靠它把总线接过去。只给一个时钟就采 ACK 的话，目标还没接管，采到的三位
+    就全是 1 —— 正好是那个 0b111。有些目标能容忍，有些不能。
+    """
+    value = (turnaround - 1) & 0x03
+    if data_phase:
+        value |= 0x04
+    r = dap.cmd([0x13, value])
+    if r is None or len(r) < 2 or r[1] != 0x00:
+        print(f"  DAP_SWD_Configure(周转={turnaround}"
+              f"{', 数据相位' if data_phase else ''}) 失败 -> "
+              f"{r.hex() if r else '超时'}")
+        return False
+    return True
+
+
+def read_idcode_once(dap, clock_hz, turnaround, data_phase=False):
+    """连一次 SWD、读一次 DP IDCODE，返回 (ACK, IDCODE)。
+
+    单独抽出来是为了让 --turnaround-scan 能对每个参数组合做完全一样的动作，
+    唯一的变量是周转时钟数 —— 这样读数之间的差异才能归到那一个参数上。
+    """
+    r = dap.cmd([0x02, 0x01])                      # DAP_Connect(SWD)
+    if r is None or len(r) < 2 or r[1] != 0x01:
+        return None, None
+    dap.cmd([0x11] + list(clock_hz.to_bytes(4, "little")))   # DAP_SWJ_Clock
+    set_turnaround(dap, turnaround, data_phase)
+    dap.cmd([0x12, 0x40] + [0xFF] * 8)            # 线复位 64 个全 1 时钟
+    # posted read：Transfer Count 是字面次数，0x02 = 两次传输，两个请求字节都是
+    # 读 DPIDR（0x0E），第二次才拿到真正的值。详见 run_idcode() 里的说明。
+    r = dap.cmd([0x05, 0x00, 0x02, 0x0E, 0x0E])
+    dap.cmd([0x03])                               # DAP_Disconnect
+    if r is None or len(r) < 3 or r[0] != 0x05:
+        return None, None
+    count = r[1]
+    acks = [r[2 + i * 4] & 7 for i in range(count + 1)] if len(r) > 2 else []
+    ack = acks[-1] if acks else None
+    off = 2 + (len(acks) - 1) * 4 + 1
+    idcode = int.from_bytes(r[off:off + 4], "little") if ack == ACK_OK \
+        and len(r) >= off + 4 else 0
+    return ack, idcode
+
+
+def run_turnaround_scan(dap, clock_hz, rounds=3):
+    """扫周转时钟数 1..4（数据相位关/开），每个组合重连重读几轮。
+
+    这是一个分辨力实验。0b111 是"那头没应答"的默认值，把它单独拿出来说明不了
+    任何事；但如果**只有**某个周转值能读出 IDCODE，那就是有分辨力的结论：
+    问题在探针放开 SWDIO 到采 ACK 之间给的等待不够，而不在目标、接线或协议格式。
+
+    每一格读几轮再统计，是为了区分"真的稳定有效"和"碰巧蒙对一次"——
+    一次成功在这个项目里已经栽过跟头（见 AGENTS.md 里的方法教训）。
+    """
+    print(f"\n== 周转时钟扫描（{clock_hz // 1000} kHz，每格 {rounds} 轮）==")
+    print("  ACK 0b001 = 目标应答；0b111 = 没应答（默认值，没有分辨力）。")
+    results = {}
+    for data_phase in (False, True):
+        for ta in (1, 2, 3, 4):
+            tally = {}
+            for _ in range(rounds):
+                ack, idcode = read_idcode_once(dap, clock_hz, ta, data_phase)
+                if ack is None:
+                    tally["无响应"] = tally.get("无响应", 0) + 1
+                else:
+                    key = f"0b{ack:03b}"
+                    tally[key] = tally.get(key, 0) + 1
+                    if ack == ACK_OK and idcode:
+                        results[(ta, data_phase)] = idcode
+            dist = "、".join(f"{k}×{v}" for k, v in sorted(tally.items()))
+            print(f"  周转={ta}  数据相位={'开' if data_phase else '关'}   {dist}")
+    dap.cmd([0x03])
+    print()
+    if results:
+        print("  读到了：")
+        for (ta, dp), idcode in sorted(results.items()):
+            print(f"    周转={ta} 数据相位={'开' if dp else '关'}"
+                  f"  IDCODE=0x{idcode:08x}")
+        best = sorted(results)[0]
+        print(f"\n  结论：默认的周转=1 读不出，但周转={best[0]} 能读出 "
+              f"IDCODE=0x{results[best]:08x}。")
+        print("  这说明探针放开 SWDIO 到采 ACK 之间等待不够——目标和接线都是好的。")
+        return 0
+    print("  全部组合都没读出。0b111 区分不了\"目标不应答\"和\"线没接到目标\"，")
+    print("  所以这一格没有结论。必须换一块已知能用的探针读同一套线，")
+    print("  见 firmware/tools/CROSSCHECK.md。")
+    return 1
+
+
+def run_idcode(dap, clock_hz=1000000, turnaround=1, data_phase=False):
     """读目标 DP IDCODE —— 这一步才是"SWD 通路通不通"的判决。
 
     线序自检只证明 SWJ 层能发时钟和数据，那两根线就算接到空气里也一样会成功。
     只有目标在 DP 上应答，才是整条路真的通的证据。
     """
-    print(f"\n== 目标 IDCODE（判决步，{clock_hz // 1000} kHz）==")
+    print(f"\n== 目标 IDCODE（判决步，{clock_hz // 1000} kHz，"
+          f"周转={turnaround}{'，数据相位' if data_phase else ''}）==")
 
     r = dap.cmd([0x02, 0x01])                      # DAP_Connect(SWD)
     if r is None or len(r) < 2 or r[1] != 0x01:
         print(f"  DAP_Connect 失败 -> {r.hex() if r else '超时'}，探针没连上 SWD")
         return None
     dap.cmd([0x11] + list(clock_hz.to_bytes(4, "little")))   # DAP_SWJ_Clock
-    dap.cmd([0x13, 0x00])                         # DAP_SWD_Configure(周转=1, 无数据相位)
+    set_turnaround(dap, turnaround, data_phase)
     dap.cmd([0x12, 0x40] + [0xFF] * 8)            # 线复位 64 个全 1 时钟
 
     # DAP_Transfer 的 Transfer Count 在本实现里是**字面次数**，不是"次数-1"：
@@ -377,6 +472,14 @@ def main():
     ap.add_argument("--swd", action="store_true", help="额外做 SWD 线序自检")
     ap.add_argument("--idcode", action="store_true",
                     help="读目标 DP IDCODE（判决步：线序自检接空气也会过）")
+    ap.add_argument("--turnaround", type=int, choices=(1, 2, 3, 4), default=1,
+                    help="SWD 周转时钟数，默认 1（固件默认值）")
+    ap.add_argument("--data-phase", action="store_true",
+                    help="写传输也总是发数据相位")
+    ap.add_argument("--turnaround-scan", action="store_true",
+                    help="周转 1..4 全扫一遍：分辨\"等待不够\"还是\"目标不应答\"")
+    ap.add_argument("--scan-rounds", type=int, default=3,
+                    help="--turnaround-scan 每格读几轮，默认 3")
     ap.add_argument("--swdio-level", action="store_true",
                     help="读 SWDIO 在输入上拉下的电平，判断线上有没有东西拉低它")
     ap.add_argument("--idcode-loop", type=float, metavar="秒",
@@ -403,6 +506,8 @@ def main():
         if args.swdio_level:
             run_swdio_level(dap)
             return
+        if args.turnaround_scan:
+            sys.exit(run_turnaround_scan(dap, args.clock, args.scan_rounds))
         if args.idcode_loop:
             run_transfer_loop(dap, args.idcode_loop, args.clock)
             return
@@ -420,7 +525,8 @@ def main():
         if args.swd:
             run_swd(dap)
         if args.idcode:
-            sys.exit(0 if run_idcode(dap, args.clock) is not None else 1)
+            sys.exit(0 if run_idcode(dap, args.clock, args.turnaround,
+                                     args.data_phase) is not None else 1)
         sys.exit(0 if ok else 1)
     finally:
         dap.close()
