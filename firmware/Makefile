@@ -140,7 +140,7 @@ swd-selftest: $(SWD_SELFTEST_TARGET).hex $(SWD_SELFTEST_TARGET).bin
 swd-selftest-reimu: $(SWD_SELFTEST_REIMU_TARGET).hex $(SWD_SELFTEST_REIMU_TARGET).bin
 
 clean:
-	rm -f $(BUILD)/cirno_gpio_test.* $(BUILD)/cirno_dap.* $(BUILD)/cirno_usb_hid_probe.* $(BUILD)/cirno_usb_dap_isolation.* $(BUILD)/cirno_usb_dap_native.* $(BUILD)/cirno_usb_dap_native_runtime*.* $(BUILD)/cirno_usb_dap_debug_*.* $(BUILD)/cirno_swd_selftest*.*
+	rm -f $(BUILD)/cirno_gpio_test.* $(BUILD)/cirno_h1_pinmap.* $(BUILD)/cirno_dap.* $(BUILD)/cirno_usb_hid_probe.* $(BUILD)/cirno_usb_dap_isolation.* $(BUILD)/cirno_usb_dap_native.* $(BUILD)/cirno_usb_dap_native_runtime*.* $(BUILD)/cirno_usb_dap_debug_*.* $(BUILD)/cirno_swd_selftest*.*
 
 check-sdk:
 	@test -f "$(SDK_DIR)/.git/HEAD" && test "$$(git -C "$(SDK_DIR)" rev-parse HEAD)" = "$(SDK_REVISION)" || \
@@ -608,6 +608,25 @@ $(TOUCH_SELFTEST_BASELINE_TARGET).hex: $(TOUCH_SELFTEST_BASELINE_TARGET).elf
 $(TOUCH_SELFTEST_BASELINE_TARGET).bin: $(TOUCH_SELFTEST_BASELINE_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
+# H1 pin map survey: one square wave frequency per header pad, no USB and no
+# host. Measures the pin map instead of inferring it from the netlist, which is
+# where H1.7 = CLK_O and H1.11 = DIR_O came from until now -- neither was ever
+# checked against the physical part. See firmware/tools/H1_PINMAP.md.
+PINMAP_TARGET := $(BUILD)/cirno_h1_pinmap
+
+.PHONY: h1-pinmap
+h1-pinmap: $(PINMAP_TARGET).bin
+
+$(PINMAP_TARGET).elf: $(DAP_DIR)/h1_pinmap_main.c $(STARTUP) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -nostartfiles $(DAP_DIR)/h1_pinmap_main.c \
+		$(EXAMPLE)/system_ch32v20x.c $(SRC)/Peripheral/src/ch32v20x_gpio.c \
+		$(SRC)/Peripheral/src/ch32v20x_rcc.c $(STARTUP) $(DAP_LDFLAGS) \
+		-Wl,-Map=$(PINMAP_TARGET).map -o $@
+	$(SIZE) $@
+
+$(PINMAP_TARGET).bin: $(PINMAP_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
 # The runtime sources are syntax-checked twice, with and without RUNTIME_DEFS:
 # every one of the v2 interface's #ifdefs lives in a file the other targets
 # share, so a check that only ever sees one variant proves nothing about the
@@ -622,3 +641,4 @@ check: check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(SWD_SELFTEST_CLOCK_DEFS) -DSWD_PINS_REIMU -fsyntax-only $(SWD_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -fsyntax-only $(TOUCH_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DTOUCH_SELFTEST_FROZEN_BASELINE -fsyntax-only $(TOUCH_SELFTEST_SOURCES)
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -nostartfiles -fsyntax-only $(DAP_DIR)/h1_pinmap_main.c
