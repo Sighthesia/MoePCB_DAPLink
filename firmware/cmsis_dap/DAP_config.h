@@ -197,26 +197,26 @@ __STATIC_INLINE void DAP_DelayMs (uint32_t ms) {
 
 /* --- Port setup --------------------------------------------------------- */
 
-/* Output slew rate for SWCLK/SWDIO.
+/* Output slew rate for SWCLK/SWDIO, expressed as the raw CFG nibble.
  *
- * CH32V20x packs the GPIO CFG nibble as MODE[1:0] = slew, CNF[1:0] = mode, so
- * push-pull is MODE 00/01/11 for 2/10/50 MHz and CNF 00. 50 MHz is 0x3.
+ * CH32V20x does NOT use the STM32F1 nibble order. From the SDK's GPIO_Init:
  *
- * Dropped from 50 MHz to 2 MHz on 2026-10-01 as a single-variable experiment.
- * HONEST WARNING: this is a weak hypothesis and it is on the record as such.
- * The reason it lost most of its motivation is the overshoot measurement --
- * our 4.60 V pk-pk on a 3.3 V line was identical to the XRDAP's 4.60 V, so slew
- * rate is evidently not what makes one probe work and the other not. What
- * remains is that slew changes the electrical environment the target sees, and
- * after the request phase, clock waveform, turnaround, line reset, register and
- * sample point have all been excluded, there is very little left to turn.
+ *     currentmode = GPIO_Mode & 0x0F;
+ *     if (GPIO_Mode & 0x10) currentmode |= GPIO_Speed;
  *
- * If this does not fix it, do not re-try it at 10 MHz: the result either
- * confirms slew is irrelevant or it found something, and a third point on the
- * same curve only separates those two. The next thing to spend a flash on is
- * the SWDIO release, which is the one place the remaining difference can still
- * live. */
-#define DAP_SWD_SLEW_BITS       0x0U        /* push-pull, 2 MHz */
+ * so the nibble is CNF in bits [1:0] plus the GPIOSpeed_TypeDef ordinal in bits
+ * [3:2], and the speed field is only merged for modes with bit4 set. With
+ * GPIO_Speed_10MHz=1, GPIO_Speed_2MHz=2, GPIO_Speed_50MHz=3:
+ *
+ *     0x0 analog input   0x2 push-pull 2 MHz   0x3 push-pull 50 MHz
+ *     0x4 input floating 0x8 input + pull-up/down (pull direction = ODR)
+ *
+ * PIN_SWDIO_OUT_ENABLE writes the nibble directly instead of going through
+ * GPIO_Init, so it has to spell the value out itself -- and 0x0 is NOT "slow
+ * push-pull", it is analog input. Getting that wrong silences SWDIO entirely
+ * and the symptom is indistinguishable from "target not answering".
+ */
+#define DAP_SWD_SLEW_BITS       0x2U        /* push-pull, 2 MHz */
 #define DAP_SWD_GPIO_SPEED      GPIO_Speed_2MHz
 
 __STATIC_INLINE void PORT_SWD_SETUP (void) {
