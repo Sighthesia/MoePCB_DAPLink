@@ -213,11 +213,20 @@ __STATIC_INLINE void DAP_DelayMs (uint32_t ms) {
  *
  * PIN_SWDIO_OUT_ENABLE writes the nibble directly instead of going through
  * GPIO_Init, so it has to spell the value out itself -- and 0x0 is NOT "slow
- * push-pull", it is analog input. Getting that wrong silences SWDIO entirely
- * and the symptom is indistinguishable from "target not answering".
+ * push-pull", it is analog input. Getting that wrong silences SWDIO entirely,
+ * the symptom is indistinguishable from "target not answering", and because
+ * DAP_Connect is only sent once per session, the pin stays analog for every
+ * transfer after the first. That happened; the capture came back dead and the
+ * 60/60 reading from that build is void.
+ *
+ * Left at 0x3, the value this has always had. 2 MHz is a one-constant change,
+ * but it is a weak hypothesis -- our 4.60 V pk-pk overshoot measured the same as
+ * the XRDAP's, so slew is evidently not what separates a working probe from this
+ * one. Do not spend a flash on it before the waveform comparison: comparing
+ * against a probe that is known-good tells you more than another knob.
  */
-#define DAP_SWD_SLEW_BITS       0x2U        /* push-pull, 2 MHz */
-#define DAP_SWD_GPIO_SPEED      GPIO_Speed_2MHz
+#define DAP_SWD_SLEW_BITS       0x3U        /* push-pull, 50 MHz */
+#define DAP_SWD_GPIO_SPEED      GPIO_Speed_50MHz
 
 __STATIC_INLINE void PORT_SWD_SETUP (void) {
   GPIO_InitTypeDef g = {0};
