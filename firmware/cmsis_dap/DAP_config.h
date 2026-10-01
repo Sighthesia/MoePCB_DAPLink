@@ -197,19 +197,42 @@ __STATIC_INLINE void DAP_DelayMs (uint32_t ms) {
 
 /* --- Port setup --------------------------------------------------------- */
 
+/* Output slew rate for SWCLK/SWDIO.
+ *
+ * CH32V20x packs the GPIO CFG nibble as MODE[1:0] = slew, CNF[1:0] = mode, so
+ * push-pull is MODE 00/01/11 for 2/10/50 MHz and CNF 00. 50 MHz is 0x3.
+ *
+ * Dropped from 50 MHz to 2 MHz on 2026-10-01 as a single-variable experiment.
+ * HONEST WARNING: this is a weak hypothesis and it is on the record as such.
+ * The reason it lost most of its motivation is the overshoot measurement --
+ * our 4.60 V pk-pk on a 3.3 V line was identical to the XRDAP's 4.60 V, so slew
+ * rate is evidently not what makes one probe work and the other not. What
+ * remains is that slew changes the electrical environment the target sees, and
+ * after the request phase, clock waveform, turnaround, line reset, register and
+ * sample point have all been excluded, there is very little left to turn.
+ *
+ * If this does not fix it, do not re-try it at 10 MHz: the result either
+ * confirms slew is irrelevant or it found something, and a third point on the
+ * same curve only separates those two. The next thing to spend a flash on is
+ * the SWDIO release, which is the one place the remaining difference can still
+ * live. */
+#define DAP_SWD_SLEW_BITS       0x0U        /* push-pull, 2 MHz */
+#define DAP_SWD_GPIO_SPEED      GPIO_Speed_2MHz
+
 __STATIC_INLINE void PORT_SWD_SETUP (void) {
   GPIO_InitTypeDef g = {0};
 
   RCC_APB2PeriphClockCmd(SWD_GPIO_CLOCKS, ENABLE);
   GPIO_ResetBits(SWCLK_GPIO, SWCLK_PIN);
   g.GPIO_Pin   = SWCLK_PIN;
-  g.GPIO_Speed = GPIO_Speed_50MHz;
+  g.GPIO_Speed = DAP_SWD_GPIO_SPEED;
   g.GPIO_Mode  = GPIO_Mode_Out_PP;
   GPIO_Init(SWCLK_GPIO, &g);
 
   GPIO_SetBits(SWDIO_GPIO, SWDIO_PIN);
-  g.GPIO_Pin  = SWDIO_PIN;
-  g.GPIO_Mode = GPIO_Mode_Out_PP;
+  g.GPIO_Pin   = SWDIO_PIN;
+  g.GPIO_Speed = DAP_SWD_GPIO_SPEED;
+  g.GPIO_Mode  = GPIO_Mode_Out_PP;
   GPIO_Init(SWDIO_GPIO, &g);
 
 #if (DAP_NRESET_ENABLE != 0)
@@ -289,10 +312,10 @@ __STATIC_FORCEINLINE void PIN_SWDIO_OUT (uint32_t bit) {
 }
 
 __STATIC_FORCEINLINE void PIN_SWDIO_OUT_ENABLE (void) {
-  /* Push-pull output (50 MHz). Direction is released before target ACK/data. */
+  /* Push-pull output. Direction is released before target ACK/data. */
   volatile uint32_t *cfg = &SWDIO_CFG_REG;
   uint32_t shift = SWDIO_CFG_SHIFT();
-  *cfg = (*cfg & ~(0xFU << shift)) | (0x3U << shift);
+  *cfg = (*cfg & ~(0xFU << shift)) | (DAP_SWD_SLEW_BITS << shift);
 }
 
 __STATIC_FORCEINLINE void PIN_SWDIO_OUT_DISABLE (void) {
