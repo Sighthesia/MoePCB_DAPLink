@@ -77,6 +77,22 @@ file to the MDK-ARM project under the file group Configuration.
 #define SWDIO_DIAG_DRIVE_HIGH       0x03U
 #define SWDIO_DIAG_DRIVE_LOW        0x04U
 #define SWDIO_DIAG_LOW_THEN_RELEASE 0x05U
+#define SWDIO_DIAG_REF_RELEASE      0x06U   /* 参照脚 PA9(H1.2)：配置成输入+上拉并保持 */
+#define SWDIO_DIAG_REF_READ         0x07U   /* 参照脚寄存器读回 */
+#define SWDIO_DIAG_REF_LOW_RELEASE  0x08U   /* 参照脚：驱低 N us 后释放，固件自造上升沿 */
+#define SWDIO_DIAG_REF_DRIVE_LOW    0x09U   /* 参照脚：推挽驱低 */
+
+/* 参照脚 PA9：R6(100R) -> H1.2，运行固件从不碰它（只有独立的针脚映射镜像 h1_pinmap_main.c
+ * 用过）。它和 SWDIO 走的是同一种路（100R 串联电阻 + 排针 + 线），
+ * 所以拿它当「CH32V20x 的内部上拉到底有多快」的参照。 */
+#define REF_GPIO     GPIOA
+#define REF_PIN      GPIO_Pin_9
+#define REF_PIN_NUM  9U
+#define REF_SHIFT    (REF_PIN_NUM * 4U)   /* pin 9 在 CFGLR（0-7），但 9>7 —— 实际要 -8，见下 */
+#define REF_SHIFT_C  (((REF_PIN_NUM) < 8U) ? ((REF_PIN_NUM) * 4U) : (((REF_PIN_NUM) - 8U) * 4U))
+__STATIC_FORCEINLINE volatile uint32_t *ref_cfg_reg(void) {
+  return ((REF_PIN_NUM) < 8U) ? &GPIOA->CFGLR : &GPIOA->CFGHR;
+}
 
 #define SWDIO_DIAG_STATE_RELEASED   0x00U
 #define SWDIO_DIAG_STATE_DRIVEN     0x01U
@@ -117,6 +133,28 @@ static void swdio_diag_report(uint8_t *response) {
   response[11] = (uint8_t)((indr >> 8) & 0xFFU);
   response[12] = (uint8_t)(outdr & 0xFFU);
   response[13] = (uint8_t)((outdr >> 8) & 0xFFU);
+}
+
+static void ref_release(void) {
+  /* 与 PIN_SWDIO_OUT_DISABLE() 完全同构，只是换到 PA9。
+   * 顺序也一样：先 BSHR 把 ODR 置 1（选上拉），再改 CFG nibble 成 0x8。 */
+  REF_GPIO->BSHR = REF_PIN;
+  volatile uint32_t *c = ref_cfg_reg();
+  *c = (*c & ~(0xFUL << REF_SHIFT_C)) | (0x8UL << REF_SHIFT_C);
+}
+
+static void ref_drive_low(void) {
+  volatile uint32_t *c = ref_cfg_reg();
+  *c = (*c & ~(0xFUL << REF_SHIFT_C)) | (0x3UL << REF_SHIFT_C); /* 推挽 */
+  REF_GPIO->BCR = REF_PIN;
+}
+
+static void ref_report(uint8_t *response) {
+  uint32_t indr = GPIOA->INDR;
+  uint32_t outdr = GPIOA->OUTDR;
+  response[0] = (uint8_t)((*ref_cfg_reg() >> REF_SHIFT_C) & 0xFU);
+  response[1] = (uint8_t)((indr & REF_PIN) ? 1U : 0U);
+  response[2] = (uint8_t)((outdr & REF_PIN) ? 1U : 0U);
 }
 
 uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
@@ -186,6 +224,43 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
             swdio_diag_released_by_diag = 1U;
           }
           *response++ = SWDIO_DIAG_STATE_RELEASED;
+          num++;
+          break;
+
+        case SWDIO_DIAG_REF_RELEASE:
+          num += 1U << 16;
+          RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA, ENABLE);
+          ref_release();
+          *response++ = 0U;
+          num++;
+          break;
+
+        case SWDIO_DIAG_REF_READ:
+          num += 1U << 16;
+          ref_report(response);
+          response += 3U;
+          num += 3U;
+          break;
+
+        case SWDIO_DIAG_REF_LOW_RELEASE:
+          num += 3U << 16;
+          {
+            uint32_t us = (uint32_t)request[0] | ((uint32_t)request[1] << 8);
+            if (us == 0U) us = 200U;
+            RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA, ENABLE);
+            ref_drive_low();
+            swdio_diag_delay_us(us);
+            ref_release();
+          }
+          *response++ = 0U;
+          num++;
+          break;
+
+        case SWDIO_DIAG_REF_DRIVE_LOW:
+          num += 1U << 16;
+          RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA, ENABLE);
+          ref_drive_low();
+          *response++ = 0U;
           num++;
           break;
 

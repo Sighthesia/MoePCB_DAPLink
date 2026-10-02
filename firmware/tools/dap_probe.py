@@ -450,6 +450,10 @@ DIAG_RESTORE = 0x02
 DIAG_DRIVE_HIGH = 0x03
 DIAG_DRIVE_LOW = 0x04
 DIAG_LOW_THEN_RELEASE = 0x05
+DIAG_REF_RELEASE = 0x06
+DIAG_REF_READ = 0x07
+DIAG_REF_LOW_RELEASE = 0x08
+DIAG_REF_DRIVE_LOW = 0x09
 
 CFG_MODE = {0: "模拟输入", 1: "浮空", 2: "推挽/开漏", 3: "复用推挽"}
 
@@ -502,6 +506,27 @@ def run_pin_diag(dap, action, hold_us=200):
     elif action == "drive-low":
         dap.cmd([0x80, DIAG_DRIVE_LOW])
         print("  已推挽驱低。")
+    elif action in ("ref-release", "ref-read", "ref-low", "ref-edge"):
+        # 参照脚 PA9 -> R6(100R) -> H1.2。和 SWDIO 走同一种路，用来测
+        # 「CH32V20x 的内部上拉到底有多快」。同一块板、同一台仪器、同一个方法。
+        which = action.split("-", 1)[1]
+        if which == "release":
+            dap.cmd([0x80, DIAG_REF_RELEASE])
+            print("  参照脚 PA9(H1.2) 已释放（输入 + 内部上拉）并保持。")
+        elif which == "read":
+            r = dap.cmd([0x80, DIAG_REF_READ])
+            if r is None or len(r) < 4 or r[0] != 0x80:
+                print(f"  参照脚读回失败 -> {r.hex() if r else '超时'}")
+            else:
+                print("  PA9 CFG nibble = 0x%X  实际电平=%s  OUTDR=%d" % (
+                    r[1], "高" if r[2] else "低", r[3]))
+        elif which == "low":
+            dap.cmd([0x80, DIAG_REF_DRIVE_LOW])
+            print("  参照脚 PA9 已推挽驱低。")
+        else:
+            print("  参照脚将驱低 %d us 后释放 —— 抓这条上升沿的形状，与 SWDIO 的对比：" % hold_us)
+            dap.cmd([0x80, DIAG_REF_LOW_RELEASE, hold_us & 0xFF, (hold_us >> 8) & 0xFF])
+            print("  已发出。")
     elif action == "edge":
         print("  固件将驱低 %d us 后释放 —— 抓这条**上升沿的形状**：" % hold_us)
         print("    推挽   -> ns 级（< 50 ns）")
@@ -916,7 +941,9 @@ def main():
     ap.add_argument("--no-reset", action="store_true",
                     help="不在线复位之后直接发传送。只为了把「传送」单独罩进示波器窗口；复位本身已单独核对过（51高/16低/51高，线上实测）")
     ap.add_argument("--pin-diag", choices=["release", "read", "restore",
-                                                  "drive-high", "drive-low", "edge"],
+                                                  "drive-high", "drive-low", "edge",
+                                                  "ref-release", "ref-read", "ref-low",
+                                                  "ref-edge"],
                     help="SWDIO 引脚自证（厂商命令 0x80）：释放/读回寄存器/推挽驱动，"
                          "以及 edge = 驱低后释放，让示波器抓那条上升沿的形状")
     ap.add_argument("--pin-edge-us", type=int, default=200, metavar="微秒",
