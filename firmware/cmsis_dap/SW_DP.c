@@ -167,6 +167,16 @@ static uint8_t SWD_Transfer##speed (uint32_t request, uint32_t *data) {         
                                                                                 \
   uint32_t n;                                                                   \
                                                                                 \
+  /* Re-assert push-pull before driving the request phase.                       \
+   * DAP_SWD_Sequence (DAP.c:511) does this too. Relying on it being correct    \
+   * means the request phase only works if some *previous* exit path happened   \
+   * to leave the pin driven; any path that returns while SWDIO is released     \
+   * (input + internal pull-up, ~40 kohm) silently turns the probe into a       \
+   * listener. It still answers perfectly over USB, so the failure is invisible \
+   * from the host and ACK comes back 0b111. Making the transition explicit      \
+   * costs one CFGHR write and removes the dependency on history. */            \
+  PIN_SWDIO_OUT_ENABLE();                                                       \
+                                                                                 \
   /* Packet Request */                                                          \
   parity = 0U;                                                                  \
   SW_WRITE_BIT(1U);                     /* Start Bit */                         \
