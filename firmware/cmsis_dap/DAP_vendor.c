@@ -124,7 +124,11 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
   uint8_t  sub;
 
   *response++ = *request;        // copy Command ID
-  sub = *request;
+  /* 注意：命令 ID 之后的第一个字节才是子命令。`*request++` 读走的是命令 ID 自己，
+   * 所以子命令要按位置取（request[0] 此刻指向字节 1）。写成 `sub = *request`
+   * 会拿到 0x80，内层 switch 直接落 default 应答 ID_DAP_Invalid —— 现象是
+   * 回 `80 ff`。 */
+  sub = request[0];
 
   switch (*request++) {          // first byte in request is Command ID
     case ID_DAP_Vendor0:
