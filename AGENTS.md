@@ -739,6 +739,7 @@ DIO 经跳线短到 GND 时，C2 在 PB15 芯片侧读到约 0 V，`--swdio-leve
 | 技能 | 何时加载 |
 |---|---|
 | [moepcb-led-patterns](.agents/skills/moepcb-led-patterns/SKILL.md) | 改灯效、加光效、调相位/亮度/情绪层、排查动画不对；先读它再动 `led_animation.c` |
+| [sds804xhd-capture](.agents/skills/sds804xhd-capture/SKILL.md) | **抓示波器波形之前先读它。** 算事件长度、选时基、把触发点推到窗口左侧、置 SINGLE 武装；含 `AUTO`/`RUN` 会清帧、MCP 只导 5M/50Mpts、先截图后拉 CSV 这三个坑 |
 
 ## WS2812 调试约束
 
