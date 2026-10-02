@@ -185,7 +185,7 @@ def read_idcode_once(dap, clock_hz, turnaround, data_phase=False):
         return None, None
     dap.cmd([0x11] + list(clock_hz.to_bytes(4, "little")))   # DAP_SWJ_Clock
     set_turnaround(dap, turnaround, data_phase)
-    dap.cmd([0x12, 0x40] + [0xFF] * 8)            # 线复位 64 个全 1 时钟
+    line_reset(dap)                                 # 线复位 51高/16低/51高（连续一条）
     # posted read：Transfer Count 是字面次数，0x02 = 两次传输。
     # **请求字节必须是 0x02 再 0x0E，不是 0x0E 0x0E。**
     # ADIv5 的 DP 读是投递式的：0x02 = DP 读 offset 0x00（DPIDR），这一拍只投递，
@@ -249,23 +249,42 @@ def run_turnaround_scan(dap, clock_hz, rounds=3):
     return 1
 
 
-def line_reset(dap):
+def line_reset(dap, contiguous=True):
     """ADIv5 标准的线复位：51 个高 → 16 个低 → 51 个高。
 
     规范（ADIv5 §3.1.1 Line reset）要求：SWDIO 连续至少 50 个高时钟，之后至少
-    16 个低时钟，然后才能发第一个请求。改对之后**读数没有变化**，仍然是 0b111 ——
-    所以线复位形状**不是**本故障的原因。这里保留正确的形状，只是因为它本来就该
-    这么发，不要因为"改了也没用"就退回不合规范的形式（那种写法在别的目标上会出问题）。
+    16 个低时钟，然后才能发第一个请求。
 
-    记一条方法教训：改成规范形状之后很容易顺手写成"修好了"，但同一根线同一秒的读数
-    才是判据。
+    `contiguous=True`（默认）把三段塞进**同一条 DAP_SWJ_Sequence**，118 个时钟一次发完。
+
+    为什么改这个：2026-10-02 抓到 XRDAP 参考探针在**同一套线**上的存档波形，
+    它的复位与请求之间只有 112 us 空闲；我们拆成三条 USB 命令时中间有两次约 600 us
+    的空闲（实测线上一共 1190 us）。目标的 DP 线复位状态机是否允许这么长的间断，
+    规范没写，先按连续的试。
+
+    `contiguous=False` 保留拆成三条的旧写法，用来和连续版对照 —— 这是唯一变量。
     """
-    dap.cmd([0x12, 51] + [0xFF] * 7)      # 51 个高
-    dap.cmd([0x12, 16, 0x00, 0x00])       # 16 个低
-    dap.cmd([0x12, 51] + [0xFF] * 7)      # 51 个高
+    hi, lo = 51, 16
+    if contiguous:
+        bits = [1] * hi + [0] * lo + [1] * hi
+        nbytes = (len(bits) + 7) // 8
+        data = []
+        for i in range(nbytes):
+            byte = 0
+            for b in range(8):
+                k = i * 8 + b
+                if k < len(bits) and bits[k]:
+                    byte |= 1 << b
+            data.append(byte)
+        dap.cmd([0x12, len(bits)] + data)
+        return
+    dap.cmd([0x12, hi] + [0xFF] * 7)       # 51 个高
+    dap.cmd([0x12, lo, 0x00, 0x00])        # 16 个低
+    dap.cmd([0x12, hi] + [0xFF] * 7)       # 51 个高
 
 
-def dp_transfer(dap, ops, clock_hz, turnaround=1, data_phase=False, resets=1):
+def dp_transfer(dap, ops, clock_hz, turnaround=1, data_phase=False, resets=1,
+                contiguous=True):
     """通用 DAP_Transfer：ops 是 (请求字节, 数据或 None) 的列表。
 
     **必须先发 DAP_Connect(SWD)。** 少了这一步，固件里 `DAP_Data.debug_port` 仍是
@@ -296,7 +315,7 @@ def dp_transfer(dap, ops, clock_hz, turnaround=1, data_phase=False, resets=1):
         return None
     set_turnaround(dap, turnaround, data_phase)
     for _ in range(resets):
-        line_reset(dap)
+        line_reset(dap, contiguous=contiguous)
 
     # DAP_Transfer 的报文只有 **3 个头字节**，后面紧跟每项的请求字节，
     # 中间没有占位的「Transfer Request」字节。
@@ -414,7 +433,7 @@ def run_dp_scan(dap, clock_hz):
             print(f"  第 {i + 1} 项 0x0E  ACK=0b{ack:03b}{tail}")
 
 
-def run_dp_loop(dap, rounds, clock_hz):
+def run_dp_loop(dap, rounds, clock_hz, contiguous=True):
     """把**完全相同**的一条 DP 读重复 rounds 次，统计 ACK 和返回值的分布。
 
     为什么要统计分布而不是看一次：2026-09-30 这轮里，同一条读在不同轮次给出过
@@ -429,7 +448,7 @@ def run_dp_loop(dap, rounds, clock_hz):
     acks = {}
     values = {}
     for _ in range(rounds):
-        res = dp_transfer(dap, POSTED_DPIDR, clock_hz)
+        res = dp_transfer(dap, POSTED_DPIDR, clock_hz, contiguous=contiguous)
         if res is None:
             acks["探针无响应"] = acks.get("探针无响应", 0) + 1
             continue
@@ -594,7 +613,7 @@ def run_idcode(dap, clock_hz=1000000, turnaround=1, data_phase=False):
         return None
     dap.cmd([0x11] + list(clock_hz.to_bytes(4, "little")))   # DAP_SWJ_Clock
     set_turnaround(dap, turnaround, data_phase)
-    dap.cmd([0x12, 0x40] + [0xFF] * 8)            # 线复位 64 个全 1 时钟
+    line_reset(dap)                                 # 线复位 51高/16低/51高（连续一条）
 
     # DAP_Transfer 的 Transfer Count 在本实现里是**字面次数**，不是"次数-1"：
     # DAP.c 里是 while (request_count != 0) { request_count--; ... }，
@@ -739,7 +758,7 @@ def run_transfer_loop(dap, seconds, clock_hz):
     acks = {}
     try:
         while time.monotonic() < deadline:
-            dap.cmd([0x12, 0x40] + [0xFF] * 8)        # 线复位 64 个全 1
+            line_reset(dap, contiguous=contiguous)  # 线复位 51高/16低/51高
             # posted read：count 是字面次数，0x02 = 两次传输。
             # 请求字节两个都是 0x0E（读 DPIDR），第二次才拿到真正的值。
             # 详见 run_idcode() 里的说明。
@@ -815,6 +834,9 @@ def main():
                     help="周转 1..4 全扫一遍：分辨\"等待不够\"还是\"目标不应答\"")
     ap.add_argument("--dp-scan", action="store_true",
                     help="DP 四个寄存器逐个读写，逐次报 ACK（查\"写有应答读没有\"）")
+    ap.add_argument("--split-reset", action="store_true",
+                    help="线复位拆成三条 DAP_SWJ_Sequence（中间有空闲），"
+                         "默认是连续一条。这是与 XRDAP 参考波形唯一的结构差异")
     ap.add_argument("--dp-loop", type=int, metavar="轮数",
                     help="同一条 DP 读重复 N 次，统计 ACK 分布（ACK 不唯一时"
                          "后面所有单次判读都不成立）")
@@ -858,7 +880,8 @@ def main():
             run_dp_scan(dap, args.clock)
             return
         if args.dp_loop:
-            sys.exit(run_dp_loop(dap, args.dp_loop, args.clock))
+            sys.exit(run_dp_loop(dap, args.dp_loop, args.clock,
+                                   contiguous=not args.split_reset))
         if args.nreset_hold:
             run_nreset_hold(dap, args.nreset_hold, args.clock)
             return
