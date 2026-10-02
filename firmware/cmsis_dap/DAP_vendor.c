@@ -124,11 +124,11 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
   uint8_t  sub;
 
   *response++ = *request;        // copy Command ID
-  /* 注意：命令 ID 之后的第一个字节才是子命令。`*request++` 读走的是命令 ID 自己，
-   * 所以子命令要按位置取（request[0] 此刻指向字节 1）。写成 `sub = *request`
-   * 会拿到 0x80，内层 switch 直接落 default 应答 ID_DAP_Invalid —— 现象是
-   * 回 `80 ff`。 */
-  sub = request[0];
+  /* 子命令在字节 1。此刻 request 仍指向字节 0（`*response++ = *request` 不动指针，
+   * 推进发生在下面的 `switch (*request++)`），所以必须按位置取 request[1]。
+   * 写成 `sub = *request` 或 `sub = request[0]` 都会拿到命令 ID 自己（0x80），
+   * 内层 switch 落 default 应答 ID_DAP_Invalid —— 现象是回 `80 ff`。 */
+  sub = request[1];
 
   switch (*request++) {          // first byte in request is Command ID
     case ID_DAP_Vendor0:
