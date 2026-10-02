@@ -186,9 +186,12 @@ def read_idcode_once(dap, clock_hz, turnaround, data_phase=False):
     dap.cmd([0x11] + list(clock_hz.to_bytes(4, "little")))   # DAP_SWJ_Clock
     set_turnaround(dap, turnaround, data_phase)
     dap.cmd([0x12, 0x40] + [0xFF] * 8)            # 线复位 64 个全 1 时钟
-    # posted read：Transfer Count 是字面次数，0x02 = 两次传输，两个请求字节都是
-    # 读 DPIDR（0x0E），第二次才拿到真正的值。详见 run_idcode() 里的说明。
-    r = dap.cmd([0x05, 0x00, 0x02, 0x0E, 0x0E])
+    # posted read：Transfer Count 是字面次数，0x02 = 两次传输。
+    # **请求字节必须是 0x02 再 0x0E，不是 0x0E 0x0E。**
+    # ADIv5 的 DP 读是投递式的：0x02 = DP 读 offset 0x00（DPIDR），这一拍只投递，
+    # 读回来的是上一轮留在 RDBUFF 里的值；0x0E = DP 读 offset 0x0C（RDBUFF），
+    # 这一拍才把 DPIDR 取回来。两次都读 0x0E 的话，DPIDR 从头到尾没被投递过。
+    r = dap.cmd([0x05, 0x00, 0x02, 0x02, 0x0E])
     dap.cmd([0x03])                               # DAP_Disconnect
     if r is None or len(r) < 3 or r[0] != 0x05:
         return None, None
@@ -295,7 +298,28 @@ def dp_transfer(dap, ops, clock_hz, turnaround=1, data_phase=False, resets=1):
     for _ in range(resets):
         line_reset(dap)
 
-    req = [0x05, 0x00, len(ops), 0x00]                      # 整条传输 = DP 读
+    # DAP_Transfer 的报文只有 **3 个头字节**，后面紧跟每项的请求字节，
+    # 中间没有占位的「Transfer Request」字节。
+    #
+    # 依据是 pyocd 的实际构造（probe/pydapaccess/dap_access_cmsis_dap.py:321-346，
+    # 一个能和真探针配合工作的实现）：
+    #     buf[pos] = Command.DAP_TRANSFER; pos += 1
+    #     buf[pos] = self._dap_index;      pos += 1
+    #     buf[pos] = transfer_count;       pos += 1
+    #     for ...: buf[pos] = request; pos += 1; ...
+    # 它算包长用的也是固定开销 3：send = self._size - 3 - 1*reads - 5*writes。
+    #
+    # **这里以前多塞了一个 0x00**，把后面所有请求字节整体右移一位。后果不是报错，
+    # 是静默地读错寄存器：
+    #   Transfer Count  = byte2 = len(ops)      （对）
+    #   request[0]      = byte3 = 那个多余的 0x00 -> DP 写 offset 0x00（DP_ABORT）
+    #   request[1]      = byte4 = 原本想发的第一个请求
+    #   真正的最后一个请求字节根本不会被读。
+    # 2026-10-02 在 SWD 线上抓到过证据：--dp-loop 发出的请求帧是 `10000001`，
+    # 正是 request = 0x00 的编码（APnDP=0 RnW=0 A2=0 A3=0 parity=0 stop=0 park=1）。
+    # 所以本项目此前所有 --dp-loop / --dp-scan / --turnaround-scan 的 ACK
+    # 都是在读「一个 DP 写」的应答，与 DPIDR 无关。
+    req = [0x05, 0x00, len(ops)]                        # 3 字节头，之后紧跟请求字节
     for rb, data in ops:
         req.append(rb)
         if data is not None:
@@ -579,12 +603,14 @@ def run_idcode(dap, clock_hz=1000000, turnaround=1, data_phase=False):
     # 于是 response_value 停在 li a0,0 的初值上——报出来是 0x00，
     # 那不是线上读数，是固件常量。
     #
-    # 读 DPIDR 必须做 posted read（ADiv5 的 DP 读是投递式的）：
-    # 第一次传输拿回上一轮留在 RDBUFF 里的值，第二次才拿到真正的 DPIDR。
-    # 请求字节 = APnDP0 | RnW1 | A2A3=11 = 0x0E（DAP.h:152-155, 205-210）。
-    #
-    # 注意 0x0C 只能读不能写：RnW 位是 0，写它是往只读的 DPIDR 里写。
-    r = dap.cmd([0x05, 0x00, 0x02, 0x0E, 0x0E])
+    # 读 DPIDR 必须做 posted read（ADIv5 的 DP 读是投递式的）：
+    # **请求字节必须是 0x02 再 0x0E，不是 0x0E 0x0E** ——
+    #   0x02 = APnDP0 | RnW1 | A2A3=00 = DP 读 offset 0x00（DPIDR）：只投递，
+    #          这一拍读回来的是上一轮留在 RDBUFF 里的值；
+    #   0x0E = APnDP0 | RnW1 | A2A3=11 = DP 读 offset 0x0C（RDBUFF）：取回 DPIDR。
+    # 两次都读 0x0E 的话，DPIDR 那一拍从来没被投递过，取回的是陈旧值。
+    # 位域见 DAP.h:152-155（APnDP/RnW/A2/A3）与 DAP.h:205-210（DP 寄存器偏移）。
+    r = dap.cmd([0x05, 0x00, 0x02, 0x02, 0x0E])
     dap.cmd([0x03])                               # DAP_Disconnect
     if r is None:
         print("  DP IDCODE 读 -> 超时无响应")
@@ -717,7 +743,7 @@ def run_transfer_loop(dap, seconds, clock_hz):
             # posted read：count 是字面次数，0x02 = 两次传输。
             # 请求字节两个都是 0x0E（读 DPIDR），第二次才拿到真正的值。
             # 详见 run_idcode() 里的说明。
-            r = dap.cmd([0x05, 0x00, 0x02, 0x0E, 0x0E])
+            r = dap.cmd([0x05, 0x00, 0x02, 0x02, 0x0E])
             if r is not None and len(r) > 2:
                 cnt = r[1]
                 for i in range(min(cnt + 1, 2)):
