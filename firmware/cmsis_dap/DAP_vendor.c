@@ -222,7 +222,11 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
         case SWDIO_DIAG_LOW_THEN_RELEASE:
           num += 3U << 16;
           {
-            uint32_t us = (uint32_t)request[0] | ((uint32_t)request[1] << 8);
+            /* request 布局：[0]=命令ID(0x80) [1]=子命令 [2]=保持低字节 [3]=保持高字节。
+             * 之前写成 request[0]|request[1]<<8，读到的是 0x80|(子命令<<8)，
+             * 于是 edge 实际保持 1408 us、ref-edge(50) 实际保持 2176 us ——
+             * 现象是「示波器窗口里只有下降沿，释放发生在窗口之外」。 */
+            uint32_t us = (uint32_t)request[2] | ((uint32_t)request[3] << 8);
             if (us == 0U) us = 200U;
             PIN_SWDIO_OUT_ENABLE();
             PIN_SWDIO_OUT(0U);
@@ -252,7 +256,11 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
         case SWDIO_DIAG_REF_LOW_RELEASE:
           num += 3U << 16;
           {
-            uint32_t us = (uint32_t)request[0] | ((uint32_t)request[1] << 8);
+            /* request 布局：[0]=命令ID(0x80) [1]=子命令 [2]=保持低字节 [3]=保持高字节。
+             * 之前写成 request[0]|request[1]<<8，读到的是 0x80|(子命令<<8)，
+             * 于是 edge 实际保持 1408 us、ref-edge(50) 实际保持 2176 us ——
+             * 现象是「示波器窗口里只有下降沿，释放发生在窗口之外」。 */
+            uint32_t us = (uint32_t)request[2] | ((uint32_t)request[3] << 8);
             if (us == 0U) us = 200U;
             RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA, ENABLE);
             ref_drive_low();
