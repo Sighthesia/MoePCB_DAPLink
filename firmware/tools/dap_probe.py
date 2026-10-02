@@ -455,6 +455,8 @@ DIAG_REF_READ = 0x07
 DIAG_REF_LOW_RELEASE = 0x08
 DIAG_REF_DRIVE_LOW = 0x09
 DIAG_REF_DRIVE_HIGH = 0x0A
+DIAG_SET_SAMPLE = 0x0B
+DIAG_GET_SAMPLE = 0x0C
 
 CFG_MODE = {0: "模拟输入", 1: "浮空", 2: "推挽/开漏", 3: "复用推挽"}
 
@@ -491,7 +493,7 @@ def pin_diag_read(dap):
     return mode_ok
 
 
-def run_pin_diag(dap, action, hold_us=200):
+def run_pin_diag(dap, action, hold_us=200, sample_offset=0):
     print("\n== SWDIO 引脚自证：%s ==" % action)
     if action == "release":
         dap.cmd([0x80, DIAG_RELEASE])
@@ -507,6 +509,19 @@ def run_pin_diag(dap, action, hold_us=200):
     elif action == "drive-low":
         dap.cmd([0x80, DIAG_DRIVE_LOW])
         print("  已推挽驱低。")
+    elif action in ("sample", "sample-read"):
+        # 设/读 SWDIO 采样偏移：SWCLK 下降沿之后、读 INDR 之前的短延时迭代次数。
+        # 目标在下降沿后约 30 ns 才把数据放上 SWDIO（目标引脚本体实测 14/14 次），
+        # 当前默认偏移 = 0，也就是下降沿后立刻采样，早了约 25~30 ns。
+        # 每迭代约 3~4 个 CPU 周期 @96MHz ≈ 31~42 ns。
+        if action == "sample-read":
+            r = dap.cmd([0x80, DIAG_GET_SAMPLE])
+            print("  当前采样偏移 = %s" % (r[1] | (r[2] << 8) if r and len(r) >= 3 else r))
+            return
+        v = sample_offset
+        dap.cmd([0x80, DIAG_SET_SAMPLE, v & 0xFF, (v >> 8) & 0xFF,
+                 (v >> 16) & 0xFF, (v >> 24) & 0xFF])
+        print("  SWDIO 采样偏移已设为 %d 次迭代（约 %d ns）" % (v, v * 35))
     elif action in ("ref-release", "ref-read", "ref-low", "ref-edge", "ref-high"):
         # 参照脚 PA9 -> R6(100R) -> H1.2。和 SWDIO 走同一种路，用来测
         # 「CH32V20x 的内部上拉到底有多快」。同一块板、同一台仪器、同一个方法。
@@ -539,6 +554,42 @@ def run_pin_diag(dap, action, hold_us=200):
         dap.cmd([0x80, DIAG_LOW_THEN_RELEASE, hold_us & 0xFF, (hold_us >> 8) & 0xFF])
         print("  已发出，示波器应当已经抓到那条沿。")
     return 0
+
+
+def run_sample_scan(dap, offsets, clock_hz, rounds=20):
+    """扫 SWDIO 采样偏移，每格统计 ACK 分布。
+
+    这是一个分辨力实验。0b111 在多种状态（偏移太小/太大）下都是同一个数，
+    单看一次没有意义；**如果某个偏移下出现 0b001 或 0b100，那才是有分辨力的观察**，
+    因为那说明目标真的应答了 —— 而其他偏移下它不出现。
+
+    每一格跑 rounds 轮取分布，是为了区分"稳定有效"和"蒙对一次"。
+    """
+    print("\n== SWDIO 采样偏移扫描（%d kHz，每格 %d 轮）==" % (clock_hz // 1000, rounds))
+    print("  ACK 0b001=OK  0b100=FAULT(目标认出了帧)  0b111=没应答")
+    best = []
+    for off in offsets:
+        dap.cmd([0x80, DIAG_SET_SAMPLE, off & 0xFF, (off >> 8) & 0xFF,
+                 (off >> 16) & 0xFF, (off >> 24) & 0xFF])
+        tally = {}
+        for _ in range(rounds):
+            res = dp_transfer(dap, POSTED_DPIDR, clock_hz, resets=0)
+            if not res:
+                tally["无响应"] = tally.get("无响应", 0) + 1
+                continue
+            ack = res[0][0]
+            k = "0b%03b" % ack
+            tally[k] = tally.get(k, 0) + 1
+        line = "  偏移 %5d (~%5d ns): " % (off, off * 35) + "  ".join(
+            "%s x%d" % (k, v) for k, v in sorted(tally.items()))
+        hit = sum(v for k, v in tally.items() if k != "0b111")
+        if hit:
+            best.append((off, hit))
+        print(line + ("   <<< 有应答" if hit else ""))
+    if best:
+        print("\n  => 有应答的偏移: " + ", ".join("%d(x%d)" % b for b in best))
+    else:
+        print("\n  => 全部偏移都是 0b111，采样时刻不是根因（或者需要更细的粒度/更低的时钟）")
 
 
 def run_dp_loop(dap, rounds, clock_hz, contiguous=True, no_reset=False):
@@ -948,9 +999,12 @@ def main():
     ap.add_argument("--pin-diag", choices=["release", "read", "restore",
                                                   "drive-high", "drive-low", "edge",
                                                   "ref-release", "ref-read", "ref-low",
-                                                  "ref-edge", "ref-high"],
+                                                  "ref-edge", "ref-high",
+                                                  "sample", "sample-read"],
                     help="SWDIO 引脚自证（厂商命令 0x80）：释放/读回寄存器/推挽驱动，"
                          "以及 edge = 驱低后释放，让示波器抓那条上升沿的形状")
+    ap.add_argument("--sample-offset", type=int, default=0,
+                    help="SWDIO 采样偏移迭代次数（仅 --pin-diag sample 用）")
     ap.add_argument("--pin-edge-us", type=int, default=200, metavar="微秒",
                     help="--pin-diag edge 的低电平保持时间")
     ap.add_argument("--split-reset", action="store_true",
@@ -980,6 +1034,11 @@ def main():
     ap.add_argument("--hold", type=float, default=5.0, help="--drive 保持秒数")
     ap.add_argument("--clock", type=int, default=1000000, help="SWD 时钟 Hz")
     ap.add_argument("--dev", help="手动指定 hidraw 节点，如 /dev/hidraw5")
+    ap.add_argument("--sample-scan", default="",
+                    help="扫 SWDIO 采样偏移，逗号分隔，如 0,1,2,4,8,16,32,64,128。"
+                         "每格 --sample-rounds 轮，统计 ACK 分布")
+    ap.add_argument("--sample-rounds", type=int, default=20)
+
     args = ap.parse_args()
 
     path = args.dev or find_hidraw()
@@ -999,7 +1058,16 @@ def main():
             run_dp_scan(dap, args.clock)
             return
         if args.pin_diag:
-            sys.exit(run_pin_diag(dap, args.pin_diag, args.pin_edge_us))
+            sys.exit(run_pin_diag(dap, args.pin_diag, args.pin_edge_us,
+                                   args.sample_offset))
+        if args.sample_scan:
+            dap.cmd([0x02, 0x01])                # DAP_Connect(SWD)
+            dap.cmd([0x11] + list(args.clock.to_bytes(4, "little")))
+            dap.cmd([0x03])                      # DAP_Disconnect
+            offs = [int(x) for x in args.sample_scan.split(",") if x.strip()]
+            run_sample_scan(dap, offs, args.clock, rounds=args.sample_rounds)
+            return
+
         if args.dp_loop:
             sys.exit(run_dp_loop(dap, args.dp_loop, args.clock,
                                    contiguous=not args.split_reset,

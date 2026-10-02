@@ -82,6 +82,8 @@ file to the MDK-ARM project under the file group Configuration.
 #define SWDIO_DIAG_REF_LOW_RELEASE  0x08U   /* 参照脚：驱低 N us 后释放，固件自造上升沿 */
 #define SWDIO_DIAG_REF_DRIVE_LOW    0x09U   /* 参照脚：推挽驱低 */
 #define SWDIO_DIAG_REF_DRIVE_HIGH   0x0AU   /* 参照脚：推挽驱高 —— 用来判「针插对了没有」和「R6 贴了没有」 */
+#define SWDIO_DIAG_SET_SAMPLE       0x0BU   /* 设 SWDIO 采样偏移（下降沿后的短延时）*/
+#define SWDIO_DIAG_GET_SAMPLE       0x0CU   /* 读回当前采样偏移 */
 
 /* 参照脚 PA9：R6(100R) -> H1.2，运行固件从不碰它（只有独立的针脚映射镜像 h1_pinmap_main.c
  * 用过）。它和 SWDIO 走的是同一种路（100R 串联电阻 + 排针 + 线），
@@ -104,6 +106,8 @@ static uint8_t swdio_diag_released_by_diag = 0U;
 
 /* 忙等微秒。CPU_CLOCK 是配置里的系统主频，用于把延时换算成循环数。
  * 只用于产生一条干净的上升沿，精度不重要。 */
+extern volatile uint32_t SWDIO_SAMPLE_OFFSET;
+
 static void swdio_diag_delay_us(uint32_t us) {
   volatile uint32_t n;
   while (us--) {
@@ -285,6 +289,27 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
           ref_drive_low();
           *response++ = 0U;
           num++;
+          break;
+
+        case SWDIO_DIAG_SET_SAMPLE:
+          num += 5U << 16;
+          SWDIO_SAMPLE_OFFSET = (uint32_t)request[1] |
+                                ((uint32_t)request[2] << 8) |
+                                ((uint32_t)request[3] << 16) |
+                                ((uint32_t)request[4] << 24);
+          response[0] = (uint8_t)(SWDIO_SAMPLE_OFFSET & 0xFFU);
+          response[1] = (uint8_t)((SWDIO_SAMPLE_OFFSET >> 8) & 0xFFU);
+          response[2] = (uint8_t)((SWDIO_SAMPLE_OFFSET >> 16) & 0xFFU);
+          response[3] = (uint8_t)((SWDIO_SAMPLE_OFFSET >> 24) & 0xFFU);
+          response += 4U;
+          num += 4U;
+          break;
+
+        case SWDIO_DIAG_GET_SAMPLE:
+          num += 1U << 16;
+          *response++ = (uint8_t)(SWDIO_SAMPLE_OFFSET & 0xFFU);
+          *response++ = (uint8_t)((SWDIO_SAMPLE_OFFSET >> 8) & 0xFFU);
+          num += 2U;
           break;
 
         default:

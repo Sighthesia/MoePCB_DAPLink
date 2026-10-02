@@ -28,6 +28,19 @@
 #include "DAP_config.h"
 #include "DAP.h"
 
+extern volatile uint32_t SWDIO_SAMPLE_OFFSET;
+
+
+// SWDIO 采样偏移（单位：内层循环迭代次数，每迭代约 4 个 CPU 周期 @144MHz ≈ 28 ns）。
+//
+// 背景：目标在 SWCLK 下降沿之后约 30 ns 才把数据放上 SWDIO（目标引脚本体实测，
+// 14/14 次跳变偏移 −0.03 us）。当前采样在下降沿后零延时（≈5 ns），是建立时间违规。
+// 历史上试过「下降沿后一个完整 PIN_DELAY()」（≈4.76 us）也失败 —— 如果目标的数据从
+// 30 ns 一直保持到 4.76 us，那中间任何位置都该读得到，所以采样点未必是唯一根因。
+//
+// 所以做成**运行时可扫**：主机用厂商命令改这个值，一个固件扫完全部候选，
+// 不用为了每个候选刷一次机。判据是 ACK 从 0b111 变成 0b001。
+volatile uint32_t SWDIO_SAMPLE_OFFSET = 0U;
 
 // SW Macros
 
@@ -74,12 +87,24 @@
  * line pulled low once per transfer. */
 #define SW_READ_BIT(bit)                \
   PIN_SWCLK_CLR();                      \
+  PIN_SAMPLE_DELAY();                   \
   bit = PIN_SWDIO_IN();                 \
   PIN_DELAY();                          \
   PIN_SWCLK_SET();                      \
   PIN_DELAY()
 
 #define PIN_DELAY() PIN_DELAY_SLOW(DAP_Data.clock_delay)
+
+__STATIC_FORCEINLINE void PIN_SAMPLE_DELAY (void) {
+  /* 先把全局读进**普通局部变量**：写成 volatile 局部会让编译器每次迭代都重新
+   * load/store 栈槽，一次迭代 ~10 个周期，粒度太粗。寄存器计数 ~3 个周期/次。
+   * n 来自运行时全局，编译器无法折叠掉整个循环。 */
+  uint32_t n = SWDIO_SAMPLE_OFFSET;
+  while (n) {
+    n--;
+    __NOP();
+  }
+}
 
 
 // Generate SWJ Sequence
