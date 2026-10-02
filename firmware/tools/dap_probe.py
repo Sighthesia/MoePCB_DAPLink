@@ -457,10 +457,12 @@ CFG_MODE = {0: "模拟输入", 1: "浮空", 2: "推挽/开漏", 3: "复用推挽
 def pin_diag_read(dap):
     """读回 GPIO 寄存器并解出 nibble 与实际电平。"""
     r = dap.cmd([0x80, DIAG_READ])
-    if r is None or len(r) < 16 or r[0] != 0x80:
-        print(f"  厂商诊断读回失败 -> {r.hex() if r else '超时'}")
+    # 应答 = 回显 0x80 + 14 字节负载
+    if r is None or len(r) < 15 or r[0] != 0x80:
+        print(f"  厂商诊断读回失败 -> {r.hex() if r else '超时'}（{len(r) if r else 0} 字节）")
         return None
     by = r[1:15]
+    print("  原始应答        %s" % r.hex())
     who = "本诊断命令" if by[0] else "SWD_Transfer 的周转"
     dio_nib, clk_nib = by[1], by[2]
     dio_lv, clk_lv, outdr = by[3], by[4], by[5]
