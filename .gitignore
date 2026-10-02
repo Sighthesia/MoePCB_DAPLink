@@ -15,3 +15,10 @@ firmware/build/
 # Python bytecode from the tools/ scripts
 __pycache__/
 *.pyc
+
+# siglent-sds-mcp writes every capture under ./artifacts regardless of cwd.
+# Scope captures that are worth keeping go to firmware/tools/samples/ by hand.
+artifacts/
+
+# Stray zero-byte files left behind by a redirect in a shell command
+usb-dap-native-runtime
