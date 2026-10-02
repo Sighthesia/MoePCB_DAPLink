@@ -106,6 +106,7 @@
 #if defined(SWD_PINS_REIMU)
 #define SWCLK_GPIO              GPIOA
 #define SWCLK_PIN               GPIO_Pin_5
+#define SWCLK_PIN_NUM           5U
 #define SWDIO_GPIO              GPIOA
 #define SWDIO_PIN               GPIO_Pin_7
 #define SWDIO_PIN_NUM           7U
@@ -113,6 +114,7 @@
 #else
 #define SWCLK_GPIO              GPIOB
 #define SWCLK_PIN               GPIO_Pin_13
+#define SWCLK_PIN_NUM           13U
 #define SWDIO_GPIO              GPIOB
 #define SWDIO_PIN               GPIO_Pin_15
 #define SWDIO_PIN_NUM           15U

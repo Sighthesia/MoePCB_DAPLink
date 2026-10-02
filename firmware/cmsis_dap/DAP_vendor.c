@@ -45,20 +45,151 @@ file to the MDK-ARM project under the file group Configuration.
 \return          number of bytes in response (lower 16 bits)
                  number of bytes in request (upper 16 bits)
 */
+/* --- 本板自证用：SWDIO 引脚状态诊断（2026-10-02 加） --------------------
+ *
+ * 为什么需要它：目标在我们的探针上一次都没有接管过总线（应答窗口里 SWDIO 被拉低
+ * 0 / 1371 个样本，而 XRDAP 参考探针是 449 / 894）。请求帧、时钟、线复位都已核对
+ * 正确，剩下的唯一疑点是**周转期间 SWDIO 到底有没有真的变成高阻输入**。
+ *
+ * 为什么必须用固件自证而不是从外面量：`SWJ_Sequence` 只有 SET/CLR，
+ * `SWD_Transfer` 的释放只持续几个时钟，目标不驱动时线上就没有边沿。
+ * 而释放态与推挽态的**电平**都是 3.3 V，从外面分不开 —— 只有**边沿**能分开：
+ *   推挽     -> ns 级上升沿
+ *   40k 上拉 + 10M 探头 + ~20pF -> tau ≈ 0.8 µs
+ * 三个数量级的差别，一眼可辨。要看到边沿，就得让引脚在释放态停留足够久，
+ * 而这只有固件自己能做到。
+ *
+ * 命令格式：[0x80, 子命令, 参数...]
+ *   0x00 RELEASE          释放 SWDIO（输入 + 内部上拉）并**保持**，跨 USB 包不恢复
+ *   0x01 READ             读回 CFGLR / CFGHR / INDR / ODR 并解出 nibble 与电平
+ *   0x02 RESTORE          收回推挽（DAP_SWD_SLEW_BITS）
+ *   0x03 DRIVE_HIGH       推挽驱高
+ *   0x04 DRIVE_LOW        推挽驱低
+ *   0x05 LOW_THEN_RELEASE 参数 = 低电平保持微秒数（uint16 LE）。
+ *                         固件自己产生那条上升沿，示波器只需抓这一个沿的形状
+ *
+ * 应答：[0x80, 子命令回显, ...负载...]
+ */
+
+#define SWDIO_DIAG_RELEASE          0x00U
+#define SWDIO_DIAG_READ             0x01U
+#define SWDIO_DIAG_RESTORE          0x02U
+#define SWDIO_DIAG_DRIVE_HIGH       0x03U
+#define SWDIO_DIAG_DRIVE_LOW        0x04U
+#define SWDIO_DIAG_LOW_THEN_RELEASE 0x05U
+
+#define SWDIO_DIAG_STATE_RELEASED   0x00U
+#define SWDIO_DIAG_STATE_DRIVEN     0x01U
+
+/* 释放态由哪一步造成的，写在这里是为了让 READ 的输出能说明「谁释放的」。
+ * 0 = 本诊断命令释放的，1 = SWD_Transfer 的周转释放的。 */
+static uint8_t swdio_diag_released_by_diag = 0U;
+
+/* 忙等微秒。CPU_CLOCK 是配置里的系统主频，用于把延时换算成循环数。
+ * 只用于产生一条干净的上升沿，精度不重要。 */
+static void swdio_diag_delay_us(uint32_t us) {
+  volatile uint32_t n;
+  while (us--) {
+    n = (CPU_CLOCK / 12000000U);
+    while (n--) { __NOP(); }
+  }
+}
+
+static void swdio_diag_report(uint8_t *response) {
+  uint32_t cfglr = SWDIO_GPIO->CFGLR;
+  uint32_t cfghr = SWDIO_GPIO->CFGHR;
+  uint32_t indr  = SWDIO_GPIO->INDR;
+  uint32_t outdr = SWDIO_GPIO->OUTDR;
+  uint32_t clk_shift = ((SWCLK_PIN_NUM < 8U) ? SWCLK_PIN_NUM : (SWCLK_PIN_NUM - 8U)) * 4U;
+  volatile uint32_t *clk_cfg = (SWCLK_PIN_NUM < 8U) ? &SWCLK_GPIO->CFGLR : &SWCLK_GPIO->CFGHR;
+
+  response[0] = swdio_diag_released_by_diag;             /* 谁释放的：0=诊断命令 1=SWD_Transfer */
+  response[1] = (uint8_t)((cfghr >> SWDIO_CFG_SHIFT()) & 0xFU);  /* SWDIO 的 CFG nibble */
+  response[2] = (uint8_t)((*clk_cfg >> clk_shift) & 0xFU);       /* SWCLK 的 CFG nibble */
+  response[3] = (uint8_t)((indr  & SWDIO_PIN) ? 1U : 0U);       /* SWDIO 实际电平 */
+  response[4] = (uint8_t)((indr  & SWCLK_PIN) ? 1U : 0U);       /* SWCLK 实际电平 */
+  response[5] = (uint8_t)((outdr & SWDIO_PIN) ? 1U : 0U);       /* OUTDR 位 = 上拉/下拉方向 */
+  response[6] = (uint8_t)(cfglr & 0xFFU);
+  response[7] = (uint8_t)((cfglr >> 8) & 0xFFU);
+  response[8] = (uint8_t)(cfghr & 0xFFU);
+  response[9] = (uint8_t)((cfghr >> 8) & 0xFFU);
+  response[10] = (uint8_t)(indr & 0xFFU);
+  response[11] = (uint8_t)((indr >> 8) & 0xFFU);
+  response[12] = (uint8_t)(outdr & 0xFFU);
+  response[13] = (uint8_t)((outdr >> 8) & 0xFFU);
+}
+
 uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
   uint32_t num = (1U << 16) | 1U;
+  uint8_t  sub;
 
   *response++ = *request;        // copy Command ID
+  sub = *request;
 
   switch (*request++) {          // first byte in request is Command ID
     case ID_DAP_Vendor0:
-#if 0                            // example user command
-      num += 1U << 16;           // increment request count
-      if (*request == 1U) {      // when first command data byte is 1
-        *response++ = 'X';       // send 'X' as response
-        num++;                   // increment response count
+      switch (sub) {
+        case SWDIO_DIAG_RELEASE:
+          num += 1U << 16;
+          PIN_SWDIO_OUT_DISABLE();
+          swdio_diag_released_by_diag = 1U;
+          *response++ = SWDIO_DIAG_STATE_RELEASED;
+          num++;
+          break;
+
+        case SWDIO_DIAG_READ:
+          num += 1U << 16;
+          swdio_diag_report(response);
+          response += 14U;
+          num += 14U;
+          break;
+
+        case SWDIO_DIAG_RESTORE:
+          num += 1U << 16;
+          PIN_SWDIO_OUT_ENABLE();
+          swdio_diag_released_by_diag = 0U;
+          *response++ = SWDIO_DIAG_STATE_DRIVEN;
+          num++;
+          break;
+
+        case SWDIO_DIAG_DRIVE_HIGH:
+          num += 1U << 16;
+          PIN_SWDIO_OUT_ENABLE();
+          PIN_SWDIO_OUT(1U);
+          swdio_diag_released_by_diag = 0U;
+          *response++ = SWDIO_DIAG_STATE_DRIVEN;
+          num++;
+          break;
+
+        case SWDIO_DIAG_DRIVE_LOW:
+          num += 1U << 16;
+          PIN_SWDIO_OUT_ENABLE();
+          PIN_SWDIO_OUT(0U);
+          swdio_diag_released_by_diag = 0U;
+          *response++ = SWDIO_DIAG_STATE_DRIVEN;
+          num++;
+          break;
+
+        case SWDIO_DIAG_LOW_THEN_RELEASE:
+          num += 3U << 16;
+          {
+            uint32_t us = (uint32_t)request[0] | ((uint32_t)request[1] << 8);
+            if (us == 0U) us = 200U;
+            PIN_SWDIO_OUT_ENABLE();
+            PIN_SWDIO_OUT(0U);
+            swdio_diag_delay_us(us);
+            PIN_SWDIO_OUT_DISABLE();
+            swdio_diag_released_by_diag = 1U;
+          }
+          *response++ = SWDIO_DIAG_STATE_RELEASED;
+          num++;
+          break;
+
+        default:
+          *response++ = ID_DAP_Invalid;
+          num++;
+          break;
       }
-#endif
       break;
 
     case ID_DAP_Vendor1:  break;

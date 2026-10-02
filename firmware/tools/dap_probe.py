@@ -433,6 +433,82 @@ def run_dp_scan(dap, clock_hz):
             print(f"  第 {i + 1} 项 0x0E  ACK=0b{ack:03b}{tail}")
 
 
+# --- SWDIO 引脚自证（厂商命令 0x80，2026-10-02 加）--------------------------
+#
+# 目标在我们的探针上一次都没有接管过总线，而请求帧、时钟、线复位都已核对正确。
+# 唯一剩下的疑点是：周转期间 SWDIO 到底有没有真的变成高阻输入。
+#
+# 从外面量分不开：释放态和推挽态的电平**都是 3.3 V**。能分开的是**边沿**：
+#   推挽            -> ns 级上升沿
+#   40k 上拉 + 10M 探头 -> tau ≈ 0.8 us
+# 三个数量级。而 `SWJ_Sequence` 只有 SET/CLR，固件里没有让引脚停在释放态的路径，
+# 所以这条边沿只能由固件自己产生（--pin-edge），示波器抓它的形状。
+
+DIAG_RELEASE = 0x00
+DIAG_READ = 0x01
+DIAG_RESTORE = 0x02
+DIAG_DRIVE_HIGH = 0x03
+DIAG_DRIVE_LOW = 0x04
+DIAG_LOW_THEN_RELEASE = 0x05
+
+CFG_MODE = {0: "模拟输入", 1: "浮空", 2: "推挽/开漏", 3: "复用推挽"}
+
+
+def pin_diag_read(dap):
+    """读回 GPIO 寄存器并解出 nibble 与实际电平。"""
+    r = dap.cmd([0x80, DIAG_READ])
+    if r is None or len(r) < 16 or r[0] != 0x80:
+        print(f"  厂商诊断读回失败 -> {r.hex() if r else '超时'}")
+        return None
+    by = r[1:15]
+    who = "本诊断命令" if by[0] else "SWD_Transfer 的周转"
+    dio_nib, clk_nib = by[1], by[2]
+    dio_lv, clk_lv, outdr = by[3], by[4], by[5]
+    dio_mode = CFG_MODE.get(dio_nib & 0x3, "?")
+    clk_mode = CFG_MODE.get(clk_nib & 0x3, "?")
+    dio_cnf = (dio_nib >> 2) & 0x3
+    print("  SWDIO (PB15)  CFG nibble = 0x%X  -> MODE=%s CNF=%d (%s)"
+          % (dio_nib, dio_mode, dio_cnf, {0: "MODE=00/CNF=00 无上下拉",
+                                            1: "MODE=00/CNF=01 下拉",
+                                            2: "MODE=00/CNF=10 上拉",
+                                            3: "MODE=00/CNF=11 保留"}.get(dio_cnf, "?")))
+    print("  SWCLK (PB13)  CFG nibble = 0x%X  -> MODE=%s" % (clk_nib, clk_mode))
+    print("  实际电平        SWDIO=%s  SWCLK=%s   OUTDR(上拉方向)=%d"
+          % ("高" if dio_lv else "低", "高" if clk_lv else "低", outdr))
+    print("  释放来源        %s" % who)
+    print("  CFGLR=0x%04X  CFGHR=0x%04X  INDR=0x%04X  OUTDR=0x%04X"
+          % (by[6] | by[7] << 8, by[8] | by[9] << 8, by[10] | by[11] << 8, by[12] | by[13] << 8))
+    mode_ok = (dio_nib == 0x8)
+    print("  判定            SWDIO %s 释放态(nibble=0x8 = 输入+上拉)"
+          % ("**确实处于**" if mode_ok else "**不处于**"))
+    return mode_ok
+
+
+def run_pin_diag(dap, action, hold_us=200):
+    print("\n== SWDIO 引脚自证：%s ==" % action)
+    if action == "release":
+        dap.cmd([0x80, DIAG_RELEASE])
+        print("  已释放并保持（跨 USB 包不恢复）。现在可以用示波器量电平或抓边沿。")
+    elif action == "read":
+        pin_diag_read(dap)
+    elif action == "restore":
+        dap.cmd([0x80, DIAG_RESTORE])
+        print("  已收回推挽。")
+    elif action == "drive-high":
+        dap.cmd([0x80, DIAG_DRIVE_HIGH])
+        print("  已推挽驱高。")
+    elif action == "drive-low":
+        dap.cmd([0x80, DIAG_DRIVE_LOW])
+        print("  已推挽驱低。")
+    elif action == "edge":
+        print("  固件将驱低 %d us 后释放 —— 抓这条**上升沿的形状**：" % hold_us)
+        print("    推挽   -> ns 级（< 50 ns）")
+        print("    40k 上拉 -> ~0.8 us")
+        dap.cmd([0x80, DIAG_LOW_THEN_RELEASE, hold_us & 0xFF, (hold_us >> 8) & 0xFF])
+        print("  已发出，示波器应当已经抓到那条沿。")
+    return 0
+
+
 def run_dp_loop(dap, rounds, clock_hz, contiguous=True):
     """把**完全相同**的一条 DP 读重复 rounds 次，统计 ACK 和返回值的分布。
 
@@ -834,6 +910,12 @@ def main():
                     help="周转 1..4 全扫一遍：分辨\"等待不够\"还是\"目标不应答\"")
     ap.add_argument("--dp-scan", action="store_true",
                     help="DP 四个寄存器逐个读写，逐次报 ACK（查\"写有应答读没有\"）")
+    ap.add_argument("--pin-diag", choices=["release", "read", "restore",
+                                                  "drive-high", "drive-low", "edge"],
+                    help="SWDIO 引脚自证（厂商命令 0x80）：释放/读回寄存器/推挽驱动，"
+                         "以及 edge = 驱低后释放，让示波器抓那条上升沿的形状")
+    ap.add_argument("--pin-edge-us", type=int, default=200, metavar="微秒",
+                    help="--pin-diag edge 的低电平保持时间")
     ap.add_argument("--split-reset", action="store_true",
                     help="线复位拆成三条 DAP_SWJ_Sequence（中间有空闲），"
                          "默认是连续一条。这是与 XRDAP 参考波形唯一的结构差异")
@@ -879,6 +961,8 @@ def main():
         if args.dp_scan:
             run_dp_scan(dap, args.clock)
             return
+        if args.pin_diag:
+            sys.exit(run_pin_diag(dap, args.pin_diag, args.pin_edge_us))
         if args.dp_loop:
             sys.exit(run_dp_loop(dap, args.dp_loop, args.clock,
                                    contiguous=not args.split_reset))
