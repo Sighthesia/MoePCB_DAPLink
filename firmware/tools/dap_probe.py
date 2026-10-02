@@ -511,7 +511,7 @@ def run_pin_diag(dap, action, hold_us=200):
     return 0
 
 
-def run_dp_loop(dap, rounds, clock_hz, contiguous=True):
+def run_dp_loop(dap, rounds, clock_hz, contiguous=True, no_reset=False):
     """把**完全相同**的一条 DP 读重复 rounds 次，统计 ACK 和返回值的分布。
 
     为什么要统计分布而不是看一次：2026-09-30 这轮里，同一条读在不同轮次给出过
@@ -526,7 +526,8 @@ def run_dp_loop(dap, rounds, clock_hz, contiguous=True):
     acks = {}
     values = {}
     for _ in range(rounds):
-        res = dp_transfer(dap, POSTED_DPIDR, clock_hz, contiguous=contiguous)
+        res = dp_transfer(dap, POSTED_DPIDR, clock_hz, contiguous=contiguous,
+                          resets=0 if no_reset else 1)
         if res is None:
             acks["探针无响应"] = acks.get("探针无响应", 0) + 1
             continue
@@ -912,6 +913,8 @@ def main():
                     help="周转 1..4 全扫一遍：分辨\"等待不够\"还是\"目标不应答\"")
     ap.add_argument("--dp-scan", action="store_true",
                     help="DP 四个寄存器逐个读写，逐次报 ACK（查\"写有应答读没有\"）")
+    ap.add_argument("--no-reset", action="store_true",
+                    help="不在线复位之后直接发传送。只为了把「传送」单独罩进示波器窗口；复位本身已单独核对过（51高/16低/51高，线上实测）")
     ap.add_argument("--pin-diag", choices=["release", "read", "restore",
                                                   "drive-high", "drive-low", "edge"],
                     help="SWDIO 引脚自证（厂商命令 0x80）：释放/读回寄存器/推挽驱动，"
@@ -967,7 +970,8 @@ def main():
             sys.exit(run_pin_diag(dap, args.pin_diag, args.pin_edge_us))
         if args.dp_loop:
             sys.exit(run_dp_loop(dap, args.dp_loop, args.clock,
-                                   contiguous=not args.split_reset))
+                                   contiguous=not args.split_reset,
+                                   no_reset=args.no_reset))
         if args.nreset_hold:
             run_nreset_hold(dap, args.nreset_hold, args.clock)
             return
