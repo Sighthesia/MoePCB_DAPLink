@@ -81,6 +81,7 @@ file to the MDK-ARM project under the file group Configuration.
 #define SWDIO_DIAG_REF_READ         0x07U   /* 参照脚寄存器读回 */
 #define SWDIO_DIAG_REF_LOW_RELEASE  0x08U   /* 参照脚：驱低 N us 后释放，固件自造上升沿 */
 #define SWDIO_DIAG_REF_DRIVE_LOW    0x09U   /* 参照脚：推挽驱低 */
+#define SWDIO_DIAG_REF_DRIVE_HIGH   0x0AU   /* 参照脚：推挽驱高 —— 用来判「针插对了没有」和「R6 贴了没有」 */
 
 /* 参照脚 PA9：R6(100R) -> H1.2，运行固件从不碰它（只有独立的针脚映射镜像 h1_pinmap_main.c
  * 用过）。它和 SWDIO 走的是同一种路（100R 串联电阻 + 排针 + 线），
@@ -147,6 +148,12 @@ static void ref_drive_low(void) {
   volatile uint32_t *c = ref_cfg_reg();
   *c = (*c & ~(0xFUL << REF_SHIFT_C)) | (0x3UL << REF_SHIFT_C); /* 推挽 */
   REF_GPIO->BCR = REF_PIN;
+}
+
+static void ref_drive_high(void) {
+  volatile uint32_t *c = ref_cfg_reg();
+  *c = (*c & ~(0xFUL << REF_SHIFT_C)) | (0x3UL << REF_SHIFT_C); /* 推挽 */
+  REF_GPIO->BSHR = REF_PIN;
 }
 
 static void ref_report(uint8_t *response) {
@@ -252,6 +259,14 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
             swdio_diag_delay_us(us);
             ref_release();
           }
+          *response++ = 0U;
+          num++;
+          break;
+
+        case SWDIO_DIAG_REF_DRIVE_HIGH:
+          num += 1U << 16;
+          RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA, ENABLE);
+          ref_drive_high();
           *response++ = 0U;
           num++;
           break;

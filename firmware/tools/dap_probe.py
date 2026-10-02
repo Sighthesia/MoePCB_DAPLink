@@ -454,6 +454,7 @@ DIAG_REF_RELEASE = 0x06
 DIAG_REF_READ = 0x07
 DIAG_REF_LOW_RELEASE = 0x08
 DIAG_REF_DRIVE_LOW = 0x09
+DIAG_REF_DRIVE_HIGH = 0x0A
 
 CFG_MODE = {0: "模拟输入", 1: "浮空", 2: "推挽/开漏", 3: "复用推挽"}
 
@@ -506,7 +507,7 @@ def run_pin_diag(dap, action, hold_us=200):
     elif action == "drive-low":
         dap.cmd([0x80, DIAG_DRIVE_LOW])
         print("  已推挽驱低。")
-    elif action in ("ref-release", "ref-read", "ref-low", "ref-edge"):
+    elif action in ("ref-release", "ref-read", "ref-low", "ref-edge", "ref-high"):
         # 参照脚 PA9 -> R6(100R) -> H1.2。和 SWDIO 走同一种路，用来测
         # 「CH32V20x 的内部上拉到底有多快」。同一块板、同一台仪器、同一个方法。
         which = action.split("-", 1)[1]
@@ -520,6 +521,10 @@ def run_pin_diag(dap, action, hold_us=200):
             else:
                 print("  PA9 CFG nibble = 0x%X  实际电平=%s  OUTDR=%d" % (
                     r[1], "高" if r[2] else "低", r[3]))
+        elif which == "high":
+            dap.cmd([0x80, DIAG_REF_DRIVE_HIGH])
+            print("  参照脚 PA9 已推挽驱高。测 H1.2：3.3 V = 针对且 R6 贴；"
+                  "0 V = 针错或 R6 没贴。")
         elif which == "low":
             dap.cmd([0x80, DIAG_REF_DRIVE_LOW])
             print("  参照脚 PA9 已推挽驱低。")
@@ -943,7 +948,7 @@ def main():
     ap.add_argument("--pin-diag", choices=["release", "read", "restore",
                                                   "drive-high", "drive-low", "edge",
                                                   "ref-release", "ref-read", "ref-low",
-                                                  "ref-edge"],
+                                                  "ref-edge", "ref-high"],
                     help="SWDIO 引脚自证（厂商命令 0x80）：释放/读回寄存器/推挽驱动，"
                          "以及 edge = 驱低后释放，让示波器抓那条上升沿的形状")
     ap.add_argument("--pin-edge-us", type=int, default=200, metavar="微秒",
