@@ -54,10 +54,23 @@ def rising(t, d):
     return [t[i] for i in range(1, len(d)) if d[i - 1] == 0 and d[i] == 1]
 
 
-def sample(tD, dD, tq):
-    i = bisect.bisect_left(tD, tq)
-    lo, hi = max(0, i - 5), min(len(dD), i + 5)
-    return 1 if sum(dD[lo:hi]) > (hi - lo) / 2 else 0
+def sample(tD, dD, tq, half_window=0.3):
+    """取 tq 时刻的电平，用**时间**窗口而不是样本数。tD 的单位是微秒。
+
+    原来是「前后各 5 个样本取多数」。在 105 kHz / 249 ns 每点的导出下，
+    那等于 ±1.25 µs —— 接近位周期 9.47 µs 的 1/4，会把边沿附近的样本混进来。
+    2026-10-02 那次「park 位异常（10111100）」很可能就是这个假象，不是固件问题。
+
+    改成按时间取窗口：默认 ±0.3 µs，任何采样率下都远小于半个位周期。
+    """
+    lo_t, hi_t = tq - half_window, tq + half_window
+    i0 = bisect.bisect_left(tD, lo_t)
+    i1 = bisect.bisect_right(tD, hi_t)
+    if i1 <= i0:
+        i = bisect.bisect_left(tD, tq)
+        return dD[i] if i < len(dD) else 0
+    seg = dD[i0:i1]
+    return 1 if sum(seg) > len(seg) / 2 else 0
 
 
 def decode_frame(bits):
@@ -78,6 +91,10 @@ def main():
         cnt, alt, cv = sc[n]
         print("  %-10s 细段 %3d  严格交替=%-5s 宽度变异系数 %.3f" % (n, cnt, alt, cv))
     CLK = max(sc, key=lambda n: sc[n][0] if sc[n][1] else -1)
+    if sc[CLK][0] == 0:
+        print("  两路都没有方波特征（本帧静止或为空帧）—— 不猜，退出。")
+        print("  之前这里会强行挑一路，会把「一路全平」的那路当成时钟。")
+        return
     DAT = [n for n in names if n != CLK][0]
     print("  -> 时钟路 = %s   数据路 = %s\n" % (CLK, DAT))
 
@@ -112,7 +129,8 @@ def main():
     print("  时钟突发 %d 段" % len(bursts))
     for k, b in enumerate(bursts):
         per = statistics.median([b[i + 1] - b[i] for i in range(len(b) - 1)]) if len(b) > 2 else 0
-        bits = [sample(tD, dD, e - 1.0) for e in b]
+        half = (b[-1] - b[0]) / (len(b) - 1) / 2 if len(b) > 2 else 2.0
+        bits = [sample(tD, dD, e - half * 0.25) for e in b]
         s = "".join(map(str, bits))
         print("  #%-2d %3d 沿  %8.1f..%8.1f us  %s" % (
             k, len(b), b[0], b[-1], ("%.2f us/期" % per) if per else "-"))
