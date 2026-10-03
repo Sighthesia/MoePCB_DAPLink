@@ -126,6 +126,53 @@ def clock_score(bits, bt):
     return len(r), nominal_period(r)
 
 
+def solve_phase(btD, bitsD, rise, period, n=46, halfwin=0.35):
+    """求出**唯一自洽的采样相位**，返回该相位下的完整位串。
+
+    ## 为什么必须要这一步
+
+    在时钟**上升沿**取样时，2026-10-03 在 XRDAP 上解出 ACK=`101`；改成在
+    **下降沿之后**取样，ACK 变成 `001` 但请求帧同时从 `11100001` 变成
+    `11000011`。两者不可能同时对，所以不是「换个相位就行」，而是**原来选的
+    相位本身是错的**。
+
+    真正的判据是**请求帧的校验位自洽性**（`decode()`）：
+    目标在下降沿后约 30 ns 把数据放上 SWDIO，所以 frac<0.5 的窗口里
+    「上一位的数据」和「本位的数据」都可能是对的 —— 但只有一个相位能让
+    请求帧的 parity 与四位 APnDP/RnW/A2/A3 的奇偶对上。
+
+    实测这个判据有分辨力（XRDAP，6.10 us/周期）：
+        frac 0.05 ~ 0.45  请求 11100001  自洽=是
+        frac 0.50 ~ 0.95  请求 11000011  自洽=否
+    **一个干净的转折点**，所以它不是「碰巧有一个相位看着顺眼」。
+
+    **一个数在两种状态下相同时它不携带信息**：这里靠的是「自洽」这个布尔量
+    在相邻相位上取值不同，而不是靠某一次读数的具体数值。
+    """
+    import bisect
+
+    def samp(tq):
+        j = bisect.bisect_left(btD, tq)
+        lo, hi = max(0, j - 20), min(len(btD), j + 20)
+        vals = [bitsD[x] for x in range(lo, hi) if abs(btD[x] - tq) < halfwin]
+        return (sum(vals) / len(vals)) if vals else 0.0
+
+    best = []
+    for k in range(1, 20):
+        frac = k / 20.0
+        bits = [samp(rise[i] + period * frac) for i in range(min(n, len(rise)))]
+        s = "".join("1" if x > 0.5 else "0" for x in bits)
+        if len(s) < 12:
+            continue
+        f, ok = decode(s[:8])
+        best.append((ok, frac, s))
+    # 取「自洽」里 frac 最小的一个：它离上一位的数据最远。
+    good = [x for x in best if x[0]]
+    if not good:
+        return None, best
+    return min(good, key=lambda x: x[1]), best
+
+
 def level_at(bits, bt, tq):
     """取 tq 所在桶的电平（桶就是单位，取最近的桶）。"""
     import bisect
@@ -231,9 +278,24 @@ def main():
     for k, b in enumerate(bursts):
         if not (12 <= len(b) <= 64):
             continue
-        s = "".join(str(level_at(bitsD, btD, e)) for e in b)
         say()
         say("  突发#%d  %d 个时钟" % (k, len(b)))
+
+        # **先解采样相位**，否则连请求帧都是错的。
+        # 在时钟上升沿取样时，同一帧里会同时出现「自洽+ACK=001」和
+        # 「不自洽+ACK=101」两种结果（突发 #3 与 #5）—— 目标行为不会
+        # 一次采样对一次采样错，所以是采样相位的问题，不是目标在变。
+        # 判据见 solve_phase 的文档：请求帧校验位的自洽性。
+        sol, table = solve_phase(btD, bitsD, b, sc[CLK][1], n=len(b))
+        okf = [x for x in table if x[0]]
+        if okf:
+            say("    采样相位自洽范围 frac %.2f~%.2f（%d/%d 个相位），采用 %.2f"
+                % (min(x[1] for x in okf), max(x[1] for x in okf),
+                   len(okf), len(table), sol[1]))
+        else:
+            say("    **没有任何相位让请求帧自洽** —— 不猜 ACK。")
+            continue
+        s = sol[2]
         for i in range(0, len(s), 40):
             say("    %3d| %s" % (i, s[i:i + 40]))
         # 只在沿#0 起步解一次。原先在整个串上滑窗扫，而 decode() 的判据
