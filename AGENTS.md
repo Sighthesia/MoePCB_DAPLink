@@ -196,6 +196,53 @@ C1 有 30% 低电平和过冲 → **C1 = H1.9 = SWCLK**；C2 平直 → **C2 = H
 **所以「pyocd 能从坏状态恢复」这个前提本身需要重新审视**：
 它可能不是某条命令的效果，而是**某个我还没复现出来的条件**。
 
+### 判决性对照：Horco 探针（2026-10-03，另一份固件）
+
+新插入一块 **Horco（`faed:4873`，固件报 `V208 v0.1`，唯一 ID 每次插拔都变）**，
+线接在它上面跑同一套 openocd 命令。**两块板子失败的位置不同：**
+
+| 能力 | 本探针 ReimuMoePCB | **Horco** |
+|---|---|---|
+| 连接 / 识别 v2 接口 | ✅ | ✅ |
+| `SWD DPIDR 0x6ba02477` | ✅ | ✅ |
+| `Cortex-M7 r1p1 detected` | ✅ | ✅ |
+| **`init` target examination** | ❌ 失败 | ✅ **通过** |
+| `mrw 0x5C001000` | ❌ `Target not examined yet` | ✅ `0x20036450` |
+| `reset halt` | ❌ `Not halted` | ✅ `pc=0x0800f760 msp=0x20020000` |
+| **`program ... verify`** | ❌ 进不了 halted | ❌ **`auto_probe failed`** |
+
+**这修正了一个模糊表述**：openocd 的 SWD 通信链路**本身没问题**
+（Horco 上 examination 全过），**本探针的 examination 失败确实是固件侧缺陷**。
+但**两者都写不进 flash** —— 失败点从「连不进」后移到了 `auto_probe`，
+也就是 flash 算法加载阶段。**这是另一个问题，机制未定位，本轮不下结论。**
+
+### 参考实现对照：[CherryDAP](https://github.com/cherry-embedded/CherryDAP)（Apache-2.0）
+
+CherryDAP 是基于 CherryUSB + ARMmbed DAPLink 的模板，`DAP/Source/` 下的
+`DAP.c` / `SW_DP.c` 与本仓库同源。逐行比对后，**两条路径的差异正好解释了现象**：
+
+```c
+// DAP_SWD_Sequence (0x1D) —— 上游写法，本仓库完全一致（DAP.c:529-537）
+if ((sequence_info & SWD_SEQUENCE_DIN) != 0U) {
+  PIN_SWDIO_OUT_DISABLE();
+} else {
+  PIN_SWDIO_OUT_ENABLE();
+}
+SWD_Sequence(sequence_info, request, response);
+if (sequence_count == 0U) {
+  PIN_SWDIO_OUT_ENABLE();     // <-- 最后一段结束时收回推挽
+}
+```
+
+**`DAP_SWD_Sequence` 每段都显式设方向、末尾显式收回。**
+而本仓库的 `DAP_SWJ_Sequence`（`DAP.c:436`，与 ARMmbed 上游逐字相同）
+**只调 `SWJ_Sequence()` 就返回**，不做任何方向管理 —— 序列跑到哪
+引脚就停在哪。openocd 发的 JTAG-to-SWD 线复位走的是 `0x12` 这条路径。
+
+⚠️ **所以「补方向管理」这个改法方向是对的（`1f95d09`），
+但 CherryDAP 证明它不是唯一变量** —— 上游同样这么写，照样能工作。
+**别把它当结论。**
+
 ### 各层排查结论（都已排除）
 
 | 层 | 结论 | 依据 |
@@ -210,12 +257,29 @@ C1 有 30% 低电平和过冲 → **C1 = H1.9 = SWCLK**；C2 平直 → **C2 = H
 `nRESET`（`DAP_SWJ_Pins` 与 `DAP_ResetTarget`，固件里是同一段代码） /
 **pyocd 全序列 ×1** / **pyocd 全序列 ×2（带预读）**
 
-⚠️ **唯一没排除的**：pyocd 自己能读，但我发**等价**的命令序列读不到。
-**还差一个我没控制住的变量。继续靠命令实验盲试已经没有意义了 ——
-下一步必须用示波器看序列前后的 SWCLK/SWDIO 实际波形**
-（`siglent-sds` MCP，见技能 `sds804xhd-capture`），
-看引脚在序列之后到底是什么状态。这是本项目反复吃过亏的地方：
-**命令层的推理替代不了引脚上的真实电平。**
+---
+
+## 现状结论（2026-10-03 最终）
+
+| 工具 | 探针 | 状态 |
+|---|---|---|
+| **pyocd** | 本探针 | ✅ **烧录 + 校验通过**（`identical 82944 bytes`） |
+| pyocd | Horco | ✅ 读正常 |
+| openocd | 本探针 | ❌ examination 失败（固件侧） |
+| openocd | Horco | ❌ `auto_probe failed`（写 flash 阶段） |
+
+**产品需求（烧录 + 调试）已由 pyocd 满足，openocd 路线按决定放弃。**
+
+⚠️ **遗留的未解释项，不要当成已结案**：
+`DAP_SWJ_Sequence` 之后 SWD 失效的**成因仍未定位**。
+已知探针侧引脚配置正确（固件自证）、USB 层正常、命令层正常、
+而 pyocd 发等价序列就能工作 —— **还差一个没控制住的变量**。
+Horco 上 `auto_probe` 的失败同样**未定位**。
+
+**下一步若要继续，唯一有价值的手段是示波器**
+（`siglent-sds` MCP，见技能 `sds804xhd-capture`）：
+看序列前后的 SWCLK/SWDIO 实际波形。**命令层的推理替代不了引脚上的真实电平**，
+这已经是本项目重复犯过多次的错误。
 
 ⚠️ **测量时踩过的坑，重复记一次**：
 `DAP_SWJ_Pins` 的字节顺序是 **`[值][选择]`**，我按 `[选择][值]` 发了很久，
