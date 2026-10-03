@@ -126,7 +126,7 @@ openocd 的一批 5 项里前 4 项正常，**批内的 `AP read` 项 ACK 落进
 **刷机后用固件自证命令确认：这个修复确实生效了。**
 厂商命令 `0x80 0x01`（`SWDIO_DIAG_READ`）纯读寄存器、不经 SWD 传输，
 所以在 SWD 已坏的状态下照样能问固件。解码它的 14 字节报告
-（`DAP_vendor.c:165-187`，`[1]`=SWDIO CFG nibble）：
+（`DAP_vendor.c:165` 起；实测响应 15 字节，`[2]`=SWDIO CFG nibble）：
 
 ```
 Connect 之后   80 00 | 03 03 01 00 01 ...   SWDIO nibble = 0x03  推挽输出
@@ -266,6 +266,83 @@ hidraw 重发:   05 00 02 08 f0 00 00 00 0f   -> 05 00 07  (ACK 0b111)
 ---
 
 # 历史状态（2026-10-03 之前，已被上面推翻，保留供追溯）
+
+## 抓取调试速查（2026-10-03 整理，全部实测过）
+
+### 一、基准验证（**每轮实验前必做**，不 OK 就先复位再放弃本轮）
+
+```bash
+echo -e "read32 0x5C001000\n" | pyocd cmd -O connect_mode=attach \
+    --probe 0123456789 --target stm32h750xx --freq 10000
+# 必须回 20036450。不 OK：python3 firmware/tools/dap_probe.py --dev /dev/hidraw5 --reset-target
+```
+
+### 二、坏状态复现 + 固件自证（不需要示波器，`swd_seq_probe.py`）
+
+厂商命令 `0x80` 纯读寄存器，**SWD 坏掉之后照样能问固件** —— 这是唯一能在坏状态取证的通道。
+
+```bash
+python3 firmware/tools/swd_seq_probe.py --mode none        # 只看当前引脚状态
+python3 firmware/tools/swd_seq_probe.py --mode high51     # 发一次 51 高，看序列后是否释放
+python3 firmware/tools/swd_seq_probe.py --mode fullreset --reps 5
+python3 firmware/tools/swd_seq_probe.py --clock 1000      # 1 kHz 把 51 位拉长到约 51 ms
+```
+
+输出形如（修复 `1f95d09` 生效的直接证据）：
+
+```
+起点        SWDIO cfg=0x03(推挽输出) 电平=1  SWCLK cfg=0x03 电平=0
+序列之后    SWDIO cfg=0x08(输入+上拉) 电平=1  SWCLK cfg=0x03 电平=1
+```
+
+**判据**：`cfg=0x03` 推挽输出 / `cfg=0x08` 输入+上拉（见 `DAP_config.h`）。
+**静态电平区分不了这两种状态**（都是 3.3 V，教训 13），只有 nibble 能分。
+
+### 三、供示波器抓：循环发序列
+
+```bash
+python3 firmware/tools/swd_seq_probe.py --clock 1000 --mode high51 \
+    --reps 2000 --gap 0.03        # 约 60 秒，序列周期约 81 ms
+```
+
+### 四、示波器（SDS824X HD，LAN 5025，不走会闪断的 USB）
+
+接线用 **10× 探头**（1× 会加载总线，历史上产生过伪抖动）：
+**CH A → H1.9、CH B → H1.7、地 → H1.5 或 H1.12**。不要碰 H1.1(5V) / H1.3(3V3)。
+
+原始 SCPI：
+
+```
+C1:ATTN 10 / C2:ATTN 10      探头倍率
+C1:VDIV 1  / C2:VDIV 1       1 V/div
+C1:CPL D50 / C2:CPL D50      50 欧姆耦合
+C1:TRA ON  / C2:TRA ON       打开通道
+TDIV 0.02                    20 ms/div，一屏 200 ms 装得下 51 ms 的序列
+TRMD AUTO                    连续采集，不必精确定位触发点
+STOP → C1:WF? DAT2 → C1:WF? DESC
+```
+
+### 五、波形分析（`scope_analyze.py`）
+
+```bash
+python3 firmware/tools/scope_analyze.py c1.csv c2.csv
+```
+
+自动给出电压范围、平台中位数、穿越间隔的**中位与离散度**、下冲/过冲占比，
+并按**间隔规律性**判定哪个是时钟。
+
+### 六、这轮踩过的坑（每条都浪费过时间，别再踩）
+
+| 坑 | 现象 | 正解 |
+|---|---|---|
+| `max_points` 给小了 | 返回 **0 点空帧**，看着像「没信号」 | 给 `200000`。**点数为 0 一律先怀疑空帧**（教训 14） |
+| 没有时钟活动 | 统计量全是 `****` | 静态信号必须有活动才抓得到，先起序列循环 |
+| 用**穿越次数**判通道 | 噪声在阈值中间造出 2 万次假穿越，被误判成时钟 | 比**间隔离散度**：真方波 0.000，噪声 9.075 |
+| 忘了发 `DAP_Connect` | SWD 全 `05 00 00`（空实现），看着像「全都不通」 | 先 `02 01` |
+| `DAP_SWJ_Sequence` 首字节 | 以为是 sequence-info | 规范就是 **bit count**（1..256，0 表示 256） |
+| `DAP_SWJ_Pins` 字节序 | 按 `[选择][值]` 发，`10 02 00` 什么都没选 | 实际是 **`[值][选择]`** |
+| **一次失败读会污染后续状态** | 「逐条试恢复手段」全军覆没 | 一条用例**只读一次，读在最后**（教训 22） |
+| 自研工具 vs 外部工具 | 同一时刻结论相反 | 自研工具的失败读数不构成硬件结论（教训 20/21） |
 
 ## ~~一句话结论（已作废）~~
 
