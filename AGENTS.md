@@ -37,24 +37,71 @@ pyocd load -O connect_mode=attach \
 Cortex-M7 r1p1 识别成功（ROM 表、FPB/DWT/ITM 全部枚举出来）。
 烧录后 `0x08000004 = 0x0800F761`（新向量表），`DHCSR = 0x01010001`（在跑，未 halt）。
 
+## OpenOCD 的可用性边界（2026-10-03 实测）
+
+**能连、能认芯片，但过不了 target examination，因此不能烧录也不能调试。**
+本项目当前**只能用 pyocd**，不要用 openocd 做写操作。
+
+| 能力 | 实测 |
+|---|---|
+| 连接探针 | ✅ `Using CMSIS-DAPv2 interface with VID:PID=0x1a86:0x8019, serial=0123456789` |
+| 读 DP IDCODE | ✅ `SWD DPIDR 0x6ba02477` |
+| 识别内核 | ✅ `[stm32h7x.cpu0] Cortex-M7 r1p1 processor detected` |
+| **`init` 完成 target examination** | ❌ `ap2` / `cpu0 examination failed` |
+| `mrw` 读内存 | ⚠️ **成功过 1 次，之后连续 3 次全失败** |
+| `halt` | ❌ `Target not examined yet` |
+| `reset halt` | ❌ `TARGET: stm32h7x.cpu0 - Not halted` |
+| `program ... verify` | ❌ 同上（连不进 halted 就不能烧） |
+
+**失败点有明确的日志判据**（`openocd -d4`，可复现）：
+
+```
+DP write reg 8 2000000
+AP write reg 0 a2000020
+AP write reg 4 0
+AP read  reg 0 0      <-- 这里
+SWD ack not OK @ 3 JUNK
+```
+
+openocd 用 `DAP_TransferBlock`(0x06) 发一批 5 项，前 4 项正常，
+**批内的 `AP read` 项 ACK 返回 JUNK**（非法 ACK）。
+紧挨着失败之前还有一行 `refusing to enable sticky overrun detection`。
+
+**与时钟无关**：100 / 50 / 20 kHz 三档全部在同一处失败，**降速无用**。
+
+⚠️ **`mrw` 那次成功不可复现**（同一命令连跑 3 次全败）。
+按本项目第 13 条规矩——「一个数在两次读数里相同则不携带信息」的反面：
+**一次成功不能当成能力**，要么稳定复现，要么当作没有。
+
+---
+
 ## 还没解释的一条（别急着下结论）
 
-**`firmware/tools/dap_probe.py` 仍然 20/20 全 `0b111`**，同一根线、同一个目标、同一时刻。
+**`firmware/tools/dap_probe.py` 仍然 20/20 全 `0b111`**，同一根线、同一个目标、同一时刻，
 而走 pyocd 的 `target_ident.py` 读得到。**两条软件路径行为不同，机制未定位。**
 
-已排除的因素：**不是接口问题** —— `pyocd -O cmsis_dap.prefer_v1=true`（强制 HID v1）
-同样读出 `0x20036450`，走 v2 也一样，两条 USB 通路都能通。
+**已排除：DAP 命令内容。** 把 pyocd 成功时发的那个字节流**原样**通过 hidraw 重发：
 
-仍待查的差异（**列出的是待验证项，不是结论**）：
+```
+pyocd 成功包:  05 00 02 08 f0 00 00 00 0f   -> 读出 0x20036450
+hidraw 重发:   05 00 02 08 f0 00 00 00 0f   -> 05 00 07  (ACK 0b111)
+```
 
-1. 命令构造不同 —— `dap_probe.py` 发 `05 00 02 0E 0E`（posted read，两次传送）；
-   pyocd 读 DPIDR 直接单次传送
-2. `dap_probe.py` 显式发 `DAP_Connect` + `DAP_SWJ_Clock`；pyocd 的顺序不同
-3. `dap_probe.py` 在读之前发 `DAP_SWD_Configure`
+**同一个包、同一个固件、同一条线，两个结果。**
+另外把包里的项数从 1 扫到 5（每项都是 openocd 成功过的 DP 读），**全部 `0b111`**，
+所以也不是「一个包里的项数」。
 
-**这三条都还没验证。** 在验证之前，**不要写「pyocd 那条路是对的所以固件是对的」** ——
-正确的判读是：`0b111` 是本项目自己的工具造出来的，
-**用它去论证「目标不应答」的那些历史结论全部失去支撑**。
+**剩下的嫌疑是 USB 传输层（v1 HID vs v2 批量端点），但这一条尚未验证。**
+
+⚠️ **不要引用「v1 和 v2 都能通」** —— 本文档上一版写过这句，**它是错的**：
+`pyocd -O cmsis_dap.prefer_v1=true` **没有生效**，debug 日志里 88 行
+`[pyusb_v2_backend]`、0 行 HID backend，pyocd 始终走 v2。
+尝试用 monkeypatch 强制 v1 的对照实验**也无效**：它连 v2 都跑不通，
+而 CLI 走 v2 是好的 —— **又是自己的仪器坏了（见下面第 21 条）**。
+
+**在验证之前不要写「v1 坏了」或「v2 没问题」。** 现在只确定一件事：
+**pyocd 走 v2 能读能烧；dap_probe 走 v1 读不到。** 两者之间隔着 USB 路径和调用方式，
+还没分清是哪一个。
 
 ---
 
@@ -676,6 +723,24 @@ PA9 参照脚，写了十几节档案，**最后得出「目标一次都没接�
 本项目在这条上栽了两次形状相同但更极端的：
 一次是 `dap_probe.py` 的 `0b111`（本次），一次是「pyocd 撞 `DAP_Dummy_Transfer`」——
 **两条都是把工具的读数当成了线上的物理事实。**
+
+### 第 21 次（2026-10-03）：把一个坏掉的对照实验当成结论
+
+**症状**：上一条想判定「v1 HID 是否也通」，用 monkeypatch 强制 pyocd 走 v1 接口。
+结果 **v1 和 v2 都报 `Unexpected ACK '5'`**，看着像「两条路都坏」。
+
+**没用的原因**：`pyocd cmd` 走 v2 是**通的**。所以**是我的 harness 坏了**，
+不是探针坏了。
+
+**判据（这次能抓住它，靠一条很朴素的检查）：**
+
+> **对照实验必须先证明它在「已知能工作」的那一侧能工作。**
+> 强制 v1 的实验里，v2 那一格是**对照格**，它给出失败，
+> 说明实验装置坏了 —— **先修装置，再读数据。**
+
+第 20 条说「自研工具的失败读数不构成结论」；
+这条是它的另一半：**自研实验装置的成功读数同样不构成结论。**
+两者都是同一个错误：**没先验证仪器，就拿它的输出当事实。**
 
 ### 已作废的假线索（查了很久，全部是测量/推理错误）
 
