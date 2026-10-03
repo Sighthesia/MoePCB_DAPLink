@@ -578,7 +578,7 @@ def run_sample_scan(dap, offsets, clock_hz, rounds=20):
                 tally["无响应"] = tally.get("无响应", 0) + 1
                 continue
             ack = res[0][0]
-            k = "0b%03b" % ack
+            k = "0b" + format(ack, "03b")
             tally[k] = tally.get(k, 0) + 1
         line = "  偏移 %5d (~%5d ns): " % (off, off * 35) + "  ".join(
             "%s x%d" % (k, v) for k, v in sorted(tally.items()))
