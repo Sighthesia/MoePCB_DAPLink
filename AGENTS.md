@@ -119,34 +119,42 @@ openocd 的一批 5 项里前 4 项正常，**批内的 `AP read` 项 ACK 落进
 
 ---
 
-### 已修：线复位把 SWDIO 留在推挽输出（2026-10-03，提交 `1f95d09`）
+### ~~已试：序列前后切换 SWDIO 方向~~ —— **无效**（提交 `1f95d09`，已刷机实测）
 
-**`DAP_SWJ_Sequence` 跑完没把 SWDIO 还回输入态**，而
-`PIN_SWDIO_TMS_SET/CLR`（`DAP_config.h:294-300`）**只写 BSHR/BCR 改 ODR、不切方向**。
-所以一个以 1 结尾的序列会把 SWDIO 留在**探针自己强驱高**的状态，
-下一次传输读回的是自己的输出 —— **ACK 恒 `0b111`，不是目标的应答。**
+试过在 `DAP_SWJ_Sequence` 前 `PIN_SWDIO_OUT_ENABLE()`、后 `PIN_SWDIO_OUT_DISABLE()`，
+理由是序列跑完 SWDIO 被留在推挽输出、读回的是探针自己的电平。
+**刷进板子实测：openocd 的失败点一字未变**（还是 5 项批的第 4 项 `AP read reg 0` 返 JUNK）。
+**这个假设不成立，修复无效。**（pyocd 未受影响，仍正常。）
 
-修法是两头都补上（`DAP.c:444` / `DAP.c:458`）：
+### 干净基准下重新确立的事实（2026-10-03，可复现）
 
-```c
-PIN_SWDIO_OUT_ENABLE();     // 序列前：保证序列真的出现在线上
-SWJ_Sequence(count, request);
-PIN_SWDIO_OUT_DISABLE();    // 序列后：还回「输入 + 上拉」
-```
+**关键前提**：每轮起点统一为 —— 让出 v2 接口 → `dap_probe.py --reset-target`
+→ pyocd 读 `0x5C001000` 确认基准 → 重新 claim。**不这样做读数全是噪声。**
 
-**为什么 openocd 踩到而 pyocd 没有**：openocd 在 `DAP_Connect` 里发 JTAG-to-SWD
-线复位后**紧接着读 DPIDR**（`openocd -d4` 显示正是那一笔返回 JUNK），
-而 pyocd 读 DPIDR 走 `DAP_TransferBlock` / `DAP_TransferBlockTransfer`，
-**这两条路径各自会重新配置引脚**，所以没暴露。
+| 观测 | 结果 |
+|---|---|
+| **openocd 那批 5 项，单独发给固件** | **`count=5 ACK=1(OK)`，五项全部成功**（两轮可复现） |
+| 紧随其后的判读包 | 也 OK |
+| **无前缀 → 上面那条批** | OK |
+| **任何 `DAP_SWJ_Sequence` 之后 → 同一条批** | **`0b111`**（一次 51 高就够；两轮可复现） |
 
-**外部依据**（不是自说自话）：ataradov 在 eevblog 帮开发者排查一个自研
-CMSIS-DAP 固件时，遇到**同一个症状** —— 「`ID_DAP_SWJ_SEQUENCE` 之后的
-`read_idcode()` 返回 status=7（ACK 全 1）」，他给的怀疑点就是
-**"readback or switching SWDIO to input"**，并建议「拔掉目标、把 SWDIO 在探针侧拉低，
-看 ACK 是否变成 0 而不是 7」。
+**所以 openocd 发的命令本身固件执行得完全正确。
+问题出在它的前置流程里有 `DAP_SWJ_Sequence`，而序列之后 SWD 就废了。**
 
-⚠️ **修完没上机验证**：刷机需要你操作，而且台面基准这几轮反复漂移，
-所以**这条只是「有外部先例支撑的修复」，不是「已验证有效」**。
+**已排除的恢复手段（序列之后全部无效，两轮可复现）**：
+
+`重新 Connect` / `Disconnect+Connect` / `连续 Connect 两次` /
+`再补一次完整线复位` / `256 个高（更长线复位）` / `32 次单低脉冲` /
+`线复位 + 32 个 8 低` / **`nRESET 脉冲`**（`DAP_SWJ_Pins` 与 `DAP_ResetTarget` 都试过，
+固件里两者是同一段代码，见 `DAP_config.h:383-396`）
+
+**但 pyocd 每次都能从坏状态恢复** —— 这是唯一还有效的恢复手段，
+**机制至今未定位**。
+
+⚠️ **测量时踩过的坑，重复记一次**：
+`DAP_SWJ_Pins` 的字节顺序是 **`[值][选择]`**，我按 `[选择][值]` 发了很久，
+`10 02 00` 实际什么都没选，**"nRESET 脉冲无效"有一部分是这个错**。
+纠正顺序后重测，nRESET 确实无效 —— 但**结论没变**，别再重复这个错。
 
 ### 两条已撤回的错误指控（2026-10-03 查证 CMSIS-DAP 规范后）
 
