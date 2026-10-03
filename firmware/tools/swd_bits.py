@@ -148,8 +148,21 @@ def DP_OFF(a2, a3):
 
 
 def decode(bits8):
+    """校验一个 8 位窗口是否像 SWD 请求帧。
+
+    位序（ADIv5）：start=1, APnDP, RnW, A2, A3, parity, stop=0, park=1
+
+    **校验位只算 APnDP/RnW/A2/A3 这四位，不含 start。**
+    两台探针都按这个规则（已与能工作的 XRDAP 线上帧逐位核对）：
+      10111101  APnDP=0 RnW=1 A2=1 A3=1 -> 三位 1 -> parity=1  ✓
+      11100001  APnDP=1 RnW=1 A2=0 A3=0 -> 两位 1 -> parity=0  ✓
+      10100101  APnDP=0 RnW=1 A2=0 A3=0 -> 一位 1 -> parity=1  ✓
+    写成 sum(f[:6]) % 2 会把 start 也算进去，于是全部误判为非法，
+    正确帧反而被跳过。
+    """
     f = [int(c) for c in bits8]
-    ok = f[0] == 1 and f[6] == 0 and f[7] == 1 and sum(f[:6]) % 2 == 1
+    ok = (f[0] == 1 and f[6] == 0 and f[7] == 1
+          and sum(f[1:5]) % 2 == f[5])
     return f, ok
 
 
@@ -223,6 +236,10 @@ def main():
         say("  突发#%d  %d 个时钟" % (k, len(b)))
         for i in range(0, len(s), 40):
             say("    %3d| %s" % (i, s[i:i + 40]))
+        # 只在沿#0 起步解一次。原先在整个串上滑窗扫，而 decode() 的判据
+        # 在全是 1 的数据段里会误命中，一次传送被重复报成 4 次「合法帧」。
+        # 46 个时钟 = 8 请求 + 1 周转 + 3 ACK + 34 退避，装不下多个传送。
+        # 仍然滑窗扫，但**命中就 break**：一路传输的请求帧只可能在开头。
         for i in range(len(s) - 7):
             f, ok = decode(s[i:i + 8])
             if not ok:
@@ -253,6 +270,7 @@ def main():
                 say("       数据 32 位 LSB 在先 = 0x%08X   奇偶位=%s (popcount=%d %s)  "
                     "[相位平移 %+d 位后自洽]" % (val, par, pop,
                                           "一致" if ok else "不一致", sh))
+            break        # 一路传输只有一个请求帧，命中即停（见上面的注释）
     _out(args.out, lines)
 
 
