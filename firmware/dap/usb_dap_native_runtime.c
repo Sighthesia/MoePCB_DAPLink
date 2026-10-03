@@ -313,3 +313,11 @@ uint32_t DAP_Native_Runtime_GetDroppedRequests(void)
 {
     return dap_rt_req_dropped;
 }
+
+/* 响应队列满导致的丢弃。改 DAP_PACKET_COUNT 时要和请求侧的一起看：
+ * 请求侧非零 = 主机发太快；响应侧非零 = 本板处理或 EP2 发送跟不上。
+ * 只要有一个非零，声明的流水线深度就超过了实际能力。 */
+uint32_t DAP_Native_Runtime_GetDroppedResponses(void)
+{
+    return dap_rt_resp_dropped;
+}

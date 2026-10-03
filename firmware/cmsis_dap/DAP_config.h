@@ -81,6 +81,35 @@
 #define DAP_DEFAULT_SWJ_CLOCK   1000000U
 
 #define DAP_PACKET_SIZE         64U
+
+/* Packet Count 通过 DAP_Info(0xFE) 报给主机，主机据此决定流水线深度。
+ *
+ * 2026-10-03：原来是 1。实测 openocd 读到 1 就只发一条等应答
+ * （日志原文 "CMSIS-DAP: Packet Count = 1" / "Allocating FIFO for 1 pending
+ * packets"），于是 openocd 在 target examination 阶段的上百次 SWD 传输
+ * 全部退化成串行往返 —— 每笔单看都是对的，整体却过不去，examination
+ * 失败、halt/program/mrw 随之全部不可用。
+ * 对照：Horco 报 32，openocd 开 3 深度，同一套命令 examination 全过。
+ *
+ * 本板 SWD 是裸机 bit-bang，每次传输本身就要占很久，所以不照抄 32，
+ * 先取 4 —— 够 openocd 流水，又不至于超出单次 USB 会话能吃下的量。
+ *
+ * ⚠️ 声明大了而实际吃不下会**真丢包**，那比慢更糟。
+ * 验证判据：烧录后跑一次 openocd，读回
+ * DAP_Native_Runtime_GetDroppedRequests()，**必须是 0**。
+ */
+/* 2026-10-03：试过改成 4（让 openocd 开流水线），**结果 pyocd 也坏了** ——
+ * 连DPIDR 都读不到，`dap init` 直接 `cannot read IDR`。
+ *
+ * 原因不是队列不够深（DAP_RT_SLOTS 就是 4），而是**收发速率不对称**：
+ * 请求侧一次能积压 4 条，响应侧 dap_rt_send_pending() 每轮主循环只发 1 条
+ * （`usb_dap_native_runtime.c:184` pop 一条就返回）。主机按流水发 3 条，
+ * 响应却要等三轮才发得出去，于是主机超时。
+ * 报 4 等于**虚报能力**：声明了本板兑现不了的深度。
+ *
+ * 所以先退回 1。真正要开流水线，必须同时让响应侧一次排空 ——
+ * 两者缺一不可，不能只改声明。
+ */
 #define DAP_PACKET_COUNT        1U
 
 #define SWO_UART                0

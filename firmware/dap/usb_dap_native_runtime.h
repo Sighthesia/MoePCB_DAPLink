@@ -20,6 +20,10 @@ void DAP_Native_Runtime_Service(void);
  * Useful for host-side diagnostics when debugging an image on hardware. */
 uint32_t DAP_Native_Runtime_GetDroppedRequests(void);
 
+/* 响应队列满导致的丢弃。改 DAP_PACKET_COUNT 时的判据：
+ * 两个计数器只要有一个非零，就说明声明的流水线深度超过了实际能力。 */
+uint32_t DAP_Native_Runtime_GetDroppedResponses(void);
+
 /* Feed the strip what the probe is doing, from whichever transport the command
  * arrived on. Shared with the CMSIS-DAP v2 bulk transport
  * (firmware/dap/usb_dap_v2.c) so the two paths cannot drift apart. */

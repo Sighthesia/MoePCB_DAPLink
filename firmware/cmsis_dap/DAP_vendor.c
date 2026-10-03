@@ -28,6 +28,18 @@
 #include "DAP_config.h"
 #include "DAP.h"
 
+/* 丢包计数器由 USB 运行时实现（firmware/dap/usb_dap_native_runtime.c），
+ * 但本文件被 usb-hsi-probe 等**不带运行时**的目标共用，直接 include 会链接失败。
+ * 用弱符号：不带运行时的目标链接时取地址 0，报 0，与「没丢过包」不可区分 ——
+ * 但那些目标本来就不跑 USB DAP，判据只在运行镜像上有意义。 */
+extern uint32_t DAP_Native_Runtime_GetDroppedRequests(void) __attribute__((weak));
+extern uint32_t DAP_Native_Runtime_GetDroppedResponses(void) __attribute__((weak));
+
+static uint32_t dap_drop_count(uint32_t (*fn)(void))
+{
+    return (fn != 0) ? fn() : 0U;
+}
+
 //**************************************************************************************************
 /**
 \defgroup DAP_Vendor_Adapt_gr Adapt Vendor Commands
@@ -87,6 +99,7 @@ file to the MDK-ARM project under the file group Configuration.
 #define SWDIO_DIAG_FILL_START       0x0DU   /* 开启自持续流量（主循环里发，不经 USB） */
 #define SWDIO_DIAG_FILL_STOP        0x0EU   /* 停止 */
 #define SWDIO_DIAG_FILL_STATUS      0x0FU   /* 读回发了多少次 + 最近一次 ACK */
+#define SWDIO_DIAG_DROP_STATUS      0x10U   /* 读回请求/响应丢包计数 —— 改 DAP_PACKET_COUNT 的判据 */
 
 /* 自持续流量状态。
  *
@@ -398,6 +411,28 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
           *response++ = (uint8_t)(SWDIO_SAMPLE_OFFSET & 0xFFU);
           *response++ = (uint8_t)((SWDIO_SAMPLE_OFFSET >> 8) & 0xFFU);
           num += 2U;
+          break;
+
+        case SWDIO_DIAG_DROP_STATUS:
+          /* 读回三个丢包计数器。改 DAP_PACKET_COUNT 时唯一的判据就是这个：
+           * 声明的流水线深度如果超出实际吃下的量，会真丢包，
+           * 那比慢更糟。跑一轮 openocd 之后这里必须是 0。
+           * 纯寄存器读，不经 SWD 传输，SWD 已坏时照样能问。 */
+          num += 8U << 16;
+          {
+            uint32_t dr = dap_drop_count(DAP_Native_Runtime_GetDroppedRequests);
+            uint32_t dd = dap_drop_count(DAP_Native_Runtime_GetDroppedResponses);
+            response[0] = (uint8_t)(dr & 0xFFU);
+            response[1] = (uint8_t)((dr >> 8) & 0xFFU);
+            response[2] = (uint8_t)((dr >> 16) & 0xFFU);
+            response[3] = (uint8_t)((dr >> 24) & 0xFFU);
+            response[4] = (uint8_t)(dd & 0xFFU);
+            response[5] = (uint8_t)((dd >> 8) & 0xFFU);
+            response[6] = (uint8_t)((dd >> 16) & 0xFFU);
+            response[7] = (uint8_t)((dd >> 24) & 0xFFU);
+          }
+          response += 8U;
+          num += 8U;
           break;
 
         default:

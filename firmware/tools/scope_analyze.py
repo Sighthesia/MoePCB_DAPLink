@@ -95,10 +95,15 @@ def main():
         print(f"  点数 {s['n']}  跨度 {s['span_ms']:.2f} ms")
         print(f"  电压 {s['min']:.3f} .. {s['max']:.3f} V   阈值 {s['thr']:.3f} V")
         print(f"  低电平占比 {s['low_pct']:.1f}%   阈值穿越 {s['edges']} 次")
-        if s["gap_med_ms"] is not None:
+        if s["gap_med_ms"] is not None and s["jitter"] is not None:
             print(f"  穿越间隔中位 {s['gap_med_ms']:.4f} ms"
                   f"   离散度(IQR/中位) {s['jitter']:.3f}"
                   f"   {'<- 高度规律，像时钟' if s['jitter'] < 0.15 else '<- 无规律，噪声'}")
+        elif s["gap_med_ms"] is not None:
+            print(f"  穿越间隔中位 {s['gap_med_ms']:.4f} ms"
+                  f"   （只有 {s['edges']} 次穿越，不足以判规律性）")
+        else:
+            print(f"  穿越不足 2 次，算不出间隔")
         if s["hi_med"] is not None:
             print(f"  高平台中位 {s['hi_med']:.3f} V   低平台中位 "
                   f"{s['lo_med']:.3f} V" if s["lo_med"] is not None else "")
