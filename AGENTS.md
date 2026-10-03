@@ -37,80 +37,10 @@ pyocd load -O connect_mode=attach \
 Cortex-M7 r1p1 识别成功（ROM 表、FPB/DWT/ITM 全部枚举出来）。
 烧录后 `0x08000004 = 0x0800F761`（新向量表），`DHCSR = 0x01010001`（在跑，未 halt）。
 
-## OpenOCD 的可用性边界 + 根因（2026-10-03 实测）
+## OpenOCD 的可用性边界（2026-10-03 实测；下面的"根因"已被推翻，见后）
 
 **能连、能认芯片，但过不了 target examination，因此不能烧录也不能调试。**
-本项目当前**只能用 pyocd**。**根因已定位，见下。**
-
-### 根因：`DAP_SWJ_Sequence` 的线复位序列执行后，SWD 进入失效状态
-
-**判据是二分表**（`/tmp/opencode/bisect_state.py`，严格按 pyocd 的顺序重放，
-每轮都从 `SWJ_Clock + Connect` 重新起步，读 `DPIDR` 与 AP 读两个包）：
-
-```
-  k 最后一条            DPIDR(0x05)     AP读(0x05)
-  0 (只有冷启动)         OK              OK
-  ...
-  7 HostStatus dbg      OK              OK
-  8 SWJ_Seq ff*7        0b111           0b111    <-- 坏
-  9 SWJ_Seq 9e e7       0b111           0b111    <-- 坏
- 10 SWJ_Seq ff*7 (2)    0b111           0b111    <-- 坏
- 11 SWJ_Seq 00          OK              OK       <-- 恢复
- 12 TBlock DPIDR        OK              OK
- 13 Transfer(4)         OK              OK
-```
-
-第 8~10 条合起来就是 **JTAG→SWD 线复位**；第 11 条 `12 08 00` 是**8 个低脉冲**。
-**加一条 8 个低脉冲就能从 `0b111` 完全恢复。**
-
-**为什么 pyocd 没事**：它发完线复位后**额外发了 `12 08 00`**（日志原文
-`USB OUT> (3) 12 08 00`），自己把状态修好了。
-
-**为什么 openocd 有事**：openocd 发的线复位字节与 pyocd **完全相同**
-（`src/jtag/swd.h:115` `swd_seq_jtag_to_swd` = `ff×7, 9e e7, ff×7`），
-**唯独没有后面那条 8 低**，于是 Connect 之后第一次 examination 就整个失败。
-
-### openocd 打印的 "JUNK" 不是编码不兼容
-
-openocd 那批 5 项 `DAP_Transfer`，在固件上返回 **`count=5 ACK=1(OK)`，五项全部成功**
-（`/tmp/opencode/sticky_probe.py`）。协议层、多项传输、AP/DP 访问都正常。
-
-`cmsis_dap.c:865` 是 `uint8_t ack = resp[2] & 0x07;`，然后只认
-`SWD_ACK_OK=1` / `WAIT=2` / `FAULT=4`，**其余一律打印 "JUNK"**。
-固件失败时返回 `ACK=5` 或 `7`，落进 JUNK 那一档。
-**JUNK 是「传输失败」的措辞，不是编码不匹配。**
-
-### 固件侧缺陷（`firmware/cmsis_dap/DAP.c:436-454`）
-
-```c
-static uint32_t DAP_SWJ_Sequence(const uint8_t *request, uint8_t *response) {
-  count = *request++;          // 把 CMSIS-DAP 的 sequence-info 字节当成了「位数」
-  if (count == 0U) count = 256U;
-  SWJ_Sequence(count, request);
-```
-
-CMSIS-DAP 规范里 `DAP_SWJ_Sequence` 的第一个字节是 **sequence info**
-（bit0=是否有时钟，bit1=是否驱动电平，bits7:2=位数选择器），**不是位数本身**。
-本实现直接把 info 当位数用，**且序列结束后不对 SWDIO 做任何恢复**
-（`SW_DP.c:115-135` 的 `SWJ_Sequence` 全程 `PIN_SWDIO_TMS_SET/CLR`，结束即返回）。
-
-**具体是哪一位把 SWD 钉死的还没测到**（探针侧和目标侧都没直接证据），
-所以**修法先按最保险的来**：`DAP_SWJ_Sequence` 返回前无条件
-`PIN_SWDIO_OUT_DISABLE()` + ODR 置 1，保证后续传输面对的是一个输入上拉态的引脚。
-**这是待验证的假设，不是已验证的结论。**
-
-### openocd 侧的 workaround：**没做成**
-
-试过在 examination 之前插 `cmsis-dap cmd 0x12 0x08 0x00`：
-
-| 尝试 | 结果 |
-|---|---|
-| `init` 之后补发 | 命令发出去了，但 target 已是 `not examined`，`mrw` 报 `Target not examined yet` |
-| `init` 后再 `poll` | DPIDR 读出 `0xfff81477`（**不是** `0x6ba02477`），且挂住 |
-| 拆开 `transport init` / `dap init` / `init` | **openocd core dumped** |
-
-openocd 的 Connect 序列发生在 `init` 内部，而 examination 紧接着，
-**没有「序列之后、examination 之前」这个插入点**。这条要改 openocd 或改固件。
+本项目当前**只能用 pyocd**。
 
 | 能力 | 实测 |
 |---|---|
@@ -118,12 +48,15 @@ openocd 的 Connect 序列发生在 `init` 内部，而 examination 紧接着，
 | 读 DP IDCODE | ✅ `SWD DPIDR 0x6ba02477` |
 | 识别内核 | ✅ `[stm32h7x.cpu0] Cortex-M7 r1p1 processor detected` |
 | **`init` 完成 target examination** | ❌ `ap2` / `cpu0 examination failed` |
-| `mrw` 读内存 | ⚠️ **成功过 1 次，之后连续 3 次全失败** |
-| `halt` | ❌ `Target not examined yet` |
-| `reset halt` | ❌ `TARGET: stm32h7x.cpu0 - Not halted` |
+| `mrw` 读内存 | ⚠️ 成功过 1 次，之后连续 3 次全失败 |
+| `halt` / `reset halt` | ❌ `Target not examined yet` / `Not halted` |
 | `program ... verify` | ❌ 同上（连不进 halted 就不能烧） |
 
-**失败点有明确的日志判据**（`openocd -d4`，可复现）：
+**稳定的部分只有一条**：openocd 必须在 target examination 阶段做**上百次** SWD 传输
+（ROM 表全枚举），本探针在大量连续传输下过不去；pyocd 每次连接只做少量传输，能躲过去。
+**「为什么连续传输会失效」至今没有定位。**
+
+**失败点有日志判据**（`openocd -d4`，这条可复现）：
 
 ```
 DP write reg 8 2000000
@@ -133,15 +66,56 @@ AP read  reg 0 0      <-- 这里
 SWD ack not OK @ 3 JUNK
 ```
 
-openocd 用 `DAP_TransferBlock`(0x06) 发一批 5 项，前 4 项正常，
-**批内的 `AP read` 项 ACK 返回 JUNK**（非法 ACK）。
-紧挨着失败之前还有一行 `refusing to enable sticky overrun detection`。
-
+openocd 的一批 5 项里前 4 项正常，**批内的 `AP read` 项 ACK 落进 JUNK**。
 **与时钟无关**：100 / 50 / 20 kHz 三档全部在同一处失败，**降速无用**。
 
+⚠️ **`JUNK` 不是编码不兼容**：openocd 的 `cmsis_dap.c:865` 是
+`ack = resp[2] & 0x07`，只认 `1=OK` / `2=WAIT` / `4=FAULT`，**其余一律叫 JUNK**。
+固件失败时返回 `5` 或 `7`，正落进 JUNK 那一档。
+**JUNK 是「传输失败」的措辞，读到它只说明那一次传输失败了。**
+
 ⚠️ **`mrw` 那次成功不可复现**（同一命令连跑 3 次全败）。
-按本项目第 13 条规矩——「一个数在两次读数里相同则不携带信息」的反面：
-**一次成功不能当成能力**，要么稳定复现，要么当作没有。
+按第 13 条规矩的反面：**一次成功不能当成能力**，要么稳定复现，要么当作没有。
+
+### ~~已作废的根因：SWJ_Sequence 线复位 + 8 低脉冲~~（2026-10-03 当日推翻）
+
+曾断言「`DAP_SWJ_Sequence` 的线复位序列把 SWD 打进失效状态，`12 08 00`（8 个低脉冲）
+是解药，openocd 缺这一条所以失败」。**这个结论是错的，两处都错：**
+
+1. **干净重测（`clean_ab.py`，每轮复位目标、中途不读、每条用例跑两遍）**
+   显示**任何一条 `DAP_SWJ_Sequence` 之后都失效**——单独的 `12 08 00`（8 低）也失效：
+
+   ```
+   不发序列（基线）   OK     OK
+   51 高             0b111  0b111
+   16 位 9e e7       0b111  0b111
+   8 低              0b111  0b111     <-- 「解药」自己也失效
+   8 高              0b111  0b111
+   openocd 全套      0b111  0b111
+   全套 + 8 低       0b111  0b111     <-- 「全套+解药」也失效
+   ```
+   **两列都可复现**，所以这不是噪声。**「8 低能恢复」是坏状态上的假象。**
+
+2. **当时那张二分表（k=8,9,10 坏、k=11 好）是在坏状态上取的数**，
+   生成它的脚本每轮读两次，那两次读本身就把状态推进了。
+
+**教训：那张二分表长得很有说服力（转折点干净、两端可复现），
+但它建立在一个会自我污染的测量过程上。**
+
+### 本轮翻车的两个测量错误（第 22 条，见方法教训）
+
+1. **一次失败的读会污染后续状态。** 「逐条试某个命令能不能恢复」这类实验，
+   必须在每条用例结束时才读一次；中途每步都读，第一次失败读就把后面全毁了。
+   `pin_state.py` / `cumulative.py` / `single_var.py` 因此全部作废，
+   `replay.py` 成功只是因为它一气呵成、中途一次都不读。
+2. **基准会静默失效，必须每轮核对。** openocd 跑过几次之后，
+   **pyocd 也读不到了**（DPIDR 读出 `0xfffe053f` 这种垃圾值），
+   之后所有实验都是在坏状态上做的。`DAP_ResetTarget`（驱动 PA3/H1.11）能恢复一次，
+   但恢复后很快又坏。
+
+**所以现在不能改固件**：改一个没验证的假设，改完也无法验证（要刷机，
+而刷机前的验证台本身就不可靠）。
+
 
 ---
 
@@ -811,6 +785,36 @@ PA9 参照脚，写了十几节档案，**最后得出「目标一次都没接�
 第 20 条说「自研工具的失败读数不构成结论」；
 这条是它的另一半：**自研实验装置的成功读数同样不构成结论。**
 两者都是同一个错误：**没先验证仪器，就拿它的输出当事实。**
+
+### 第 22 次（2026-10-03）：会自我污染的测量过程，长出了一张很像样的表
+
+openocd 定位那一轮做出了 `bisect_state.py` 的二分表：`k=0..7 全 OK`、
+`k=8,9,10 突然变 0b111`、`k=11 又恢复 OK`。**转折点干净、读起来很有说服力，
+于是据此宣布找到了根因，还写进了文档。**
+
+**它是错的。** `clean_ab.py`（每轮复位目标、中途不读、每条用例跑两遍）重测后：
+
+- **任何一条 `DAP_SWJ_Sequence` 之后都失效**，包括被当成解药的 `12 08 00`；
+- 两列结果都可复现，所以不是噪声。
+
+**这张二分表错在测量过程本身污染了自己的数据**，两个独立的机制：
+
+| 错误 | 后果 |
+|---|---|
+| 脚本每轮读两次（DPIDR + AP 读），而**一次失败的读会让后续状态更糟** | k≥1 的结果是在「被自己读坏的」状态上取的，那条曲线不反映序列的影响 |
+| 跑表之前基准就已经在漂移（openocd 跑过之后 pyocd 也读不到，DPIDR 出 `0xfffe053f`） | 整张表可能横跨若干个不同的物理状态 |
+
+**判据（两条都要满足，缺一条表就不成立）：**
+
+> 1. **一次用例只能读一次**，读在最后。「逐条试恢复手段」这类实验必须如此。
+> 2. **每轮开头核对基准**，不 OK 就标作废、不产出数据。
+>    本项目的基准 = `pyocd cmd read32 0x5C001000` 回 `0x20036450`。
+
+**而且即便两条都满足，还必须每条用例**跑第二遍**看可复现性——
+`clean_ab.py` 的两列一致才让「8 低也是坏的」这个结论站得住。
+
+**注意第 20、21 条说的都是「仪器没验证就下结论」；
+这条是它们的变种：仪器验证过了，但**测量过程本身**改变了被测对象。**
 
 ### 已作废的假线索（查了很久，全部是测量/推理错误）
 
