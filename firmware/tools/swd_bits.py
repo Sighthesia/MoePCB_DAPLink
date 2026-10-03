@@ -276,7 +276,11 @@ def main():
     say()
     say("  === 逐次传输解码 ===")
     for k, b in enumerate(bursts):
-        if not (12 <= len(b) <= 64):
+        # 上限放宽到 512：自持续流量下一次 DAP_Transfer 会发**两条**传送
+        # （0x02 投递 + 0x0E 取回），实测连续 92 个上升沿 = 2 x 46，
+        # 原来的 <=64 上限会把整段丢掉，只留下「没有可解的突发」。
+        # 下限保持 12：短于此无法容纳 8 请求 + 周转 + 3 ACK。
+        if not (12 <= len(b) <= 512):
             continue
         say()
         say("  突发#%d  %d 个时钟" % (k, len(b)))

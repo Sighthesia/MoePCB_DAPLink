@@ -608,6 +608,20 @@ def run_pin_diag(dap, action, hold_us=200, sample_offset=0):
     elif action == "drive-low":
         dap.cmd([0x80, DIAG_DRIVE_LOW])
         print("  已推挽驱低。")
+    elif action in ("fill-start", "fill-stop", "fill-status"):
+        if action == "fill-start":
+            fill_start(dap)
+            print("  自持续流量已开启 —— 固件主循环会一直发 SWD 传送直到 fill-stop。")
+        elif action == "fill-stop":
+            fill_stop(dap)
+            print("  自持续流量已停止。")
+        else:
+            st = fill_status(dap)
+            if st is None:
+                print("  读回失败（超时）")
+            else:
+                print("  active=%d  最近 ACK=0b%s  已发 %d 次传送"
+                      % (st["active"], format(st["ack"], "03b"), st["count"]))
     elif action in ("sample", "sample-read"):
         # 设/读 SWDIO 采样偏移：SWCLK 下降沿之后、读 INDR 之前的短延时迭代次数。
         # 目标在下降沿后约 30 ns 才把数据放上 SWDIO（目标引脚本体实测 14/14 次），
@@ -1099,7 +1113,9 @@ def main():
                                                   "drive-high", "drive-low", "edge",
                                                   "ref-release", "ref-read", "ref-low",
                                                   "ref-edge", "ref-high",
-                                                  "sample", "sample-read"],
+                                                  "sample", "sample-read",
+                                                  "fill-start", "fill-stop",
+                                                  "fill-status"],
                     help="SWDIO 引脚自证（厂商命令 0x80）：释放/读回寄存器/推挽驱动，"
                          "以及 edge = 驱低后释放，让示波器抓那条上升沿的形状")
     ap.add_argument("--sample-offset", type=int, default=0,
