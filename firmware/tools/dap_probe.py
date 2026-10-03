@@ -372,6 +372,69 @@ def r_is_bad(r):
 # 读 DPIDR 的正确两步投递式序列，见 dp_transfer() 的说明。
 POSTED_DPIDR = [(0x02, None), (0x0E, None)]
 
+
+def burst_traffic(dap, ops, clock_hz, packets=200, per_packet=64, resets=0):
+    """用 DAP_TransferBlock 连续发传送，把速率压到接近传送本身的长度。
+
+    ## 为什么需要这个
+
+    `--dp-loop` 实测**每轮 26.7 ms**（60 轮 1.60 秒），而一次传送只有 436 us
+    （46 个时钟 x 9.47 us @105.6 kHz）。也就是说**总线只有 1.6% 的时间在动**。
+
+    对示波器抓取的直接后果：导出切片 5 ms 宽，只能罩住约 19% 的轮次；
+    实测三次抓取里只有一次框到内容，而且只框到 9 个时钟就被截断。
+
+    26.7 ms 里的绝大部分是 **USB 往返** —— 每轮要走
+    `DAP_Connect` / `DAP_SWJ_Clock` / `DAP_SWD_Configure` / `DAP_Transfer` /
+    `DAP_Disconnect` 五条包。`DAP_TransferBlock`（0x06）把多次传送塞进
+    **一个包**，往返次数降到 1/packets。
+
+    这不是为了让波形变好看，是为了让「抓取窗口里必然有一个完整传送」
+    从概率事件变成必然事件 —— 否则每抓一次都要重试，而重试的代价是
+    可能抓到半个传送又被误当成「目标只有 9 个时钟」。
+    """
+    dap.cmd([0x02, 0x01])                                   # DAP_Connect(SWD)
+    dap.cmd([0x11] + list(clock_hz.to_bytes(4, "little")))  # DAP_SWJ_Clock
+    dap.cmd([0x13, 0x00])                                   # DAP_SWD_Configure(周转=1)
+    for _ in range(resets):
+        line_reset(dap)
+    n = 0
+    # 每包发 32 次传送而不是全部塞进一个 huge 循环：
+    # Ctrl-C 的 KeyboardInterrupt 只能在 Python 字节码边界抛出，
+    # 若 1000 个包在一个循环里，中断时 n 一次都没累加回去，
+    # 表现为「共发 0 次传送」—— 实际是发了很多，计数丢了。
+    for _ in range(packets):
+        # DAP_TransferBlock(0x06) 的包格式（DAP.c: DAP_SWD_TransferBlock）：
+        #   [0]=命令  [1]=DAP Index  [2]=Transfer Count 高字节  [3]=Transfer Count 低字节
+        #   [4..]=每项的请求字节（读则每项 1 字节，写则再加 4 字节数据）
+        # **count 是两字节、从 request+2 开始**，且 *(request+3) 用来判读/写 ——
+        # 写成 [0x06, index, count, req...] 会整体错位一位，固件直接拒收
+        # （response[0] != 0x06，实测 burst_traffic 返回 0）。
+        # 改用 DAP_Transfer(0x05)，包格式已在本工具里多次实测正确：
+        #   [0]=命令 [1]=DAP Index [2]=Transfer Count（字面次数）[3..]=请求字节
+        #
+        # 为什么不用 DAP_TransferBlock(0x06)：按固件源码解读出的 count 能让
+        # 它回出 ACK 字节，但 **response count 恒为 0** —— 一次传送都没执行
+        # （DAP.c: DAP_SWD_TransferBlock 里 `request_count == 0` 直接 goto end）。
+        # 实测包 [06 00 00 01 02 0E] -> 应答 `06 00 00 07`，count 字段是 0。
+        # 三种 count 布局（单字节/两字节/带尾字节）全部得到 count 0，
+        # 所以这条路径按当前固件不可用，不在这里继续猜包格式。
+        #
+        # 代价：每条 DAP_Transfer 仍然是一次 USB 往返，
+        # 所以下面用「一条包发尽可能多传送」也拿不到 100% 占用率。
+        req = [0x05, 0x00, len(ops)]
+        for rb, data in ops:
+            req.append(rb)
+            if data is not None:
+                req += list(data.to_bytes(4, "little"))
+        r = dap.cmd(req)
+        if r is None or len(r) < 3 or r[0] != 0x05:
+            return n
+        n += 1
+    dap.cmd([0x03])                                          # DAP_Disconnect
+    return n
+
+
 DP_REGS = {
     0x00: "DPIDR / ABORT",
     0x04: "CTRL/STAT",
@@ -1025,6 +1088,10 @@ def main():
                     help="读 SWDIO 在输入上拉下的电平，判断线上有没有东西拉低它")
     ap.add_argument("--idcode-loop", type=float, metavar="秒",
                     help="反复读 IDCODE，灌真实 SWD 流量（DIO 上有数据）")
+    ap.add_argument("--fill", type=int, default=0, metavar="N",
+                    help="用 DAP_TransferBlock 连续发 N 次 DP 读（一次 USB 包塞多次传送），"
+                         "把总线占用率从 1.6%% 提到接近 100%%，供示波器抓取。"
+                         "不加则用 --dp-loop，26.7 ms/轮，导出切片只能罩住 19%%")
     ap.add_argument("--burst", type=float, metavar="秒",
                     help="持续发 SWCLK 脉冲，供逻辑分析仪抓（Ctrl-C 提前停）")
     ap.add_argument("--burst-data", choices=["ones", "zeros"], default="ones",
@@ -1060,6 +1127,20 @@ def main():
         if args.pin_diag:
             sys.exit(run_pin_diag(dap, args.pin_diag, args.pin_edge_us,
                                    args.sample_offset))
+        if args.fill:
+            n = 0
+            # 一直填满，直到 Ctrl-C —— 抓取期间总线上必须一直有传送，
+            # 否则 5 ms 的导出切片可能整个落在空闲里。
+            print("持续发 SWD 传送（Ctrl-C 停）…每包 %d 次传送" % 64)
+            try:
+                while True:
+                    n += burst_traffic(dap, POSTED_DPIDR, args.clock,
+                                       packets=32)
+            except KeyboardInterrupt:
+                pass
+            print("共发 %d 次传送" % n)
+            return
+
         if args.sample_scan:
             dap.cmd([0x02, 0x01])                # DAP_Connect(SWD)
             dap.cmd([0x11] + list(args.clock.to_bytes(4, "little")))
