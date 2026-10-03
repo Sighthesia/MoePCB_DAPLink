@@ -119,6 +119,48 @@ openocd 的一批 5 项里前 4 项正常，**批内的 `AP read` 项 ACK 落进
 
 ---
 
+### 已修：线复位把 SWDIO 留在推挽输出（2026-10-03，提交 `1f95d09`）
+
+**`DAP_SWJ_Sequence` 跑完没把 SWDIO 还回输入态**，而
+`PIN_SWDIO_TMS_SET/CLR`（`DAP_config.h:294-300`）**只写 BSHR/BCR 改 ODR、不切方向**。
+所以一个以 1 结尾的序列会把 SWDIO 留在**探针自己强驱高**的状态，
+下一次传输读回的是自己的输出 —— **ACK 恒 `0b111`，不是目标的应答。**
+
+修法是两头都补上（`DAP.c:444` / `DAP.c:458`）：
+
+```c
+PIN_SWDIO_OUT_ENABLE();     // 序列前：保证序列真的出现在线上
+SWJ_Sequence(count, request);
+PIN_SWDIO_OUT_DISABLE();    // 序列后：还回「输入 + 上拉」
+```
+
+**为什么 openocd 踩到而 pyocd 没有**：openocd 在 `DAP_Connect` 里发 JTAG-to-SWD
+线复位后**紧接着读 DPIDR**（`openocd -d4` 显示正是那一笔返回 JUNK），
+而 pyocd 读 DPIDR 走 `DAP_TransferBlock` / `DAP_TransferBlockTransfer`，
+**这两条路径各自会重新配置引脚**，所以没暴露。
+
+**外部依据**（不是自说自话）：ataradov 在 eevblog 帮开发者排查一个自研
+CMSIS-DAP 固件时，遇到**同一个症状** —— 「`ID_DAP_SWJ_SEQUENCE` 之后的
+`read_idcode()` 返回 status=7（ACK 全 1）」，他给的怀疑点就是
+**"readback or switching SWDIO to input"**，并建议「拔掉目标、把 SWDIO 在探针侧拉低，
+看 ACK 是否变成 0 而不是 7」。
+
+⚠️ **修完没上机验证**：刷机需要你操作，而且台面基准这几轮反复漂移，
+所以**这条只是「有外部先例支撑的修复」，不是「已验证有效」**。
+
+### 两条已撤回的错误指控（2026-10-03 查证 CMSIS-DAP 规范后）
+
+1. ~~「`DAP_SWJ_Sequence` 把 sequence-info 当成位数，是实现偏差」~~ —— **错**。
+   规范原文（arm-software.github.io/CMSIS-DAP，DAP_SWJ_Sequence）：
+   `0x12 | Sequence Bit Count | Sequence Bit Data`，bit count 是 **1..256，0 表示 256**。
+   **本固件把第一个字节当位数用是对的。**
+2. ~~「`refusing to enable sticky overrun detection` 是线索」~~ —— **无效**。
+   同一行在一个**能正常读出 IDCODE** 的探针的 openocd 日志里**同样出现**
+   （eevblog 上 technix 的 SushiBits One，读出 `ID = 0x20036410`）。
+   **它是 openocd 的常规提示，不是错误信号。**
+
+---
+
 ## 还没解释的一条（别急着下结论）
 
 **`firmware/tools/dap_probe.py` 仍然 20/20 全 `0b111`**，同一根线、同一个目标、同一时刻，
