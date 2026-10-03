@@ -442,7 +442,28 @@ static uint32_t DAP_SWJ_Sequence(const uint8_t *request, uint8_t *response) {
   }
 
 #if ((DAP_SWD != 0) || (DAP_JTAG != 0))
+  /* 序列必须真的出现在线上，所以先切成推挽输出。PIN_SWDIO_TMS_SET/CLR
+   * 只写 BSHR/BCR 改 ODR，引脚若停在输入态就什么都驱动不出来。 */
+  PIN_SWDIO_OUT_ENABLE();
   SWJ_Sequence(count, request);
+  /* 序列结束时 SWDIO 停在最后一个位的电平上（推挽输出）。而后续任何 SWD
+   * 传输都要读 ACK 和数据，必须先把引脚还回「输入 + 上拉」，否则读到的
+   * 0b111 是探针自己驱出来的，不是目标的应答。
+   *
+   * 2026-10-03：这条是 openocd 用不了的直接原因。openocd 在 DAP_Connect
+   * 里发 JTAG-to-SWD 线复位（swd_seq_jtag_to_swd）之后紧接着读 DPIDR，
+   * 实测（openocd -d4）这一次传输返回 JUNK，随后 target examination
+   * 失败、halt/program/mrw 全不可用。pyocd 每次连接也发同一条线复位，
+   * 但它读 DPIDR 走的是 DAP_TransferBlock / DAP_TransferBlockTransfer，
+   * 恰好各自会重新配置引脚，所以没踩到。
+   *
+   * 同症状在自研 CMSIS-DAP 固件上是常见的（ataradov 在 eevblog 帮开发者
+   * 排查「SWJ_Sequence 之后 read_idcode 返回 status=7」，给出的怀疑点
+   * 就是读回和把 SWDIO 切回输入）。
+   *
+   * 注：DAP_JTAG == 0（DAP_config.h:78），本项目只有 SWD，
+   * 所以这里直接用 SWDIO 的宏。 */
+  PIN_SWDIO_OUT_DISABLE();
   *response = DAP_OK;
 #else
   *response = DAP_ERROR;
