@@ -84,6 +84,52 @@ file to the MDK-ARM project under the file group Configuration.
 #define SWDIO_DIAG_REF_DRIVE_HIGH   0x0AU   /* 参照脚：推挽驱高 —— 用来判「针插对了没有」和「R6 贴了没有」 */
 #define SWDIO_DIAG_SET_SAMPLE       0x0BU   /* 设 SWDIO 采样偏移（下降沿后的短延时）*/
 #define SWDIO_DIAG_GET_SAMPLE       0x0CU   /* 读回当前采样偏移 */
+#define SWDIO_DIAG_FILL_START       0x0DU   /* 开启自持续流量（主循环里发，不经 USB） */
+#define SWDIO_DIAG_FILL_STOP        0x0EU   /* 停止 */
+#define SWDIO_DIAG_FILL_STATUS      0x0FU   /* 读回发了多少次 + 最近一次 ACK */
+
+/* 自持续流量状态。
+ *
+ * ## 为什么必须有这个
+ *
+ * 实测单次 DAP_Transfer 的 USB 往返是 **16.15 ms**，而一次 SWD 传送在线上只有
+ * 436 us（46 个时钟 x 9.47 us @105.6 kHz）。**总线占用率 2.7%。**
+ * 示波器的导出切片只有窗口的一半，5 ms 的切片只能罩住约 19% 的周期，
+ * 实测连续三次抓取全都只框到 9 个时钟（46 个被截断后的样子）。
+ *
+ * 降低占用率要改固件里的固定开销，**但刷机期间没有 SWD 流量可抓** —— 死锁。
+ * 所以改成：主机发一条命令开启，之后**主循环自己不停地发**，
+ * 不经过 USB，占用率接近 100%，抓取窗口里必然有完整传送。
+ *
+ * 注意这只改主循环，不碰 USB 状态机，也不碰 DAP 命令层。
+ */
+static volatile uint32_t swdio_fill_active = 0U;
+static volatile uint32_t swdio_fill_count  = 0U;
+static volatile uint8_t  swdio_fill_last_ack = 0xFFU;
+
+/* 反复投递式读 DPIDR：0x02 投递读 offset 0x00，0x0E 取回。
+ * ACK 不为 OK 时 DAP.c:821 会 break，所以线上每次只有第一个 op 真的发了
+ * （实测 response[1] = 0），一次循环 = 一个 46 时钟的传送。 */
+void DAP_Vendor_Fill_Service(void);
+
+void DAP_Vendor_Fill_Service(void)
+{
+    static const uint8_t req[] = { ID_DAP_Transfer, 0x00U, 0x02U,
+                                   0x02U /* DP 读 offset 0x00 = DPIDR，投递 */,
+                                   0x0EU /* DP 读 offset 0x0C = RDBUFF，取回 */ };
+    uint8_t resp[8];
+
+    if (!swdio_fill_active) {
+        return;
+    }
+    if (DAP_Data.debug_port != DAP_PORT_SWD) {
+        DAP_Data.debug_port = DAP_PORT_SWD;
+        PORT_SWD_SETUP();
+    }
+    DAP_ExecuteCommand(req, resp);
+    swdio_fill_last_ack = resp[2] & 0x07U;
+    swdio_fill_count++;
+}
 
 /* 参照脚 PA9：R6(100R) -> H1.2，运行固件从不碰它（只有独立的针脚映射镜像 h1_pinmap_main.c
  * 用过）。它和 SWDIO 走的是同一种路（100R 串联电阻 + 排针 + 线），
@@ -303,6 +349,48 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
           response[3] = (uint8_t)((SWDIO_SAMPLE_OFFSET >> 24) & 0xFFU);
           response += 4U;
           num += 4U;
+          break;
+
+        case SWDIO_DIAG_FILL_START:
+          num += 2U << 16;
+          /* 先配好 SWD：主循环里的自持续流量不走 DAP_Connect，
+           * 所以这里把时钟和周转一次性设好。 */
+          RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA | RCC_APB2Periph_GPIOB, ENABLE);
+          {
+            static const uint8_t clk[] = { ID_DAP_SWJ_Clock,
+                                           0x40U, 0x86U, 0x01U, 0x00U }; /* 100 kHz */
+            static const uint8_t cfg[] = { ID_DAP_SWD_Configure, 0x00U };
+            uint8_t r2[4];
+            DAP_Data.debug_port = DAP_PORT_SWD;
+            PORT_SWD_SETUP();
+            DAP_ExecuteCommand(clk, r2);
+            DAP_ExecuteCommand(cfg, r2);
+          }
+          swdio_fill_count  = 0U;
+          swdio_fill_active = 1U;
+          response[0] = 1U;
+          response[1] = 0U;
+          response += 2U;
+          num += 2U;
+          break;
+
+        case SWDIO_DIAG_FILL_STOP:
+          num += 1U << 16;
+          swdio_fill_active = 0U;
+          *response++ = 0U;
+          num++;
+          break;
+
+        case SWDIO_DIAG_FILL_STATUS:
+          num += 6U << 16;
+          response[0] = (uint8_t)(swdio_fill_active ? 1U : 0U);
+          response[1] = (uint8_t)(swdio_fill_last_ack & 0x07U);
+          response[2] = (uint8_t)(swdio_fill_count & 0xFFU);
+          response[3] = (uint8_t)((swdio_fill_count >> 8) & 0xFFU);
+          response[4] = (uint8_t)((swdio_fill_count >> 16) & 0xFFU);
+          response[5] = (uint8_t)((swdio_fill_count >> 24) & 0xFFU);
+          response += 6U;
+          num += 6U;
           break;
 
         case SWDIO_DIAG_GET_SAMPLE:

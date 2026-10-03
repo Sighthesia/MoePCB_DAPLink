@@ -320,6 +320,11 @@ extern uint32_t DAP_ProcessVendorCommand (const uint8_t *request, uint8_t *respo
 extern uint32_t DAP_ProcessCommand       (const uint8_t *request, uint8_t *response);
 extern uint32_t DAP_ExecuteCommand       (const uint8_t *request, uint8_t *response);
 
+/* 自持续 SWD 流量：主机发厂商命令 0x0D 开启后，主循环调用它反复发传送。
+ * 动机见 DAP_vendor.c 里的说明 —— USB 往返 16.15 ms vs 传送 436 us，
+ * 总线占用率只有 2.7%，示波器根本抓不到完整的传送。 */
+extern void DAP_Vendor_Fill_Service(void);
+
 extern void     DAP_Setup (void);
 
 // Configurable delay for clock generation

@@ -373,6 +373,39 @@ def r_is_bad(r):
 POSTED_DPIDR = [(0x02, None), (0x0E, None)]
 
 
+def fill_start(dap):
+    """让固件在主循环里自持续发 SWD 传送，不经 USB。
+
+    动机：单次 DAP_Transfer 的 USB 往返实测 16.15 ms，一次传送在线上只有 436 us，
+    **总线占用率 2.7%**。示波器 5 ms 的导出切片只能罩住约 19% 的周期，
+    实测连续三次抓取全都只框到 9 个时钟（46 个被截断后的样子）。
+
+    降占用率要改固件固定开销，但刷机期间没有流量可抓 —— 死锁。
+    所以让固件自己发：主机发一条命令，主循环就一直跑到被关掉为止。
+    """
+    r = dap.cmd([0x80, DIAG_FILL_START])
+    if r is None or len(r) < 3 or r[0] != 0x80 or r[1] != 1:
+        raise RuntimeError("固件不支持自持续流量（应答 %s）—— 需要重刷固件"
+                           % (r.hex(' ') if r else "超时"))
+
+
+def fill_status(dap):
+    """读回固件侧的自持续流量状态。
+
+    应答布局（固件 DAP_vendor.c FILL_STATUS）：
+        [0]=0x80  [1]=active  [2]=last ACK  [3..6]=count 小端 32 位
+    """
+    r = dap.cmd([0x80, DIAG_FILL_STATUS])
+    if r is None or len(r) < 8:
+        return None
+    cnt = r[3] | (r[4] << 8) | (r[5] << 16) | (r[6] << 24)
+    return {"active": r[1], "ack": r[2], "count": cnt}
+
+
+def fill_stop(dap):
+    dap.cmd([0x80, DIAG_FILL_STOP])
+
+
 def burst_traffic(dap, ops, clock_hz, packets=200, per_packet=64, resets=0):
     """用 DAP_TransferBlock 连续发传送，把速率压到接近传送本身的长度。
 
@@ -520,6 +553,9 @@ DIAG_REF_DRIVE_LOW = 0x09
 DIAG_REF_DRIVE_HIGH = 0x0A
 DIAG_SET_SAMPLE = 0x0B
 DIAG_GET_SAMPLE = 0x0C
+DIAG_FILL_START = 0x0D
+DIAG_FILL_STOP = 0x0E
+DIAG_FILL_STATUS = 0x0F
 
 CFG_MODE = {0: "模拟输入", 1: "浮空", 2: "推挽/开漏", 3: "复用推挽"}
 

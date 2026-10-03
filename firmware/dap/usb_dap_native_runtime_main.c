@@ -105,6 +105,17 @@ int main(void)
          * would stall the USB endpoint mid-packet. */
         Touch_Input_Service();
         LED_Animation_Service();
+
+        /* 自持续 SWD 流量（厂商命令 0x0D/0x0E 开关）。
+         *
+         * 必须排在 USB 服务**之前**：开了之后这一项会一直发 SWD 传送直到
+         * 主机来关它，中间几乎不让出 CPU。这样总线占用率从 2.7% 提到接近 100%，
+         * 示波器的抓取窗口里必然有完整传送。
+         *
+         * 代价是开了之后 USB 会明显变慢（DAP 命令要排队），所以它只是个
+         * 测量用的模式，正常调试不要开。
+         */
+        DAP_Vendor_Fill_Service();
 #endif
 #if defined(REIMU_RT_NO_DAP)
         /* Bisection debug-a: strong ISR hooks + runtime BSS stay linked, but
