@@ -37,10 +37,80 @@ pyocd load -O connect_mode=attach \
 Cortex-M7 r1p1 识别成功（ROM 表、FPB/DWT/ITM 全部枚举出来）。
 烧录后 `0x08000004 = 0x0800F761`（新向量表），`DHCSR = 0x01010001`（在跑，未 halt）。
 
-## OpenOCD 的可用性边界（2026-10-03 实测）
+## OpenOCD 的可用性边界 + 根因（2026-10-03 实测）
 
 **能连、能认芯片，但过不了 target examination，因此不能烧录也不能调试。**
-本项目当前**只能用 pyocd**，不要用 openocd 做写操作。
+本项目当前**只能用 pyocd**。**根因已定位，见下。**
+
+### 根因：`DAP_SWJ_Sequence` 的线复位序列执行后，SWD 进入失效状态
+
+**判据是二分表**（`/tmp/opencode/bisect_state.py`，严格按 pyocd 的顺序重放，
+每轮都从 `SWJ_Clock + Connect` 重新起步，读 `DPIDR` 与 AP 读两个包）：
+
+```
+  k 最后一条            DPIDR(0x05)     AP读(0x05)
+  0 (只有冷启动)         OK              OK
+  ...
+  7 HostStatus dbg      OK              OK
+  8 SWJ_Seq ff*7        0b111           0b111    <-- 坏
+  9 SWJ_Seq 9e e7       0b111           0b111    <-- 坏
+ 10 SWJ_Seq ff*7 (2)    0b111           0b111    <-- 坏
+ 11 SWJ_Seq 00          OK              OK       <-- 恢复
+ 12 TBlock DPIDR        OK              OK
+ 13 Transfer(4)         OK              OK
+```
+
+第 8~10 条合起来就是 **JTAG→SWD 线复位**；第 11 条 `12 08 00` 是**8 个低脉冲**。
+**加一条 8 个低脉冲就能从 `0b111` 完全恢复。**
+
+**为什么 pyocd 没事**：它发完线复位后**额外发了 `12 08 00`**（日志原文
+`USB OUT> (3) 12 08 00`），自己把状态修好了。
+
+**为什么 openocd 有事**：openocd 发的线复位字节与 pyocd **完全相同**
+（`src/jtag/swd.h:115` `swd_seq_jtag_to_swd` = `ff×7, 9e e7, ff×7`），
+**唯独没有后面那条 8 低**，于是 Connect 之后第一次 examination 就整个失败。
+
+### openocd 打印的 "JUNK" 不是编码不兼容
+
+openocd 那批 5 项 `DAP_Transfer`，在固件上返回 **`count=5 ACK=1(OK)`，五项全部成功**
+（`/tmp/opencode/sticky_probe.py`）。协议层、多项传输、AP/DP 访问都正常。
+
+`cmsis_dap.c:865` 是 `uint8_t ack = resp[2] & 0x07;`，然后只认
+`SWD_ACK_OK=1` / `WAIT=2` / `FAULT=4`，**其余一律打印 "JUNK"**。
+固件失败时返回 `ACK=5` 或 `7`，落进 JUNK 那一档。
+**JUNK 是「传输失败」的措辞，不是编码不匹配。**
+
+### 固件侧缺陷（`firmware/cmsis_dap/DAP.c:436-454`）
+
+```c
+static uint32_t DAP_SWJ_Sequence(const uint8_t *request, uint8_t *response) {
+  count = *request++;          // 把 CMSIS-DAP 的 sequence-info 字节当成了「位数」
+  if (count == 0U) count = 256U;
+  SWJ_Sequence(count, request);
+```
+
+CMSIS-DAP 规范里 `DAP_SWJ_Sequence` 的第一个字节是 **sequence info**
+（bit0=是否有时钟，bit1=是否驱动电平，bits7:2=位数选择器），**不是位数本身**。
+本实现直接把 info 当位数用，**且序列结束后不对 SWDIO 做任何恢复**
+（`SW_DP.c:115-135` 的 `SWJ_Sequence` 全程 `PIN_SWDIO_TMS_SET/CLR`，结束即返回）。
+
+**具体是哪一位把 SWD 钉死的还没测到**（探针侧和目标侧都没直接证据），
+所以**修法先按最保险的来**：`DAP_SWJ_Sequence` 返回前无条件
+`PIN_SWDIO_OUT_DISABLE()` + ODR 置 1，保证后续传输面对的是一个输入上拉态的引脚。
+**这是待验证的假设，不是已验证的结论。**
+
+### openocd 侧的 workaround：**没做成**
+
+试过在 examination 之前插 `cmsis-dap cmd 0x12 0x08 0x00`：
+
+| 尝试 | 结果 |
+|---|---|
+| `init` 之后补发 | 命令发出去了，但 target 已是 `not examined`，`mrw` 报 `Target not examined yet` |
+| `init` 后再 `poll` | DPIDR 读出 `0xfff81477`（**不是** `0x6ba02477`），且挂住 |
+| 拆开 `transport init` / `dap init` / `init` | **openocd core dumped** |
+
+openocd 的 Connect 序列发生在 `init` 内部，而 examination 紧接着，
+**没有「序列之后、examination 之前」这个插入点**。这条要改 openocd 或改固件。
 
 | 能力 | 实测 |
 |---|---|
