@@ -1,0 +1,37 @@
+# 实验日志（追加式）
+
+> 只追加，不改写历史行。当前状态见 `docs/CURRENT_STATE.md`。
+> 每行是一次**可复现**的实验。失败与暂态也要记，并标注是否已被后续推翻。
+
+---
+
+## 2026-10-04
+
+条件：STM32H750VBT6 target，探针 `1a86:8019` / `0123456789` 与 Horco `faed:4873` / `88cc9289` 先后单独接入，示波器 SDS824X HD（`192.168.10.2:5025`，10x 探头）在第二轮之后接入并保持接入。全部 pyocd `0.45.1` / OpenOCD `0.12.0`，100 kHz。
+
+| # | 实验 | 工具/命令要点 | 结果 | 状态 |
+|---|---|---|---|---|
+| 1 | Horco 基线 20 轮 | `pyocd cmd -u 88cc9289 -t stm32h750xx -f 100000 -M attach -c "readdp 0x00" -c "read32 0x5C001000"` | **20/20**，DPIDR 唯一值 `{0x6BA02477}`，DBGMCU 唯一值 `{0x20036450}` | ✅ 有效基线 |
+| 2 | 本探针对照 20 轮 | 同上，`-u 0123456789` | **0/20**，全部 `No ACK`，无任何读数产生 | ⚠️ **历史暂态，已被 #3 推翻，不是当前诊断** |
+| 3 | 本探针恢复后 20 轮复核 | 同 #2 | **20/20** `0x6BA02477` / `0x20036450` | ✅ 当前结论 |
+| 4 | 示波器抓取期间 3 次单轮 | 每次触发前先截图后导 CSV | 3/3 读出同值 | ✅ |
+| 5 | 通道归属判定 | 2 ms/div，CSV 5 ms 窗口 | C1 126 上升沿 / 9.4380 µs / 离散度 1.00% / 占空比 50.7%；C2 仅 3 上升沿 → **C1=SWCLK, C2=SWDIO** | ✅ 实测，推翻旧文档「CH2=clk」 |
+| 6 | 时钟突发结构 | 同 #5 | 线复位 **51 高 / 16 低 / 51 高**，拆 3 个 USB 包；请求相位 8 时钟 | ✅ |
+| 7 | OpenOCD `init` + examination ×5 | `openocd -d4 ... -c "adapter serial 0123456789" ... -c "init" -c "shutdown"` | **5/5**，`ap2`/`cpu0` 双 `examine-end`，8 断点 4 监视点，0 Error/0 Warning | ✅ 推翻旧结论 |
+| 8 | OpenOCD `program` 烧录 | 上述命令改末段为 `-c "program <ELF> verify reset exit"` | **PASS**：`Programming Started` → `Verified OK` → `Resetting Target`，RC=0 | ✅ 推翻「openocd 写不进 flash」 |
+| 9 | pyOCD 默认烧录 | `pyocd load -O connect_mode=attach --probe 0123456789 --target stm32h750xx --freq 100000 <ELF>` | `Erased 0 bytes (0 sectors), programmed 0 bytes (0 pages), identical 82944 bytes (81 pages)` | ⚠️ **仅校验，未写入** |
+| 10 | pyOCD 强制擦写 | 上一条加 `-e chip` | **PASS**：`Erased chip, programmed 82944 bytes (81 pages), identical 0 bytes (0 pages) at 2.05 kB/s` | ✅ 当前结论 |
+
+### 附注
+
+- **#2 与 #3 之间未做任何 A/B。** 唯一物理变化是示波器探头接入 SWD 线。原因未定位，**不得据此声称固件或硬件根因**。待做实验：拔掉探头重跑 20 轮。
+- #9 与历史文档里的 `identical 82944 bytes (81 pages) at 7.05 kB/s` 同型，说明**当年记为「烧录校验通过」的那次运行同样从未写入任何字节**。
+- 目标固件在 2026-10-03 之后被换过：旧样本 reset 向量 `0x08013e59`，当前 `0x0800F761`。
+- #5/#6 的 CSV 覆盖受 MCP 导出限制（5M/50M 点的 1/4~1/10），换时基前先算窗口，别把空档当空帧。
+
+---
+
+## 历史（2026-09-29 ~ 10-04 早期）
+
+排障过程见 `docs/ARCHIVE/2026-09-29_to_10-04_swd-troubleshooting.md`。
+**那些结论已被本文件 2026-10-04 的实验推翻，不可作为当前结论引用。**

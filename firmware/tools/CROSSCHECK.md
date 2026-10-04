@@ -35,10 +35,18 @@ openocd -s /usr/share/openocd/scripts -f interface/cmsis-dap.cfg \
 **注意 STM32H7 的 DBGMCU 在 `0x5C001000`，不在 `0xE0042000`** —— 后者是 F/L 系列的地址，
 在 H7 上没映射，AP 会回 0，看着像"探针读不出东西"。
 
-**参考探针只能用 OpenOCD 驱动，不要用 pyocd。** 实测 `0d28:2040` 的 XRDAP 在 pyocd 下一律
-`No ACK`（它的 CMSIS-DAPv2 接口没写接口名字符串，`iInterface=0`，而 pyocd 的 v2 匹配强制要求
-接口名含 "CMSIS-DAP"；VID/PID 表里也只有 `0x0d28:0x0204`，没有 `0x2040`）。
-**OpenOCD 能正常驱动它。** 别因为 pyocd 失败就判这块探针坏了——那是通道的问题。
+**参考探针优先用 OpenOCD，但要看它是什么。**
+
+| 参考探针 | OpenOCD | pyocd |
+|---|---|---|
+| Horco `faed:4873` / `faed:4870` | ✅ | ✅ **2026-10-04 实测 20/20 可用** |
+| XRDAP `0d28:2040` | ✅ | ❌ 一律 `No ACK` |
+
+XRDAP 在 pyocd 下失败是通道问题，不是探针坏了：它的 CMSIS-DAPv2 接口没写接口名字符串
+（`iInterface=0`），而 pyocd 的 v2 匹配强制要求接口名含 "CMSIS-DAP"；VID/PID 表里也只有
+`0x0d28:0x0204`，没有 `0x2040`。**别因为 pyocd 失败就判这块探针坏了。**
+
+探针矩阵与序列号规则见 `docs/PROBES.md`。
 
 ## 规矩二：总线上只能有一个驱动源
 
@@ -119,11 +127,14 @@ openocd -s /usr/share/openocd/scripts -f interface/cmsis-dap.cfg \
   -c "init" -c "mrw 0x5C001000" -c "shutdown"
 ```
 
+**序列号必须每次重新取。** Horco 插拔后唯一 ID 会变，用 `pyocd list` 或
+`python3 firmware/tools/ref_probe.py --list` 现场查，不要写死。
+
 **必须写 `adapter serial`。** 不写的话 OpenOCD 会自动挑第一块 —— 2026-10-01 它抓的是
 我们自己的探针（`VID:PID=0x1a86:0x8019, serial=0123456789`），不是参考探针，
 读数毫无意义。
 
-pyocd 路径（标准 CMSIS-DAP 且 pyocd 能驱的探针才用）：
+pyocd 路径（**Horco 这类标准 CMSIS-DAP 且 pyocd 能驱的探针**才用；XRDAP 不行，见上表）：
 
 ```bash
 python3 firmware/tools/ref_probe.py --list                 # 先看总线上有哪几块候选

@@ -1,9 +1,26 @@
-# A/B 固件比对报告：为什么 openocd 在本仓库探针上过不了 target examination
+# 【已归档】A/B 固件比对报告：为什么 openocd 在本仓库探针上过不了 target examination
+
+> ## ⚠️ 已归档，不可作为当前结论
+>
+> **本报告的标题前提已被推翻。** 2026-10-04 实测：OpenOCD 在本探针上
+> **5/5 `init` + target examination 通过**，且 **`program` + `verify` + `reset` PASS**
+> （`** Verified OK **`，0 Error / 0 Warning）。见 [`docs/BENCH_LOG.md`](../BENCH_LOG.md) 实验 #7、#8。
+>
+> 因此：
+> - **§3 的「建议 1」（回退 `DAP_SWJ_Sequence` 方向管理）已被实测证伪** —— 该方向管理是正确的，
+>   代码现保留在 `firmware/cmsis_dap/DAP.c` 的 `DAP_SWJ_Sequence` 内（提交 `1676642` 恢复）。
+> - **§P3 / P4（传输层承载能力 = openocd 失败主因，标注置信度 ~85%）是当时的假设，未经验证。**
+>   openocd 现已 5/5 通过，这些差异不再是阻塞项。
+> - §P1 / P2 的**代码比对结论仍然成立**（命令层与中断上下文两边功能等价）。
+>
+> 保留本报告的价值在于记录静态比对方法，**不是结论**。
+> 当前状态见 [`docs/CURRENT_STATE.md`](../CURRENT_STATE.md)。
 
 - **A（本仓库）** = `firmware/`（CH32V208 ReimuMoePCB DAPLink）
-- **B（参考）** = `docs/ref/CherryDAP`（cherry-embedded/CherryDAP, BSD-3-Clause）
+- **B（参考）** = `docs/ref/CherryDAP`（[cherry-embedded/CherryDAP](https://github.com/cherry-embedded/CherryDAP)，**Apache-2.0**，见该目录 `LICENSE`）
 - 日期：2026-10-03
 - 范围：**只做静态代码比对，不改任何代码。**
+- 归档日期：2026-10-04（仅新增归档声明并订正许可类型，实验内容未改写）
 
 ---
 
