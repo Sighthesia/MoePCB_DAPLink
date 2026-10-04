@@ -16,6 +16,10 @@
 #ifdef REIMU_DAP_V2
 #include "usb_dap_v2.h"
 #endif
+#ifdef REIMU_CDC_VCP
+#include "usb_cdc_acm.h"
+#include "uart_bridge.h"
+#endif
 #include "DAP_config.h"
 #include "DAP.h"
 #include "led_animation.h"
@@ -95,6 +99,14 @@ int main(void)
      * costs the first couple of animation frames. */
     Touch_Input_Init();
     Touch_Input_Calibrate();
+#endif
+
+#ifdef REIMU_CDC_VCP
+    /* The serial bridge comes up here, not behind SET_CONFIGURATION: the point
+     * of a bridge is that the target sees a live, correctly framed line as soon
+     * as the probe is powered, whether or not a host has opened the port yet.
+     * Nothing on EP5/EP6 can move before enumeration anyway. */
+    UART_Bridge_Init();
 #endif
 
     while (1)
@@ -193,6 +205,18 @@ int main(void)
              * the host has configured the device, which is exactly the
              * dap_started condition this whole block is inside. */
             USB_DAP_V2_Service();
+#endif
+#ifdef REIMU_CDC_VCP
+            /* The virtual serial port is a third consumer of this loop. It
+             * gates itself on nothing, for the same reason the v2 interface
+             * does: EP5 and EP6 only carry traffic after the host has
+             * configured the device, which is exactly the dap_started
+             * condition this whole block is inside. Order matters in one
+             * direction only -- the bridge pushes UART bytes into the CDC TX
+             * ring, and USB_CDC_Service() is what actually puts them on EP6 --
+             * so it runs first and the rings stay shallow. */
+            UART_Bridge_Service();
+            USB_CDC_Service();
 #endif
 #endif
         }

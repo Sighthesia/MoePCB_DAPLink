@@ -45,6 +45,7 @@
 #define DEF_USB_EP4_FS_SIZE          DEF_USBD_FS_PACK_SIZE
 #define DEF_USB_EP5_FS_SIZE          DEF_USBD_FS_PACK_SIZE
 #define DEF_USB_EP6_FS_SIZE          DEF_USBD_FS_PACK_SIZE
+#define DEF_USB_EP7_FS_SIZE          DEF_USBD_FS_PACK_SIZE
 /* LS end-point size */
 /* ... */
 
@@ -65,6 +66,14 @@
 #define DEF_STRING_DESC_DAP_V2       0x04
 #define DEF_USBD_DAP_V2_DESC_LEN     ((uint16_t)MyDapV2Info[0])
 #endif
+#ifdef REIMU_CDC_VCP
+/* String descriptor 5, the serial interface name. It is what a host shows for
+ * the tty it creates, so it says what the port is rather than what the device
+ * is. Only reachable through iInterface 5 in the CDC control interface
+ * descriptor, so adding it cannot move the indices the HID side uses. */
+#define DEF_STRING_DESC_CDC          0x05
+#define DEF_USBD_CDC_DESC_LEN        ((uint16_t)MyCdcInfo[0])
+#endif
 
 /******************************************************************************/
 /* external variables */
@@ -77,5 +86,8 @@ extern const uint8_t MySerNumInfo[];
 extern const uint8_t  MyHIDReportDesc[];
 #ifdef REIMU_DAP_V2
 extern const uint8_t MyDapV2Info[];
+#endif
+#ifdef REIMU_CDC_VCP
+extern const uint8_t MyCdcInfo[];
 #endif
 #endif /* USER_USB_DESC_H_ */

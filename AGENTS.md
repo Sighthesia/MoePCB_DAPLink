@@ -50,6 +50,7 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=$TC <target>
 
 常用 target：`usb-dap-native-runtime`（**主运行镜像** = CMSIS-DAP/SWD + WS2812 灯效）、`check`（静态检查）、
 `daplink` / `usb-dap-native` / `usb-hid-probe`（其他诊断镜像）、
+`usb-dap-native-runtime-vcp`（**主运行镜像 + CDC-ACM 虚拟串口**，桥 USART3）、
 `swd-selftest` / `swd-selftest-reimu`（SWD 上电自检，PB13/PB15 与 PA5/PA7 两版）、
 `touch-selftest` / `touch-selftest-baseline`（触摸阈值 / 基线自检）。
 
@@ -143,6 +144,8 @@ timeout -k 5 45 openocd -d4 -s /usr/share/openocd/scripts \
 
 - 运行态设备是 **2 接口复合设备**，两条路都通到同一个 `DAP_ExecuteCommand()`：
   接口 0 = HID `0x03`（OUT `0x01` / IN `0x82`，CMSIS-DAP v1）；接口 1 = 厂商类 `0xFF`（OUT `0x03` / IN `0x84`，**CMSIS-DAP v2**，接口名字符串 `"CMSIS-DAP v2"`）。
+  只有 `usb-dap-native-runtime-vcp` 镜像额外带接口 2/3（CDC-ACM，`MoePCB UART`），见 [`firmware/tools/VCP_SERIAL.md`](firmware/tools/VCP_SERIAL.md)。
+  **主运行镜像不含第三个接口，加它必须用 `-DREIMU_CDC_VCP` 且只能出独立 target。**
 
 - **线格式是裸 DAP 命令/应答，没有 4 字节头。** 加头会主动坏事（pyocd 默认优先选 v2）。
 - **一次 USB 包 = 一条 DAP 命令。** 主机先问 `DAP_Info(0x04)` 拿包长然后绝不超。
@@ -166,6 +169,26 @@ timeout -k 5 45 openocd -d4 -s /usr/share/openocd/scripts \
 - [**moepcb-led-patterns**](.agents/skills/moepcb-led-patterns/SKILL.md) —— 改灯效、调相位/亮度/情绪层、排查动画不对。**先读它再动 `led_animation.c`**
 - [**sds804xhd-capture**](.agents/skills/sds804xhd-capture/SKILL.md) —— **抓示波器波形之前先读它。** 选时基、触发点推左、单次武装；含 `AUTO`/`RUN` 清帧、MCP 只导 5M/50Mpts、min/max 包络、先截图后导数据这几个坑
 - [**swd-waveform-capture**](.agents/skills/swd-waveform-capture/SKILL.md) —— 抓 SWD 线上波形并解成位序列
+
+---
+
+## 虚拟串口（reimu）
+
+`usb-dap-native-runtime-vcp` 在复合设备上挂 USB CDC-ACM，桥到 **USART3**：
+**H1.2 = PB10 = TX**、**H1.4 = PB11 = RX**，据 `Netlist_ReimuMoePCB_DAPLink_2026-09-23.txt`
+（`'$H1_2' ; H1.2 R6.1` / `PB10 ; R6.2 U2.29`；`'$H1_4' ; H1.4 R7.1` / `PB11 ; R7.2 U2.30`；R6/R7 均 100Ω）。
+
+- PB10/PB11 是 USART3 **默认**复用引脚，**不用开 AFIO 重映射**。
+- ⚠️ **这套脚在 cirno 板上接不到**（cirno 网表里 PB10/PB11 都是单脚悬空网络）。属 **reimu** 变体。
+- reimu 的 H1 是 **2×5**，接地只有 **H1.5**；上面那张 cirno H1 表是 2×6 的，**别照抄到 reimu 板上**。
+- EP5 OUT / EP6 IN / EP7 IN 是这块 USBFS **最后三个端点**，用完无余量；
+  配置描述符因此从 64 → 130 字节、2 → 3 个接口 + 1 个 IAD。
+- 改 USB 描述符后必跑 `python3 firmware/tools/check_cfg_desc.py <elf>`；
+  改完校验器本身跑 `mutate_cfg_desc.py`，确认它还能抓错。
+- ⚠️ `USART_DeInit()` 是**整外设复位**（RCC 复位脉冲，不是写寄存器），会连带清掉 `RXNEIE` ——
+  改线序后必须重新使能接收，否则**改一次波特率就永久收不到**。`uart_apply_coding()` 是唯一开接收的地方。
+- 设计与未验证清单见 [`firmware/tools/VCP_SERIAL.md`](firmware/tools/VCP_SERIAL.md)。
+  **枚举 / 字节传输 / DAP 是否退化都还没上机测过。**
 
 ---
 

@@ -88,7 +88,32 @@
 
 ---
 
-## 6. 未解释项（不要下结论）
+## 6. 虚拟串口（CDC-ACM + USART3 桥）—— 已实现，**未上机**
+
+`usb-dap-native-runtime-vcp` 目标在复合设备上加了第三个接口：USB CDC-ACM 虚拟串口，
+对接 USART3（PB10 = TX = H1.2，PB11 = RX = H1.4，**reimu 硬件**）。设计与用法见
+[`firmware/tools/VCP_SERIAL.md`](../firmware/tools/VCP_SERIAL.md)。
+
+| 项 | 状态 |
+|---|---|
+| 编译 / 静态检查 | ✅ 全部 target 通过 |
+| 描述符结构正确 | ✅ `firmware/tools/check_cfg_desc.py` PASS |
+| **USB 枚举** | ❌ **未测** |
+| **字节传输** | ❌ **未测** |
+| **DAP 是否退化** | ❌ **未测**（理论上不该，见下） |
+
+- 配置描述符从 64 字节（2 接口）变成 130 字节（3 接口 + 1 个 IAD），
+  EP5/EP6/EP7 是这块硬件最后三个端点，用完没有余量。
+- 描述符改动全部在 `#ifdef REIMU_CDC_VCP` 内。**主运行镜像
+  `cirno_usb_dap_native_runtime.bin` 一个字节都没变**（与 HEAD 对比 sha256 全等），
+  VCP 镜像出问题直接烧回它即可。
+- 「DAP 不会退化」目前是**推理**：接口 0 仍是 HID、产品字符串 `"CMSIS-DAP"` 未变，
+  多出的 CDC 接口 pyocd/OpenOCD 都应忽略。⚠️ pyocd 默认优先选 v2，
+  而 v2 之上多了第三个接口 —— **这条路径必须实测，不能引用本行当结论。**
+
+---
+
+## 7. 未解释项（不要下结论）
 
 **曾出现一次 20/20 全 `No ACK`（本探针，pyocd），随后同一台面变成 23/23 全通、OpenOCD 5/5 全通。原因未定位。**
 
@@ -101,11 +126,12 @@
 
 ---
 
-## 7. 索引
+## 8. 索引
 
 | 文档 | 内容 |
 |---|---|
 | `docs/FLASH.md` | 烧录流程、ELF 身份、两条工具的成功判据 |
 | `docs/PROBES.md` | 探针矩阵、动态序列号规则、单驱动源约束 |
 | `docs/BENCH_LOG.md` | 追加式实验日志 |
+| `firmware/tools/VCP_SERIAL.md` | 虚拟串口：接线、端点分配、已验证/未验证清单 |
 | `docs/ARCHIVE/` | 2026-09-29 ~ 10-04 排障历史（**已归档，不可作为当前结论**） |

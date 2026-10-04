@@ -103,6 +103,13 @@ extern __attribute__ ((aligned(4))) uint8_t USBFS_EP2_Buf[];
 extern __attribute__ ((aligned(4))) uint8_t USBFS_EP3_Buf[];
 extern __attribute__ ((aligned(4))) uint8_t USBFS_EP4_Buf[];
 
+#ifdef REIMU_CDC_VCP
+/* CDC-ACM pair plus the notification endpoint, one 64-byte buffer each. */
+extern __attribute__ ((aligned(4))) uint8_t USBFS_EP5_Buf[];
+extern __attribute__ ((aligned(4))) uint8_t USBFS_EP6_Buf[];
+extern __attribute__ ((aligned(4))) uint8_t USBFS_EP7_Buf[];
+#endif
+
 
 /* USB IN Endpoint Busy Flag */
 extern volatile uint8_t  USBFS_Endp_Busy[ ];
@@ -131,6 +138,18 @@ extern void     USB_HID_Probe_OnBusReset(void);
 /* CMSIS-DAP v2 (bulk) hooks, declared in usb_dap_v2.h and weak here. */
 extern void     USB_DAP_V2_OnEp3Out(const uint8_t *buf, uint16_t len);
 extern void     USB_DAP_V2_OnBusReset(void);
+
+/* CDC-ACM hooks, all weak no-ops here and defined by usb_cdc_acm.c in the
+ * REIMU_CDC_VCP images. USB_CDC_OnSetupClass serves the SETUP stage (fills the
+ * reply buffer for an IN request), USB_CDC_OnSetupOutData the OUT data stage
+ * where SET_LINE_CODING's seven bytes land, USB_CDC_OnEp5Out the EP5 OUT
+ * interrupt. Same arrangement as the two pairs above. */
+#ifdef REIMU_CDC_VCP
+extern uint16_t USB_CDC_OnSetupClass(uint8_t *reply, uint16_t max_len);
+extern void     USB_CDC_OnSetupOutData(void);
+extern void     USB_CDC_OnEp5Out(const uint8_t *buf, uint16_t len);
+extern void     USB_CDC_OnBusReset(void);
+#endif
 
 #ifdef __cplusplus
 }

@@ -141,7 +141,6 @@ swd-selftest-reimu: $(SWD_SELFTEST_REIMU_TARGET).hex $(SWD_SELFTEST_REIMU_TARGET
 
 clean:
 	rm -f $(BUILD)/cirno_gpio_test.* $(BUILD)/cirno_h1_pinmap.* $(BUILD)/cirno_dap.* $(BUILD)/cirno_usb_hid_probe.* $(BUILD)/cirno_usb_dap_isolation.* $(BUILD)/cirno_usb_dap_native.* $(BUILD)/cirno_usb_dap_native_runtime*.* $(BUILD)/cirno_usb_dap_debug_*.* $(BUILD)/cirno_swd_selftest*.*
-
 check-sdk:
 	@test -f "$(SDK_DIR)/.git/HEAD" && test "$$(git -C "$(SDK_DIR)" rev-parse HEAD)" = "$(SDK_REVISION)" || \
 	 test -f "$(SDK_DIR)/SDK_REVISION" && test "$$(cat "$(SDK_DIR)/SDK_REVISION")" = "$(SDK_REVISION)" || true
@@ -320,10 +319,19 @@ USB_DAP_NATIVE_RUNTIME_SOURCES := $(DAP_DIR)/usb_dap_native_runtime_main.c \
                                    $(SRC)/Peripheral/src/ch32v20x_adc.c \
                                    $(SRC)/Peripheral/src/ch32v20x_misc.c
 
+# The serial bridge adds two sources and needs the USART driver. Kept out of
+# the list above so the runtime image the bench log refers to keeps exactly the
+# file set it had; only the vcp target below pulls them in.
+USB_DAP_NATIVE_RUNTIME_VCP_SOURCES := $(DAP_DIR)/usb_cdc_acm.c \
+                                      $(DAP_DIR)/uart_bridge.c \
+                                      $(SRC)/Peripheral/src/ch32v20x_usart.c
+
 USB_DAP_NATIVE_RUNTIME_HEADERS := $(DAP_DIR)/led_animation.h \
                                   $(DAP_DIR)/touch_input.h \
                                   $(DAP_DIR)/backlight.h \
                                   $(DAP_DIR)/usb_dap_v2.h \
+                                  $(DAP_DIR)/usb_cdc_acm.h \
+                                  $(DAP_DIR)/uart_bridge.h \
                                   $(wildcard $(DAP_DIR)/usb_hid_probe_*.h) \
                                   $(wildcard $(CMSIS_DIR)/*.h)
 
@@ -347,6 +355,28 @@ $(USB_DAP_NATIVE_RUNTIME_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_TARGET).elf
 	$(OBJCOPY) -O ihex $< $@
 
 $(USB_DAP_NATIVE_RUNTIME_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
+# Virtual serial port image. Same runtime, plus a CDC-ACM interface on EP5 OUT /
+# EP6 IN / EP7 IN bridging USART3 (PB10 TX = H1.2, PB11 RX = H1.4 on the reimu
+# board) to the host. It is a separate binary on purpose: adding a third
+# interface changes the enumeration a host sees, and the plain runtime image is
+# the one the bench log's results were measured on.
+#   make usb-dap-native-runtime-vcp
+#   wchisp flash build/cirno_usb_dap_native_runtime_vcp.bin
+USB_DAP_NATIVE_RUNTIME_VCP_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_vcp
+
+.PHONY: usb-dap-native-runtime-vcp
+usb-dap-native-runtime-vcp: $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).hex $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).bin
+
+$(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DREIMU_CDC_VCP $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).map -o $@
+	$(SIZE) $@
+
+$(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
 $(USB_DAP_DEBUG_A_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
@@ -637,6 +667,7 @@ check: check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -fsyntax-only $(USB_HID_PROBE_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -fsyntax-only $(USB_DAP_NATIVE_RUNTIME_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -fsyntax-only $(USB_DAP_NATIVE_RUNTIME_SOURCES)
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DREIMU_CDC_VCP -fsyntax-only $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(SWD_SELFTEST_CLOCK_DEFS) -fsyntax-only $(SWD_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(SWD_SELFTEST_CLOCK_DEFS) -DSWD_PINS_REIMU -fsyntax-only $(SWD_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -fsyntax-only $(TOUCH_SELFTEST_SOURCES)

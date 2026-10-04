@@ -13,6 +13,7 @@
 #include "usb_hid_probe_device.h"
 #include "usb_hid_probe_class.h"
 #include "usb_dap_v2.h"
+#include "usb_cdc_acm.h"
 /*******************************************************************************/
 /* Variable Definition */
 
@@ -51,6 +52,17 @@ __attribute__ ((aligned(4))) uint8_t USBFS_EP2_Buf[DEF_USB_EP2_FS_SIZE];
  * is what the driver writes. */
 __attribute__ ((aligned(4))) uint8_t USBFS_EP3_Buf[DEF_USB_EP3_FS_SIZE];
 __attribute__ ((aligned(4))) uint8_t USBFS_EP4_Buf[DEF_USB_EP4_FS_SIZE];
+#endif
+
+#ifdef REIMU_CDC_VCP
+/* CDC-ACM bulk pair and the interrupt notification endpoint, one 64-byte buffer
+ * each. Same single-buffer placement and reasoning as the two pairs above: EP5
+ * is drained into a ring by the interrupt before the next packet lands, and
+ * EP6/EP7 are refilled from a ring only while USBFS_Endp_Busy says the previous
+ * packet is off the bus. */
+__attribute__ ((aligned(4))) uint8_t USBFS_EP5_Buf[DEF_USB_EP5_FS_SIZE];
+__attribute__ ((aligned(4))) uint8_t USBFS_EP6_Buf[DEF_USB_EP6_FS_SIZE];
+__attribute__ ((aligned(4))) uint8_t USBFS_EP7_Buf[DEF_USB_EP7_FS_SIZE];
 #endif
 
 /* USB IN Endpoint Busy Flag */
@@ -95,6 +107,31 @@ __attribute__((weak)) void USB_DAP_V2_OnEp3Out(const uint8_t *buf, uint16_t len)
 __attribute__((weak)) void USB_DAP_V2_OnBusReset(void)
 {
 }
+
+#ifdef REIMU_CDC_VCP
+/* Same arrangement for the serial port: the ISR below calls these four, and
+ * usb_cdc_acm.c overrides all of them in the images that link it. They exist as
+ * weak symbols so a target that adds the endpoint wiring without the class
+ * layer still links. */
+__attribute__((weak)) uint16_t USB_CDC_OnSetupClass(uint8_t *reply, uint16_t max_len)
+{
+    (void)reply; (void)max_len;
+    return 0U;
+}
+
+__attribute__((weak)) void USB_CDC_OnSetupOutData(void)
+{
+}
+
+__attribute__((weak)) void USB_CDC_OnEp5Out(const uint8_t *buf, uint16_t len)
+{
+    (void)buf; (void)len;
+}
+
+__attribute__((weak)) void USB_CDC_OnBusReset(void)
+{
+}
+#endif
 
 /******************************************************************************/
 /* Function declarations */
@@ -240,6 +277,22 @@ void USBFS_Device_Endp_Init( void )
     USBFSD->UEP4_DMA = (uint32_t)USBFS_EP4_Buf;
     USBFSD->UEP3_RX_CTRL = USBFS_UEP_R_RES_ACK;
     USBFSD->UEP4_TX_CTRL = USBFS_UEP_T_RES_NAK;
+#endif
+
+#ifdef REIMU_CDC_VCP
+    /* Same starting state as both pairs above: OUT arms, IN NAKs until the main
+     * loop has something staged. These three are the last endpoints the block
+     * has, so nothing else can claim them afterwards. */
+    USBFSD->UEP5_6_MOD = USBFS_UEP5_RX_EN | USBFS_UEP6_TX_EN;
+    USBFSD->UEP7_MOD = USBFS_UEP7_TX_EN;
+
+    USBFSD->UEP5_DMA = (uint32_t)USBFS_EP5_Buf;
+    USBFSD->UEP6_DMA = (uint32_t)USBFS_EP6_Buf;
+    USBFSD->UEP7_DMA = (uint32_t)USBFS_EP7_Buf;
+
+    USBFSD->UEP5_RX_CTRL = USBFS_UEP_R_RES_ACK;
+    USBFSD->UEP6_TX_CTRL = USBFS_UEP_T_RES_NAK;
+    USBFSD->UEP7_TX_CTRL = USBFS_UEP_T_RES_NAK;
 #endif
 
     /* Clear End-points Busy Status */
@@ -489,6 +542,26 @@ void USBFS_IRQHandler_C( void )
                             break;
 #endif
 
+#ifdef REIMU_CDC_VCP
+                    /* end-point 6 data in interrupt (serial port bytes leaving
+                     * the bridge). Identical shape to UEP2/UEP4: back to NAK,
+                     * flip the prepared toggle, drop the busy flag so the main
+                     * loop can stage the next packet. */
+                    case USBFS_UIS_TOKEN_IN | DEF_UEP6:
+                            USBFSD->UEP6_TX_CTRL = (USBFSD->UEP6_TX_CTRL & ~USBFS_UEP_T_RES_MASK) | USBFS_UEP_T_RES_NAK;
+                            USBFSD->UEP6_TX_CTRL ^= USBFS_UEP_T_TOG;
+                            USBFS_Endp_Busy[ DEF_UEP6 ] = 0;
+                            break;
+
+                    /* end-point 7 data in interrupt (SERIAL_STATE). Same again;
+                     * the notification is rebuilt by the main loop each time. */
+                    case USBFS_UIS_TOKEN_IN | DEF_UEP7:
+                            USBFSD->UEP7_TX_CTRL = (USBFSD->UEP7_TX_CTRL & ~USBFS_UEP_T_RES_MASK) | USBFS_UEP_T_RES_NAK;
+                            USBFSD->UEP7_TX_CTRL ^= USBFS_UEP_T_TOG;
+                            USBFS_Endp_Busy[ DEF_UEP7 ] = 0;
+                            break;
+#endif
+
 
                     default :
                         break;
@@ -517,6 +590,20 @@ void USBFS_IRQHandler_C( void )
                                                     (USBFS_SetupReqLen > DEF_USBD_UEP0_SIZE) ? DEF_USBD_UEP0_SIZE : USBFS_SetupReqLen );
                                                 USBFSD->UEP0_TX_CTRL = USBFS_UEP_T_TOG | USBFS_UEP_T_RES_NAK;
                                                 break;
+#ifdef REIMU_CDC_VCP
+                                            /* SET_LINE_CODING is the one CDC
+                                             * request with a data stage; the
+                                             * seven payload bytes have just
+                                             * landed in USBFS_EP0_Buf. Clearing
+                                             * SetupReqLen matches the SDK's
+                                             * SimulateCDC-HID driver, so the
+                                             * following zero-length status IN
+                                             * sees an empty counter. */
+                                            case CDC_SET_LINE_CODING:
+                                                USBFS_SetupReqLen = 0;
+                                                USB_CDC_OnSetupOutData();
+                                                break;
+#endif
                                             default:
                                                 break;
                                         }
@@ -579,6 +666,21 @@ void USBFS_IRQHandler_C( void )
                         }
                         break;
 #endif
+#ifdef REIMU_CDC_VCP
+                    /* end-point 5 data out interrupt (host -> serial bridge).
+                     * EP5 uses a single buffer that never moves, so unlike EP1
+                     * there is no ring pointer to rewind: flipping the toggle
+                     * and staying in ACK is all the re-arming it needs.
+                     * usb_cdc_acm.c copies the packet out before the next one
+                     * lands on the same buffer. */
+                    case USBFS_UIS_TOKEN_OUT | DEF_UEP5:
+                        if ( intst & USBFS_UIS_TOG_OK )
+                        {
+                            USBFSD->UEP5_RX_CTRL ^= USBFS_UEP_R_TOG;
+                            USB_CDC_OnEp5Out( USBFS_EP5_Buf, (uint16_t)USBFSD->RX_LEN );
+                        }
+                        break;
+#endif
                     default:
                         break;
 
@@ -605,6 +707,28 @@ void USBFS_IRQHandler_C( void )
                         {
                             case HID_SET_REPORT:
                                 break;
+
+#ifdef REIMU_CDC_VCP
+                            /* CDC-ACM control requests. Opposite numbers to
+                             * every HID request above, so the opcode alone
+                             * separates the two; wIndex is still checked because
+                             * it is the only thing that says which interface a
+                             * request is really addressed to. */
+                            case CDC_SET_LINE_CODING:
+                            case CDC_GET_LINE_CODING:
+                            case CDC_SET_CONTROL_LINE_STATE:
+                            case CDC_SEND_BREAK:
+                                if( USBFS_SetupReqIndex != DEF_USB_CDC_IF_CONTROL )
+                                {
+                                    errflag = 0xFF;
+                                }
+                                else if( USB_CDC_OnSetupClass( USBFS_EP0_Buf, DEF_USBD_UEP0_SIZE )
+                                         == CDC_SETUP_STALL )
+                                {
+                                    errflag = 0xFF;
+                                }
+                                break;
+#endif
 
                             case HID_GET_REPORT:
                                 if( USBFS_SetupReqIndex == 0x00 )
@@ -760,6 +884,14 @@ void USBFS_IRQHandler_C( void )
                                             case DEF_STRING_DESC_DAP_V2:
                                                 pUSBFS_Descr = MyDapV2Info;
                                                 len = DEF_USBD_DAP_V2_DESC_LEN;
+                                                break;
+#endif
+#ifdef REIMU_CDC_VCP
+                                            /* String descriptor 5: the name of
+                                             * the serial interface. */
+                                            case DEF_STRING_DESC_CDC:
+                                                pUSBFS_Descr = MyCdcInfo;
+                                                len = DEF_USBD_CDC_DESC_LEN;
                                                 break;
 #endif
 
@@ -1014,6 +1146,12 @@ void USBFS_IRQHandler_C( void )
         /* Separate from the HID hook so a target that only speaks v2 still
          * gets told; both are weak no-ops when neither transport is built. */
         USB_DAP_V2_OnBusReset();
+#ifdef REIMU_CDC_VCP
+        /* And the same for the serial port. USBFS_Device_Endp_Init() above has
+         * already cleared USBFS_Endp_Busy[] and re-armed EP5, so the class layer
+         * only has to rewind its own rings and drop the modem flags. */
+        USB_CDC_OnBusReset();
+#endif
         USBFSD->INT_FG = USBFS_UIF_BUS_RST;
     }
     else if( intflag & USBFS_UIF_SUSPEND )
