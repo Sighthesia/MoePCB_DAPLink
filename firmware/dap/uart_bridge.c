@@ -1,9 +1,9 @@
-/* uart_bridge.c - USART3 <-> CDC-ACM byte bridge
+/* uart_bridge.c - USART1 <-> CDC-ACM byte bridge
  *
  * See uart_bridge.h for the netlist evidence behind the pin choice.
  *
  * Ownership split, the same one the rest of this firmware uses:
- *   USART3_IRQHandler   is the only writer of the RX ring and the only reader of
+ *   USART1_IRQHandler   is the only writer of the RX ring and the only reader of
  *                       the TX ring, and it never blocks;
  *   UART_Bridge_Service is the only reader of the RX ring and the only writer of
  *                       the TX ring.
@@ -35,14 +35,14 @@
 
 /* ---- target -> host ------------------------------------------------------ */
 
-/* Producer: USART3_IRQHandler. Consumer: UART_Bridge_Service. */
+/* Producer: USART1_IRQHandler. Consumer: UART_Bridge_Service. */
 static uint8_t           rx_ring[BRIDGE_RING_SIZE];
 static volatile uint16_t rx_head;
 static volatile uint16_t rx_tail;
 
 /* ---- host -> target ------------------------------------------------------ */
 
-/* Producer: UART_Bridge_Service. Consumer: USART3_IRQHandler (TXE). */
+/* Producer: UART_Bridge_Service. Consumer: USART1_IRQHandler (TXE). */
 static uint8_t           tx_ring[BRIDGE_RING_SIZE];
 static volatile uint16_t tx_head;
 static volatile uint16_t tx_tail;
@@ -97,14 +97,14 @@ static void uart_apply_coding(const CDC_LINE_CODING *cfg)
 
     init.USART_Mode = USART_Mode_Tx | USART_Mode_Rx;
 
-    USART_DeInit(USART3);
-    USART_Init(USART3, &init);
+    USART_DeInit(USART1);
+    USART_Init(USART1, &init);
     /* USART_DeInit() is a whole-peripheral reset -- an RCC reset pulse, not a
      * register write -- so it clears CTLR1 and with it RXNEIE. Re-arm receive
      * every time, or the bridge goes permanently deaf the first time the host
      * changes the baud rate. This is the only place receive is enabled, so the
      * init path cannot forget it either. */
-    USART_ITConfig(USART3, USART_IT_RXNE, ENABLE);
+    USART_ITConfig(USART1, USART_IT_RXNE, ENABLE);
     active_coding = *cfg;
 }
 
@@ -114,50 +114,59 @@ void UART_Bridge_Init(void)
 {
     GPIO_InitTypeDef gpio;
 
-    RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOB | RCC_APB2Periph_AFIO, ENABLE);
-    RCC_APB1PeriphClockCmd(RCC_APB1Periph_USART3, ENABLE);
+    RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA, ENABLE);
+    RCC_APB2PeriphClockCmd(RCC_APB2Periph_USART1, ENABLE);
+    /* AFIO is deliberately NOT enabled or written here. PA9/PA10 are USART1's
+     * default mapping, which needs no remap, and the SDK's GPIO_PinRemapConfig()
+     * is not safe to call in this firmware: its PCFR1 path executes
+     * `tmpreg |= ~DBGAFR_SWJCFG_MASK`, which ORs garbage into every AFIO bit
+     * outside the SWJ mask before writing the register back. Those are the bits
+     * this probe's SWD path depends on, and the archive shows a previous AFIO
+     * change was already hard to attribute. Leave the reset state alone.
+     * (DAP_config.h enables the AFIO *clock* for the SWD pins regardless; this
+     * comment is about not writing the registers.) */
 
-    /* PB10 = USART3_TX: alternate function push-pull, 50 MHz. PB11 =
-     * USART3_RX: floating input. Both are these pins' reset defaults, so the
+    /* PA9 = USART1_TX: alternate function push-pull, 50 MHz. PA10 =
+     * USART1_RX: floating input. Both are these pins' reset defaults, so the
      * order below only has to be right relative to USART_Cmd(). */
-    gpio.GPIO_Pin   = GPIO_Pin_10;
+    gpio.GPIO_Pin   = GPIO_Pin_9;
     gpio.GPIO_Mode  = GPIO_Mode_AF_PP;
     gpio.GPIO_Speed = GPIO_Speed_50MHz;
-    GPIO_Init(GPIOB, &gpio);
+    GPIO_Init(GPIOA, &gpio);
 
-    gpio.GPIO_Pin  = GPIO_Pin_11;
+    gpio.GPIO_Pin  = GPIO_Pin_10;
     gpio.GPIO_Mode = GPIO_Mode_IN_FLOATING;
-    GPIO_Init(GPIOB, &gpio);
+    GPIO_Init(GPIOA, &gpio);
 
     uart_apply_coding(&active_coding);
     /* Receive is armed inside uart_apply_coding(); TXE stays off until there is
      * something to send, because enabling it here would make the interrupt fire
      * on every main-loop pass for the life of the firmware. */
-    NVIC_EnableIRQ(USART3_IRQn);
-    USART_Cmd(USART3, ENABLE);
+    NVIC_EnableIRQ(USART1_IRQn);
+    USART_Cmd(USART1, ENABLE);
 }
 
 /* ---- interrupt ---------------------------------------------------------- */
 
-void USART3_IRQHandler(void)
+void USART1_IRQHandler(void)
 {
     uint32_t stat;
 
-    stat = USART3->STATR;
+    stat = USART1->STATR;
 
     /* ORE/FE/NE/PE latch in STAT and clear on a DAT read followed by a STAT
      * read. This has to precede the RXNE branch: leaving an error latched
      * keeps the interrupt asserted and RXNE would never be serviced again. */
     if ((stat & (USART_STATR_ORE | USART_STATR_FE | USART_STATR_NE | USART_STATR_PE)) != 0U)
     {
-        (void)USART3->DATAR;
-        (void)USART3->STATR;
+        (void)USART1->DATAR;
+        (void)USART1->STATR;
         return;
     }
 
     if ((stat & USART_STATR_RXNE) != 0U)
     {
-        uint8_t  byte = (uint8_t)USART3->DATAR;
+        uint8_t  byte = (uint8_t)USART1->DATAR;
         uint16_t head = rx_head;
         uint16_t room = (uint16_t)(BRIDGE_RING_SIZE - 1U
                                    - ((head - rx_tail) & BRIDGE_RING_MASK));
@@ -180,20 +189,20 @@ void USART3_IRQHandler(void)
 
         if (tail != tx_head)
         {
-            USART3->DATAR = tx_ring[tail];
+            USART1->DATAR = tx_ring[tail];
             BARRIER();
             tx_tail = (uint16_t)((tail + 1U) & BRIDGE_RING_MASK);
         }
         else
         {
-            USART_ITConfig(USART3, USART_IT_TXE, DISABLE);
+            USART_ITConfig(USART1, USART_IT_TXE, DISABLE);
         }
     }
 }
 
 /* ---- main loop ---------------------------------------------------------- */
 
-/* host -> USART3. Moves whatever the CDC layer has buffered into the TX ring,
+/* host -> USART1. Moves whatever the CDC layer has buffered into the TX ring,
  * then arms TXE if any is now waiting. */
 static void bridge_pump_to_target(void)
 {
@@ -234,14 +243,14 @@ static void bridge_pump_to_target(void)
         tx_head = (uint16_t)((head + got) & BRIDGE_RING_MASK);
     }
 
-    if (((USART3->CTLR1 & USART_CTLR1_TXEIE) == 0U)
+    if (((USART1->CTLR1 & USART_CTLR1_TXEIE) == 0U)
         && ((tx_head - tx_tail) & BRIDGE_RING_MASK) != 0U)
     {
-        USART_ITConfig(USART3, USART_IT_TXE, ENABLE);
+        USART_ITConfig(USART1, USART_IT_TXE, ENABLE);
     }
 }
 
-/* USART3 -> host. Pushes the RX ring at the CDC layer as fast as EP6 will
+/* USART1 -> host. Pushes the RX ring at the CDC layer as fast as EP6 will
  * take it; anything left stays queued for the next pass. */
 static void bridge_pump_to_host(void)
 {

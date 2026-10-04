@@ -91,17 +91,23 @@
 ## 6. 虚拟串口（CDC-ACM + USART3 桥）—— 已实现，**未上机**
 
 `usb-dap-native-runtime-vcp` 目标在复合设备上加了第三个接口：USB CDC-ACM 虚拟串口，
-对接 USART3（PB10 = TX = H1.2，PB11 = RX = H1.4，**reimu 硬件**）。设计与用法见
+对接 **USART1**（**PA9 = TX = H1.2，PA10 = RX = H1.4**，据 cirno 网表
+`'$1N175' ; R6.1 U6.2` / `PA9 ; R6.2 U2.44`）。设计与用法见
 [`firmware/tools/VCP_SERIAL.md`](../firmware/tools/VCP_SERIAL.md)。
 
 | 项 | 状态 |
 |---|---|
 | 编译 / 静态检查 | ✅ 全部 target 通过 |
 | 描述符结构正确 | ✅ `firmware/tools/check_cfg_desc.py` PASS |
+| USART1 中断槽位正确 | ✅ `.vector[53] == USART1_IRQHandler`，与 `USART1_IRQn = 53` 一致 |
 | **USB 枚举** | ❌ **未测** |
 | **字节传输** | ❌ **未测** |
+| **PA9 上真有波形** | ❌ **未测** |
 | **DAP 是否退化** | ❌ **未测**（理论上不该，见下） |
 
+- PA9/PA10 是 USART1 的**默认**复用引脚，**不开也不写 AFIO**。
+  SDK 的 `GPIO_PinRemapConfig()` 会往 AFIO 的 SWJ 位灌垃圾（`tmpreg |= ~DBGAFR_SWJCFG_MASK`），
+  而本探针的 SWD 通路依赖那些位，所以刻意不碰。
 - 配置描述符从 64 字节（2 接口）变成 130 字节（3 接口 + 1 个 IAD），
   EP5/EP6/EP7 是这块硬件最后三个端点，用完没有余量。
 - 描述符改动全部在 `#ifdef REIMU_CDC_VCP` 内。**主运行镜像

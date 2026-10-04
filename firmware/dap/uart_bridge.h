@@ -1,24 +1,32 @@
-/* uart_bridge.h - USART3 <-> CDC-ACM byte bridge
+/* uart_bridge.h - USART1 <-> CDC-ACM byte bridge
  *
- * Hardware, from the reimu netlist (Netlist_ReimuMoePCB_DAPLink_2026-09-23.txt):
+ * Hardware, from the cirno netlist (Netlist_CirnoMoePCB_DAPLink_2026-09-27.txt):
  *
- *   '$H1_2' ; H1.2 R6.1        header pin 2 -> R6
- *   PB10   ; R6.2 U2.29        R6       -> PB10, chip pin 29
- *   '$H1_4' ; H1.4 R7.1        header pin 4 -> R7
- *   PB11   ; R7.2 U2.30        R7       -> PB11, chip pin 30
+ *   '$1N175' ; R6.1 U6.2        H1 pin 2 <- R6
+ *   PA9      ; R6.2 U2.44      R6 -> PA9, chip pin 44
+ *   '$1N176' ; R7.1 U6.4        H1 pin 4 <- R7
+ *   PA10     ; R7.2 U2.45      R7 -> PA10, chip pin 45
  *
  * R6 and R7 are 100R, so the header pins are already current-limited against a
  * mis-wired or powered target.
  *
- * PB10/PB11 are USART3's *default* alternate-function pins, so no AFIO remap is
- * needed and AFIO_PCF1 stays untouched. That is the whole reason this pair was
- * chosen over the alternatives the netlist leaves free (USART2 on PD5/PD6,
- * USART3 remapped onto PC10/PC11): those pins exist on the package but reach no
- * header on this board, whereas PB10/PB11 come out on H1.2/H1.4.
+ * PA9/PA10 are USART1's *default* alternate-function pins -- confirmed against
+ * the CH32V208 pin table, where they appear without a remap suffix while the
+ * PB6/PB7 and PA12 variants carry one. So no AFIO remap is needed and AFIO is
+ * deliberately left alone here: see the note in UART_Bridge_Init().
+ *
+ * Why this pair rather than the alternatives the netlist leaves free:
+ *   USART3 on PB10/PB11  -- also a default mapping, but on the cirno board both
+ *                          pins are single-ended floating nets with no header
+ *                          connection at all, so the board cannot reach them.
+ *   USART2 on PD5/PD6    -- free in the netlist, but likewise not routed out.
+ *   UART4  on PC10/PC11  -- routed to H1.8/H1.10, but PC10/PC11 are USART3's
+ *                          remapped pair and PA2 (USART2_TX) is already the
+ *                          WS2812 data line, so nothing here is free either.
  *
  * Both directions are interrupt driven and never busy-wait. A bridge that
- * blocked on USART3_ReceiveData() would stall the CMSIS-DAP service calls in the
- * same main loop, and a bridge that busy-waited on TXE would do the same.
+ * blocked on receive would stall the CMSIS-DAP service calls in the same main
+ * loop, and a bridge that busy-waited on TXE would do the same.
  */
 #ifdef REIMU_CDC_VCP
 
@@ -27,7 +35,7 @@
 
 #include "ch32v20x.h"
 
-/* Bring up GPIOB, USART3 and the interrupts. Call once, before the main loop.
+/* Bring up GPIOA, USART1 and the interrupts. Call once, before the main loop.
  * The UART is configured immediately, not at SET_CONFIGURATION: the point of a
  * bridge is that the target sees a live, correctly framed line as soon as the
  * probe is powered, whether or not a host has opened the port yet. */

@@ -172,23 +172,28 @@ timeout -k 5 45 openocd -d4 -s /usr/share/openocd/scripts \
 
 ---
 
-## 虚拟串口（reimu）
+## 虚拟串口（cirno）
 
-`usb-dap-native-runtime-vcp` 在复合设备上挂 USB CDC-ACM，桥到 **USART3**：
-**H1.2 = PB10 = TX**、**H1.4 = PB11 = RX**，据 `Netlist_ReimuMoePCB_DAPLink_2026-09-23.txt`
-（`'$H1_2' ; H1.2 R6.1` / `PB10 ; R6.2 U2.29`；`'$H1_4' ; H1.4 R7.1` / `PB11 ; R7.2 U2.30`；R6/R7 均 100Ω）。
+`usb-dap-native-runtime-vcp` 在复合设备上挂 USB CDC-ACM，桥到 **USART1**：
+**H1.2 = PA9 = TX**、**H1.4 = PA10 = RX**，据 `Netlist_CirnoMoePCB_DAPLink_2026-09-27.txt`
+（`'$1N175' ; R6.1 U6.2` / `PA9 ; R6.2 U2.44`；`'$1N176' ; R7.1 U6.4` / `PA10 ; R7.2 U2.45`；R6/R7 均 100Ω）。
 
-- PB10/PB11 是 USART3 **默认**复用引脚，**不用开 AFIO 重映射**。
-- ⚠️ **这套脚在 cirno 板上接不到**（cirno 网表里 PB10/PB11 都是单脚悬空网络）。属 **reimu** 变体。
-- reimu 的 H1 是 **2×5**，接地只有 **H1.5**；上面那张 cirno H1 表是 2×6 的，**别照抄到 reimu 板上**。
+- PA9/PA10 是 USART1 的**默认**复用引脚，**不用开 AFIO 重映射**。
+  ⚠️ **不要调 SDK 的 `GPIO_PinRemapConfig()`**：它的 PCFR1 分支有
+  `tmpreg |= ~DBGAFR_SWJCFG_MASK`，会把 SWJ 掩码外的每位都置 1 再写回 AFIO ——
+  而本探针的 SWD 通路正依赖那些位。`uart_bridge.c` 因此只开 GPIOA/USART1 时钟，不碰 AFIO。
+- **PB10/PB11（USART3）同样合适但板上够不着**：cirno 网表里这两个脚是单脚悬空网络。
+  别把它当成 cirno 的可用 UART。
+- PA9 是 AF 推挽、PA10 是浮空输入，**都是 3.3V CMOS**。目标板若发 5V UART 需外部电平转换；
+  网表里的 100Ω 只限流不降压。
 - EP5 OUT / EP6 IN / EP7 IN 是这块 USBFS **最后三个端点**，用完无余量；
   配置描述符因此从 64 → 130 字节、2 → 3 个接口 + 1 个 IAD。
 - 改 USB 描述符后必跑 `python3 firmware/tools/check_cfg_desc.py <elf>`；
   改完校验器本身跑 `mutate_cfg_desc.py`，确认它还能抓错。
-- ⚠️ `USART_DeInit()` 是**整外设复位**（RCC 复位脉冲，不是写寄存器），会连带清掉 `RXNEIE` ——
+- ⚠️ `USART_DeInit()` 是**整外设复位**（RCC 复位脉冲），会连带清掉 `RXNEIE` ——
   改线序后必须重新使能接收，否则**改一次波特率就永久收不到**。`uart_apply_coding()` 是唯一开接收的地方。
 - 设计与未验证清单见 [`firmware/tools/VCP_SERIAL.md`](firmware/tools/VCP_SERIAL.md)。
-  **枚举 / 字节传输 / DAP 是否退化都还没上机测过。**
+  **枚举 / 字节传输 / PA9 上有无波形 / DAP 是否退化都还没上机测过。**
 
 ---
 
