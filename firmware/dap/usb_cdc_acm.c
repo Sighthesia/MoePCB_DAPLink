@@ -76,6 +76,26 @@ static volatile uint8_t  cdc_reset_pending;
 
 static uint32_t          cdc_dropped;   /* EP5 bytes refused, ring was full  */
 
+/* ---- in-flight IN transfers -------------------------------------------------
+ *
+ * A bulk IN to a host that has not opened the port is NAKed forever and never
+ * completes, so USBFS_Endp_Busy[] must not be taken as proof that the host saw
+ * anything. The tail of the TX ring therefore moves only on a real completion
+ * (USB_CDC_OnEp6In, from the IN interrupt), and a transfer still armed after
+ * CDC_IN_RETRY_PASSES service calls is re-staged from the same head bytes.
+ *
+ * Without this the port wedges permanently the first time the bridge has
+ * something to say while no host is listening -- which is the normal state
+ * between "probe powered" and "terminal opened". It is also what made the two
+ * push-on-its-own bisection images look dead while the write-echo one worked.
+ */
+#define CDC_IN_RETRY_PASSES  64U   /* main-loop passes; each is microseconds */
+
+static volatile uint16_t ep6_inflight;   /* bytes sitting in EP6 awaiting ACK */
+static uint32_t          ep6_waits;
+static volatile uint16_t ep7_inflight;
+static uint32_t          ep7_waits;
+
 /* ---- EP7 notification ---------------------------------------------------- */
 
 static uint8_t  cdc_notify_pending;
@@ -353,16 +373,29 @@ static void cdc_build_notify(void)
 
 static void cdc_service_ep7(void)
 {
-    if (cdc_notify_pending == 0U || USBFS_Endp_Busy[DEF_UEP7])
+    if (cdc_notify_pending == 0U)
     {
         return;
     }
+    if (USBFS_Endp_Busy[DEF_UEP7])
+    {
+        /* Same wedge as EP6: re-stage rather than trust the busy flag. Losing a
+         * notification costs nothing, but wedging the endpoint would mean the
+         * port never announces a DTR change again. */
+        if (++ep7_waits < CDC_IN_RETRY_PASSES)
+        {
+            return;
+        }
+    }
+    ep7_waits = 0U;
+
     cdc_build_notify();
     memcpy(USBFS_EP7_Buf, cdc_notify_buf, CDC_NOTIFY_PACKET_SIZE);
     USBFSD->UEP7_TX_LEN = CDC_NOTIFY_PACKET_SIZE;
     USBFSD->UEP7_TX_CTRL = (USBFSD->UEP7_TX_CTRL & ~USBFS_UEP_T_RES_MASK) | USBFS_UEP_T_RES_ACK;
     USBFS_Endp_Busy[DEF_UEP7] = 1U;
-    cdc_notify_pending = 0U;
+    /* cdc_notify_pending is deliberately NOT cleared here: it clears on
+     * completion, in USB_CDC_OnEp7In, so a NAKed notification is retried. */
 }
 
 static void cdc_service_ep6(void)
@@ -373,11 +406,17 @@ static void cdc_service_ep6(void)
 
     if (USBFS_Endp_Busy[DEF_UEP6])
     {
-        return; /* previous packet still on the bus */
+        if (++ep6_waits < CDC_IN_RETRY_PASSES)
+        {
+            return; /* still within the retry window; the host may yet ACK */
+        }
+        /* Fall through and re-stage the same head bytes. */
     }
+    ep6_waits = 0U;
 
     BARRIER();
-    avail = (uint16_t)((cdc_tx_head - cdc_tx_tail) & USB_CDC_RING_MASK);
+    tail = cdc_tx_tail;
+    avail = (uint16_t)((cdc_tx_head - tail) & USB_CDC_RING_MASK);
     if (avail == 0U)
     {
         return;
@@ -387,7 +426,6 @@ static void cdc_service_ep6(void)
         avail = (uint16_t)DEF_USB_EP6_FS_SIZE;
     }
 
-    tail = cdc_tx_tail;
     first = (uint16_t)(USB_CDC_RING_SIZE - tail);
     if (first > avail)
     {
@@ -398,11 +436,34 @@ static void cdc_service_ep6(void)
     {
         memcpy(&USBFS_EP6_Buf[first], &cdc_tx[0], (size_t)(avail - first));
     }
-    cdc_tx_tail = (uint16_t)((tail + avail) & USB_CDC_RING_MASK);
 
+    /* The tail deliberately stays where it is. Moving it here is what made a
+     * NAKed transfer lose its bytes *and* wedge the endpoint; OnEp6In advances it
+     * once the host has actually taken them. */
+    ep6_inflight = avail;
     USBFSD->UEP6_TX_LEN = avail;
     USBFSD->UEP6_TX_CTRL = (USBFSD->UEP6_TX_CTRL & ~USBFS_UEP_T_RES_MASK) | USBFS_UEP_T_RES_ACK;
     USBFS_Endp_Busy[DEF_UEP6] = 1U;
+}
+
+/* ---- IN completion, from the USB interrupt --------------------------------- */
+
+void USB_CDC_OnEp6In(void)
+{
+    /* The host took the bytes: now the ring may release them. */
+    BARRIER();
+    cdc_tx_tail = (uint16_t)((cdc_tx_tail + ep6_inflight) & USB_CDC_RING_MASK);
+    ep6_inflight = 0U;
+    ep6_waits = 0U;
+    USBFS_Endp_Busy[DEF_UEP6] = 0U;
+}
+
+void USB_CDC_OnEp7In(void)
+{
+    cdc_notify_pending = 0U;
+    ep7_inflight = 0U;
+    ep7_waits = 0U;
+    USBFS_Endp_Busy[DEF_UEP7] = 0U;
 }
 
 void USB_CDC_Service(void)
@@ -419,6 +480,13 @@ void USB_CDC_Service(void)
         cdc_rx_tail = cdc_rx_head;
         cdc_tx_head = cdc_tx_tail;
         cdc_notify_pending = 0U;
+        /* A bus reset means anything armed on EP6/EP7 was never delivered, so
+         * the retry counters and the in-flight lengths have to go back to zero.
+         * Leaving them would make the next pass re-stage from a stale count. */
+        ep6_inflight = 0U;
+        ep6_waits = 0U;
+        ep7_inflight = 0U;
+        ep7_waits = 0U;
 
         if (reset_generation == cdc_generation)
         {

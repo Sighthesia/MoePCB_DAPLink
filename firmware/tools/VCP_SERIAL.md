@@ -170,6 +170,20 @@ union / call management 指向的确实是数据接口、每个字符串的 `bLe
 2. 校验器自己漏了一类：未知的 CDC 功能描述符 `bDescriptorSubtype` 被**静默忽略**。
    主机同样会忽略整个功能描述符，所以端口能枚举但少了一堆能力 —— 这种错更难查。
 
+### 判读类工具的自测
+
+`vcp_diag_read.py` 负责**决定故障在哪一侧**，所以它错了比没有更糟 ——
+错误方向总是「一切正常」，会把后面的时间引向错误的分支。它已经错过一次
+（§8.4 的 `0x8`），所以有配套测试钉住判据：
+
+```bash
+python3 firmware/tools/test_vcp_diag_read.py        # 判据真值表
+python3 firmware/tools/selftest_vcp_loopback.py     # 回环脚本的阳性/阴性对照
+```
+
+改过任何判读逻辑都跑这两个。`selftest_vcp_loopback.py` 尤其重要：
+`vcp_loopback.py` 报 FAIL 之前，得先证明它在已知能通的一侧会报 PASS。
+
 ## 7. 已验证 / 未验证
 
 ### 已验证
@@ -181,30 +195,94 @@ union / call management 指向的确实是数据接口、每个字符串的 `bLe
 | **既有 25 个镜像逐字节未变** | 与 HEAD 临时 worktree 对比，sha256 全等 |
 | VCP 镜像描述符结构正确 | `check_cfg_desc.py` PASS |
 | 校验器确实能失败 | `mutate_cfg_desc.py` 7/7 变异被抓住 |
+| **CDC-ACM 枚举** | ✅ 实测：4 个接口全部绑定，If2/If3 = `Driver=cdc_acm`，串口节点 `/dev/ttyACM*` 归属 `1a86:8019` / serial `0123456789` |
+| **CDC 侧字节回推** | ✅ 实测：旁路镜像（不碰 USART1）10 轮中 9 轮逐字节一致 |
 | USART1 中断槽位正确 | `.vector[53] == 0x5726 == USART1_IRQHandler`，与 `USART1_IRQn = 53` 一致 |
 | `.data` flash 载地址 4 字节对齐 | `Link.ld` 断言 + map 检查 |
 | RAM 占用 | VCP 镜像 6880 B / 32 KiB |
 
 体积：`text` 20632 → 24748 字节，`bss` 4524 → 6820 字节。
 
-### 未验证 —— 上机前不要当成结论
+### ❌ 未验证 —— 上机前不要当成结论
 
-- ❌ **USB 枚举没跑过**。描述符正确 ≠ 主机认。Linux `cdc_acm` 能不能绑上是未测项。
-- ❌ **字节传输没跑过**。主机 → 桥 → USART1 → 目标板、回程，都没测过。
-- ❌ **PA9/PA10 上真有波形没测过**。引脚复用是从数据手册推的，没有示波器抓过。
-  本仓库的 SWD 教训正是「以为对的东西要抓一次才算数」。
-- ❌ **DAP 还能不能用，没测**。理论上安全（接口 0 仍是 HID，产品字符串 `"CMSIS-DAP"` 未变，
-  多出来的 CDC 接口 pyocd/OpenOCD 都会忽略），但**这是推理，不是实测**。
-  ⚠️ 尤其要注意 pyocd 默认优先选 v2，而 v2 之上又多了第三个接口 —— 这条路径必须实测。
+- ❌ **USART1 没有输出**。selftest 镜像（无条件把 TX 环填满标记字节、只走 USART1）下：
+  示波器 DC 耦合读 PA9 = **3.3 V 恒高、零跳变**，同时主机 3 秒回收 **0 字节**。
+  两条独立测量互相印证，所以这不是仪器假象 —— **USART1 确实没有在移位输出**。
+  ⚠️ 曾有一次把这一条误判成「PA9 配置正确」，原因见 §8.1 的 AC 耦合事故。
+  下一步用 `usb-dap-native-runtime-vcp-diag` 读 PA9/PA10 的 CFG nibble 与 USART1 的
+  CTLR1/STATR/BRR 来定位是哪个寄存器没写进去。
+- ❌ **DAP 还能不能用，没测**。接口 0 仍是 HID、产品字符串 `"CMSIS-DAP"` 未变，
+  多出的 CDC 接口 pyocd/OpenOCD 都应忽略 —— 但**这是推理**。
+- ❌ **HID 接口始终绑定不上**（见 §9），所以 **pyocd 在本轮实验中全程不可用**。
+  §8 那批 `No ACK` 读数请当作无效。
 - ❌ 波特率切换、奇偶校验、停止位、DTR 通知的实际行为。
 - ❌ 环形缓冲溢出时的实际丢弃行为（计数器已实现，但没人看过它跳）。
 
 **回退方式**：主运行镜像 `cirno_usb_dap_native_runtime.bin` 一个字节都没变。
-如果 VCP 镜像枚举出问题，烧回它即可，调试能力不受影响。
+如果 VCP 镜像出问题，烧回它即可，调试能力不受影响。
 
-## 8. 上机验证清单
+## 8. 排查过程中踩过的坑（都留在这里）
 
-按 `AGENTS.md` 的实验纪律，每一步都要有非自研路径佐证：
+### 8.1 示波器 AC 耦合把直流滤掉了 —— 一次假结论
+
+UART 空闲态 TX 是**恒定高电平**，纯直流。CH1 被设成 **AC 耦合**（`CPL A1M`）之后，
+这个 3.3 V 被电容完全滤掉，读数显示 **0 V**。
+
+我据此写下「USART1 根本没在输出」，并据此展开了一整段推断。**那段推断全部作废。**
+改回 `CPL D1M`（直流）后，PA9 立刻显示 3.3 V。
+
+**教训**：示波器读 0 V 有三种完全不同的原因 —— 信号真为 0、耦合方式滤掉了直流、
+探头没接触。三者在屏幕上长得一模一样。**任何「读数为 0」的结论，都必须先确认
+耦合方式和探头接触**。抓 UART 永远是直流耦合。
+
+### 8.2 HID 接口绑定失败 —— 仪器失效，不是硬件故障
+
+`lsusb -t` 显示 `If 0 Driver=[none]`，pyocd 报 "No available debug probes"。
+查下来 7 个 `hidraw` 节点全部属于别的设备（罗技、指纹、蓝牙），本探针一个都没有。
+
+顺带查清了两件容易搞混的事：
+- `usbhid` 是**内建**在内核里的，不出现在 `/proc/modules`，所以
+  `modprobe usbhid` 报「成功」是假象，`lsmod` 里始终没有它。
+- 因此**不能**用「模块没加载」解释绑定失败。
+
+真正原因未定位。但结论是明确的：**pyocd 走 HID，HID 用不了的时候 pyocd 的读数
+一律无效**。§9 里那批 `No ACK` 就是这么来的 —— 不是探针的错，是仪器失效。
+
+### 8.3 配置描述符的手工字节计数（已由工具兜住）
+
+`wTotalLength`、字符串 `bLength` 都是手工数的，数错时主机只报一句不指名的
+"descriptor error"。`check_cfg_desc.py` + `mutate_cfg_desc.py` 就是为此存在，
+后者当场抓出 `"MoePCB UART"` 被数成 12 字符（实为 11，`bLength` 应 `0x18`）。
+
+### 8.4 GPIO 配置 nibble 是 `0xB` 而不是 `0x8`
+
+`GPIO_Init()` 对 `GPIO_Mode_AF_PP`（`0x18`）的处理是
+`currentmode = Mode & 0x0F` 再 `| GPIO_Speed`，所以
+`GPIO_Mode_AF_PP + GPIO_Speed_50MHz` 实际写入 **CFGHR nibble = `0x0B`**。
+
+我先前在两处按 `0x8` 判断「是否进复用」，两处都是错的。更糟的是中间用位域判定
+修过一次，仍然错 —— 因为 **`0x8` 本身也是 AF 编码**（带上拉输入），
+位测试会把这种引脚当成正常 TX。
+
+现在改为对照 SDK 枚举的完整真值表（`CFG_AF_PUSHPULL`），并由
+`test_vcp_diag_read.py` 钉住，含 `0x8` 这个陷阱用例。
+
+**顺带一条**：PA9/PA10 的**复位默认是 `0x0`（高阻模拟输入）**，不是「复位默认就是
+复用」。若 `RCC_APB2PeriphClockCmd(GPIOA)` 没生效，`GPIO_Init` 的写入会落空，
+引脚停在高阻 —— 高阻在直流耦合下读出来**同样是 0 V**。这正是当前最可疑的故障点，
+也是 `vcp_diag` 要读 CFG nibble 的原因。
+
+### 8.5 串口设备编号会跳
+
+`ttyACM0` / `ttyACM1` 的分配取决于插拔顺序，Horco 插上再拔掉就会变。
+**永远用 VID/PID 判定**（`vcp_loopback.py` 从 tty 节点的 sysfs 祖先反查），
+不要靠编号，也不要假设「只有一个 ttyACM 就是我们」。
+
+---
+
+## 9. 上机验证清单
+
+按 `AGENTS.md` 的实验纪律，每一步都要有非自研路径佐证。**当前卡在第 4 步。**
 
 1. **先立基线**：插着当前 `cirno_usb_dap_native_runtime.bin`，跑
    `pyocd list` + 一次 `readdp 0x00`，记下 DPIDR。这一步不过就别往下走。

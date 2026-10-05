@@ -326,6 +326,11 @@ USB_DAP_NATIVE_RUNTIME_VCP_SOURCES := $(DAP_DIR)/usb_cdc_acm.c \
                                       $(DAP_DIR)/uart_bridge.c \
                                       $(SRC)/Peripheral/src/ch32v20x_usart.c
 
+# Pulled in only by the diagnostic image, which is the only build that defines
+# REIMU_CDC_DIAG. Keeping it out of the list above means every other vcp target
+# cannot accidentally pull it in.
+USB_DAP_NATIVE_RUNTIME_VCP_DIAG_SOURCES := $(DAP_DIR)/vcp_diag.c
+
 USB_DAP_NATIVE_RUNTIME_HEADERS := $(DAP_DIR)/led_animation.h \
                                   $(DAP_DIR)/touch_input.h \
                                   $(DAP_DIR)/backlight.h \
@@ -377,6 +382,71 @@ $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).e
 	$(OBJCOPY) -O ihex $< $@
 
 $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
+# Serial bisection image, the same trick as usb-dap-debug-*: REIMU_CDC_BYPASS_UART
+# returns the host's bytes without ever touching USART1, so one flash splits the
+# nine-stage bridge path in half.
+#   echoes  -> the whole CDC side is good; the silence is in the USART1 half
+#              (peripheral, GPIO setup, pin mux, wiring)
+#   silent  -> the CDC layer is at fault and the UART is irrelevant
+# It is a diagnostic only and must never be flashed by accident: it says nothing
+# about the hardware bridge.
+USB_DAP_NATIVE_RUNTIME_VCP_DEBUG_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_vcp_debug
+
+.PHONY: usb-dap-native-runtime-vcp-debug
+usb-dap-native-runtime-vcp-debug: $(USB_DAP_NATIVE_RUNTIME_VCP_DEBUG_TARGET).hex $(USB_DAP_NATIVE_RUNTIME_VCP_DEBUG_TARGET).bin
+
+$(USB_DAP_NATIVE_RUNTIME_VCP_DEBUG_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DREIMU_CDC_VCP -DREIMU_CDC_BYPASS_UART $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_NATIVE_RUNTIME_VCP_DEBUG_TARGET).map -o $@
+	$(SIZE) $@
+
+$(USB_DAP_NATIVE_RUNTIME_VCP_DEBUG_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_VCP_DEBUG_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(USB_DAP_NATIVE_RUNTIME_VCP_DEBUG_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_VCP_DEBUG_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
+# Second serial bisection image: REIMU_CDC_UART_SELFTEST keeps the USART1 transmit
+# ring full of a repeating marker and forwards every received byte to the host,
+# reading nothing from it. So anything the host sees came out of PA9, across the
+# wire, and back into PA10. Needs no oscilloscope.
+#   marker seen -> USART1, the pin pair and the wire are all good, so the fault
+#                  is in the ring plumbing between the host and the UART
+#   silence     -> USART1 is not shifting bits out, or nothing reaches PA10
+USB_DAP_NATIVE_RUNTIME_VCP_SELFTEST_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_vcp_selftest
+
+.PHONY: usb-dap-native-runtime-vcp-selftest
+usb-dap-native-runtime-vcp-selftest: $(USB_DAP_NATIVE_RUNTIME_VCP_SELFTEST_TARGET).hex $(USB_DAP_NATIVE_RUNTIME_VCP_SELFTEST_TARGET).bin
+
+$(USB_DAP_NATIVE_RUNTIME_VCP_SELFTEST_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DREIMU_CDC_VCP -DREIMU_CDC_UART_SELFTEST $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_NATIVE_RUNTIME_VCP_SELFTEST_TARGET).map -o $@
+	$(SIZE) $@
+
+$(USB_DAP_NATIVE_RUNTIME_VCP_SELFTEST_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_VCP_SELFTEST_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(USB_DAP_NATIVE_RUNTIME_VCP_SELFTEST_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_VCP_SELFTEST_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
+# Third serial bisection image: REIMU_CDC_DIAG reports, over the serial port, the
+# PA9/PA10 configuration nibbles, USART1's CTLR1/STATR/STAT2, and the result of
+# driving PA9 low then high and sampling PA10 after each. The drive-and-read-back
+# test is what separates "the pin pair and the wire are innocent" from "the short
+# or the pin identities are wrong", with no oscilloscope involved.
+USB_DAP_NATIVE_RUNTIME_VCP_DIAG_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_vcp_diag
+
+.PHONY: usb-dap-native-runtime-vcp-diag
+usb-dap-native-runtime-vcp-diag: $(USB_DAP_NATIVE_RUNTIME_VCP_DIAG_TARGET).hex $(USB_DAP_NATIVE_RUNTIME_VCP_DIAG_TARGET).bin
+
+$(USB_DAP_NATIVE_RUNTIME_VCP_DIAG_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_DIAG_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DREIMU_CDC_VCP -DREIMU_CDC_DIAG $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_DIAG_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_NATIVE_RUNTIME_VCP_DIAG_TARGET).map -o $@
+	$(SIZE) $@
+
+$(USB_DAP_NATIVE_RUNTIME_VCP_DIAG_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_VCP_DIAG_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(USB_DAP_NATIVE_RUNTIME_VCP_DIAG_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_VCP_DIAG_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
 $(USB_DAP_DEBUG_A_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk

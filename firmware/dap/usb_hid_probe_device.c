@@ -128,6 +128,16 @@ __attribute__((weak)) void USB_CDC_OnEp5Out(const uint8_t *buf, uint16_t len)
     (void)buf; (void)len;
 }
 
+__attribute__((weak)) void USB_CDC_OnEp6In(void)
+{
+    USBFS_Endp_Busy[DEF_UEP6] = 0U;
+}
+
+__attribute__((weak)) void USB_CDC_OnEp7In(void)
+{
+    USBFS_Endp_Busy[DEF_UEP7] = 0U;
+}
+
 __attribute__((weak)) void USB_CDC_OnBusReset(void)
 {
 }
@@ -550,7 +560,11 @@ void USBFS_IRQHandler_C( void )
                     case USBFS_UIS_TOKEN_IN | DEF_UEP6:
                             USBFSD->UEP6_TX_CTRL = (USBFSD->UEP6_TX_CTRL & ~USBFS_UEP_T_RES_MASK) | USBFS_UEP_T_RES_NAK;
                             USBFSD->UEP6_TX_CTRL ^= USBFS_UEP_T_TOG;
-                            USBFS_Endp_Busy[ DEF_UEP6 ] = 0;
+                            /* Not just USBFS_Endp_Busy: the class layer also
+                             * releases the TX ring bytes here, and only here,
+                             * because this interrupt is the only proof the host
+                             * took them. */
+                            USB_CDC_OnEp6In();
                             break;
 
                     /* end-point 7 data in interrupt (SERIAL_STATE). Same again;
@@ -558,7 +572,7 @@ void USBFS_IRQHandler_C( void )
                     case USBFS_UIS_TOKEN_IN | DEF_UEP7:
                             USBFSD->UEP7_TX_CTRL = (USBFSD->UEP7_TX_CTRL & ~USBFS_UEP_T_RES_MASK) | USBFS_UEP_T_RES_NAK;
                             USBFSD->UEP7_TX_CTRL ^= USBFS_UEP_T_TOG;
-                            USBFS_Endp_Busy[ DEF_UEP7 ] = 0;
+                            USB_CDC_OnEp7In();
                             break;
 #endif
 

@@ -20,6 +20,9 @@
 #include "ch32v20x.h"
 #include "usb_cdc_acm.h"
 #include "uart_bridge.h"
+#ifdef REIMU_CDC_DIAG
+#include "vcp_diag.h"
+#endif
 #include <string.h>
 
 #define BARRIER()  __asm volatile ("" ::: "memory")
@@ -127,8 +130,15 @@ void UART_Bridge_Init(void)
      * comment is about not writing the registers.) */
 
     /* PA9 = USART1_TX: alternate function push-pull, 50 MHz. PA10 =
-     * USART1_RX: floating input. Both are these pins' reset defaults, so the
-     * order below only has to be right relative to USART_Cmd(). */
+     * USART1_RX: floating input.
+     *
+     * Neither is a reset default -- both come up as 0x0, a high-Z analog
+     * input, and it is these two calls that turn the pair into a UART. That
+     * matters more than it looks: a pin left high-Z reads near 0 V on a
+     * DC-coupled scope, which is indistinguishable from a transmitter that is
+     * enabled but stuck. (An earlier version of this comment claimed 0x8 was
+     * the resulting nibble; GPIO_Init() actually ORs the speed enum into MODE
+     * and writes 0x0B. See dap/vcp_diag.c.) */
     gpio.GPIO_Pin   = GPIO_Pin_9;
     gpio.GPIO_Mode  = GPIO_Mode_AF_PP;
     gpio.GPIO_Speed = GPIO_Speed_50MHz;
@@ -311,6 +321,73 @@ void UART_Bridge_Service(void)
 {
     CDC_LINE_CODING want;
 
+#if defined(REIMU_CDC_DIAG)
+    /* The self-report image touches neither the rings nor the UART: it only reads
+     * registers and briefly drives PA9 as a GPIO to see whether PA10 follows. */
+    VCP_Diag_Run();
+    return;
+#elif defined(REIMU_CDC_BYPASS_UART) || defined(REIMU_CDC_UART_SELFTEST)
+    /* Both bisection images share one rule: whatever reaches the host came out
+     * of the USART1 pin pair, never out of the host's own write. That is what
+     * makes them worth running -- the CDC side has already been shown to work,
+     * so anything the host sees came through PA9 and PA10 and the wire. */
+#if defined(REIMU_CDC_UART_SELFTEST)
+    /* Transmit a repeating marker and forward every received byte. This needs no
+     * oscilloscope: if the pin pair carries anything at all, the marker comes
+     * back out of the host's read. Silence then means USART1 or the wire, and
+     * the two are still not separated -- but the port is known to work, so the
+     * search has collapsed to three things. */
+    static const uint8_t marker[16] = {
+        0xA5, 0x5A, 0xC3, 0x3C, 0x69, 0x96, 0x5A, 0xA5,
+        0xC3, 0x3C, 0x69, 0x96, 0xA5, 0x5A, 0xC3, 0x3C,
+    };
+    static uint16_t phase;
+    uint16_t room;
+
+    for (;;)
+    {
+        room = (uint16_t)(BRIDGE_RING_SIZE - 1U
+                          - ((tx_head - tx_tail) & BRIDGE_RING_MASK));
+        if (room == 0U)
+        {
+            break;
+        }
+        tx_ring[tx_head] = marker[phase];
+        phase = (uint16_t)((phase + 1U) & 0x0FU);
+        BARRIER();
+        tx_head = (uint16_t)((tx_head + 1U) & BRIDGE_RING_MASK);
+    }
+    if ((USART1->CTLR1 & USART_CTLR1_TXEIE) == 0U)
+    {
+        USART_ITConfig(USART1, USART_IT_TXE, ENABLE);
+    }
+    bridge_pump_to_host();
+    return;
+#else
+    /* Bisection image only -- never in the shipping vcp target.
+     *
+     * This is the half of the bridge that has nothing to do with the MCU's UART
+     * pins: it takes what the host wrote and hands it straight back, without ever
+     * touching USART1. A pass proves the whole CDC side -- SET_LINE_CODING, EP5
+     * OUT, the class-layer RX ring, EP6 IN, the TX ring, the host's read -- and
+     * therefore localises any silence to the USART1 half: the peripheral, the
+     * GPIO configuration, the pin mux, or the wiring.
+     *
+     * A fail points the other way, at the CDC layer, and makes the UART
+     * irrelevant. Either way one flash splits a nine-stage path in half.
+     *
+     * Same rationale as the usb-dap-debug-* bisection images, and the same
+     * caution: the result says nothing about the other half. */
+    static uint8_t  bypass[64];
+    uint16_t        got;
+    uint16_t        sent;
+
+    got = USB_CDC_RxTake(bypass, sizeof(bypass));
+    sent = USB_CDC_PushTx(bypass, got);
+    (void)sent;
+    return;
+#endif /* REIMU_CDC_UART_SELFTEST */
+#else
     /* A coding change re-initialises the USART, which truncates whatever frame
      * is in the shift register. So it is only applied in a gap in the outgoing
      * stream -- and for the same reason the change is not *taken* until it can
@@ -328,6 +405,7 @@ void UART_Bridge_Service(void)
 
     bridge_pump_to_target();
     bridge_pump_to_host();
+#endif
 }
 
 uint32_t UART_Bridge_GetRxOverrun(void)

@@ -149,6 +149,12 @@ extern uint16_t USB_CDC_OnSetupClass(uint8_t *reply, uint16_t max_len);
 extern void     USB_CDC_OnSetupOutData(void);
 extern void     USB_CDC_OnEp5Out(const uint8_t *buf, uint16_t len);
 extern void     USB_CDC_OnBusReset(void);
+
+/* IN completions. These are not just busy-flag clears: the class layer releases
+ * the TX ring bytes inside them, because a completion interrupt is the only
+ * evidence the host actually took the packet. */
+extern void     USB_CDC_OnEp6In(void);
+extern void     USB_CDC_OnEp7In(void);
 #endif
 
 #ifdef __cplusplus
