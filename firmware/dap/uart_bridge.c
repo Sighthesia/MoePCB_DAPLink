@@ -26,6 +26,18 @@
 #ifdef REIMU_CDC_PUSH_TEST
 #include "vcp_push_test.h"
 #endif
+#ifdef REIMU_CDC_TXE_PROBE
+#include "vcp_txe_probe.h"
+
+/* Counters for dap/vcp_txe_probe.c. Plain uint32_t, written only from the ISR and
+ * read only from the main loop. That is a deliberate exception to the
+ * single-producer rule the rings follow: these are diagnostics, and a torn read
+ * costs one odd number in a report rather than a corrupted byte stream. The ring
+ * itself keeps the strict discipline. */
+static volatile uint32_t probe_isr_count;
+static volatile uint32_t probe_drained;
+static volatile uint32_t probe_err_returns;
+#endif
 #include <string.h>
 
 #define BARRIER()  __asm volatile ("" ::: "memory")
@@ -167,13 +179,27 @@ void USART1_IRQHandler(void)
 
     stat = USART1->STATR;
 
+#ifdef REIMU_CDC_TXE_PROBE
+    probe_isr_count++;
+#endif
+
     /* ORE/FE/NE/PE latch in STAT and clear on a DAT read followed by a STAT
      * read. This has to precede the RXNE branch: leaving an error latched
-     * keeps the interrupt asserted and RXNE would never be serviced again. */
+     * keeps the interrupt asserted and RXNE would never be serviced again.
+     *
+     * Note this returns without touching TXE. With PA9 soldered to PA10 the
+     * probe hears itself, so a framing/overrun/noise error is the steady state
+     * rather than an exception -- and each of these returns is a TX ring byte
+     * that will not be handed to DATAR on this pass. Whether that is what is
+     * actually starving the ring is exactly what REIMU_CDC_TXE_PROBE measures;
+     * until it does, this comment records a mechanism and not a verdict. */
     if ((stat & (USART_STATR_ORE | USART_STATR_FE | USART_STATR_NE | USART_STATR_PE)) != 0U)
     {
         (void)USART1->DATAR;
         (void)USART1->STATR;
+#ifdef REIMU_CDC_TXE_PROBE
+        probe_err_returns++;
+#endif
         return;
     }
 
@@ -205,6 +231,9 @@ void USART1_IRQHandler(void)
             USART1->DATAR = tx_ring[tail];
             BARRIER();
             tx_tail = (uint16_t)((tail + 1U) & BRIDGE_RING_MASK);
+#ifdef REIMU_CDC_TXE_PROBE
+            probe_drained++;
+#endif
         }
         else
         {
@@ -212,6 +241,31 @@ void USART1_IRQHandler(void)
         }
     }
 }
+
+#ifdef REIMU_CDC_TXE_PROBE
+void Bridge_Probe_Counters(uint32_t *isr_count, uint32_t *drained,
+                          uint32_t *err_returns, uint16_t *head, uint16_t *tail)
+{
+    *isr_count   = probe_isr_count;
+    *drained     = probe_drained;
+    *err_returns = probe_err_returns;
+    *head        = tx_head;
+    *tail        = tx_tail;
+}
+
+void Bridge_Probe_Push(uint8_t byte)
+{
+    uint16_t head = tx_head;
+
+    if ((uint16_t)(BRIDGE_RING_SIZE - 1U
+                   - ((head - tx_tail) & BRIDGE_RING_MASK)) != 0U)
+    {
+        tx_ring[head] = byte;
+        BARRIER();
+        tx_head = (uint16_t)((head + 1U) & BRIDGE_RING_MASK);
+    }
+}
+#endif
 
 /* ---- main loop ---------------------------------------------------------- */
 
@@ -335,6 +389,11 @@ void UART_Bridge_Service(void)
      * image is the one variable that separates "pushing works" from "echoing
      * works". */
     VCP_Push_Test_Run();
+    return;
+#elif defined(REIMU_CDC_TXE_PROBE)
+    /* Keeps the TX ring fed and reports whether the interrupt is draining it.
+     * Needs nothing attached to PA9: every number is firmware's own count. */
+    VCP_Txe_Probe_Run();
     return;
 #elif defined(REIMU_CDC_BYPASS_UART) || defined(REIMU_CDC_UART_SELFTEST)
     /* Both bisection images share one rule: whatever reaches the host came out

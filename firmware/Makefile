@@ -335,6 +335,9 @@ USB_DAP_NATIVE_RUNTIME_VCP_DIAG_SOURCES := $(DAP_DIR)/vcp_diag.c
 # REIMU_CDC_PUSH_TEST.
 USB_DAP_NATIVE_RUNTIME_VCP_PUSH_SOURCES := $(DAP_DIR)/vcp_push_test.c
 
+# Links the ISR instrumentation into uart_bridge.c, so it needs the bridge too.
+USB_DAP_NATIVE_RUNTIME_VCP_TXE_SOURCES := $(DAP_DIR)/vcp_txe_probe.c
+
 USB_DAP_NATIVE_RUNTIME_HEADERS := $(DAP_DIR)/led_animation.h \
                                   $(DAP_DIR)/touch_input.h \
                                   $(DAP_DIR)/backlight.h \
@@ -484,6 +487,16 @@ $(USB_DAP_NATIVE_RUNTIME_VCP_PUSH_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_VCP_PUSH
 # what the USART1 investigation needs) and drops the pin perturbation.
 #   report arrives -> drive_probe() was the thing breaking it
 #   still silent   -> the fault is elsewhere, and the readout never even shipped
+# Sixth serial bisection image: keeps the TX ring fed and reports the ISR's own
+# counts. diag established that USART1 is configured correctly and idle-empty,
+# yet selftest -- which fills that ring -- puts nothing on PA9. "The drain is
+# broken" hides two unrelated faults: an interrupt that never fires, and one
+# that fires without draining. Only the counters tell them apart, and the error
+# branch's bare return (it skips the TXE branch entirely) is the specific
+# candidate the second case would confirm.
+#   isr_count 0                    -> interrupt not delivered at all
+#   drained 0, ring full, err > 0  -> drained nowhere: the error-return path
+#   drained > 0                    -> drain works; fault is at the pin or wire
 USB_DAP_NATIVE_RUNTIME_VCP_DIAGND_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_vcp_diagnd
 
 .PHONY: usb-dap-native-runtime-vcp-diagnd
@@ -793,3 +806,20 @@ check: check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -fsyntax-only $(TOUCH_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DTOUCH_SELFTEST_FROZEN_BASELINE -fsyntax-only $(TOUCH_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -nostartfiles -fsyntax-only $(DAP_DIR)/h1_pinmap_main.c
+
+# TXE probe image, built last so its .bin rule is not interrupted by the
+# diagnd rules above.
+USB_DAP_NATIVE_RUNTIME_VCP_TXE_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_vcp_txe
+
+.PHONY: usb-dap-native-runtime-vcp-txe
+usb-dap-native-runtime-vcp-txe: $(USB_DAP_NATIVE_RUNTIME_VCP_TXE_TARGET).hex $(USB_DAP_NATIVE_RUNTIME_VCP_TXE_TARGET).bin
+
+$(USB_DAP_NATIVE_RUNTIME_VCP_TXE_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_TXE_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DREIMU_CDC_VCP -DREIMU_CDC_TXE_PROBE $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_TXE_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_NATIVE_RUNTIME_VCP_TXE_TARGET).map -o $@
+	$(SIZE) $@
+
+$(USB_DAP_NATIVE_RUNTIME_VCP_TXE_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_VCP_TXE_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(USB_DAP_NATIVE_RUNTIME_VCP_TXE_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_VCP_TXE_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
