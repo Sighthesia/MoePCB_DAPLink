@@ -13,11 +13,8 @@
 
 #include "ch32v20x.h"
 
-/* Milliseconds since startup. Split out because dap/vcp_diag.c should not own
- * the timebase, and the only thing it needs from one is "is it time yet". */
-extern uint32_t VCP_Diag_NowMs(void);
-
-/* Build one report and queue it on the serial port. */
+/* Build one report and queue it on the serial port. Rate limited by main-loop
+ * pass count, not by a clock: see the note in vcp_diag.c. */
 extern void VCP_Diag_Run(void);
 
 #endif /* REIMU_VCP_DIAG_H */

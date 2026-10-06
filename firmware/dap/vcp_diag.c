@@ -34,7 +34,6 @@
 #include "ch32v20x.h"
 #include "usb_cdc_acm.h"
 #include "vcp_diag.h"
-#include "led_animation.h"
 
 #define DIAG_MAGIC0 0x56U
 #define DIAG_MAGIC1 0x43U
@@ -49,17 +48,22 @@
 #define PA10_CFG_SHIFT  8U
 
 static uint8_t  report[20];
-static uint32_t next_due;
 
-/* The 1 kHz SysTick the frame clock already runs on, rather than a second
- * timebase. STK_CTLR's STRE bit has to stay exactly as LED_TickStart() left it,
- * and opening another timer is the one thing that would tempt anyone to touch
- * it -- which is how the non-blocking frame clock got stuck on its first frame
- * once already. */
-uint32_t VCP_Diag_NowMs(void)
-{
-    return LED_Animation_Millis();
-}
+/* Rate limiting is by main-loop passes, not by a clock.
+ *
+ * The first version of this file called LED_Animation_Millis() and compared
+ * against a deadline, which made the whole report depend on the LED frame clock
+ * still ticking. It does not have to be: the main loop here is a tight spin, so
+ * N passes is a bounded interval on any clock and needs no timer at all. The
+ * dependency was not just untidy -- it is exactly the kind of coupling that
+ * turns "the report stopped arriving" into a question about SysTick instead of a
+ * question about USART1.
+ *
+ * The count is a plain non-volatile: only this function touches it, and it runs
+ * from one context. */
+#define DIAG_PASSES_PER_REPORT  2000U
+
+static uint32_t passes;
 
 static uint8_t nibble_at(uint32_t cfg, unsigned shift)
 {
@@ -104,14 +108,11 @@ static uint8_t drive_probe(uint32_t level)
 
 void VCP_Diag_Run(void)
 {
-    uint32_t now = VCP_Diag_NowMs();
-
-    if (now < next_due)
+    if (++passes < DIAG_PASSES_PER_REPORT)
     {
         return;
     }
-    next_due = now + 200U;   /* 5 reports a second: fast enough to see, slow
-                              * enough that the host never has to race the port */
+    passes = 0U;
 
     report[0] = DIAG_MAGIC0;
     report[1] = DIAG_MAGIC1;
@@ -133,9 +134,24 @@ void VCP_Diag_Run(void)
     report[12] = (uint8_t)(USART1->BRR & 0x00FFU);
 
     /* Drive test last: it perturbs PA9, so anything sampling the pins above must
-     * happen before it. */
+     * happen before it.
+     *
+     * REIMU_CDC_DIAG_NO_DRIVE compiles it out. That is not tidiness: with the
+     * test present the whole report stops arriving -- 0 bytes at the host,
+     * measured -- while an image that only pushes its own buffer
+     * (dap/vcp_push_test.c) delivers hundreds of frames over the identical ring
+     * and endpoint. drive_probe() is the one thing diag does that the working
+     * image does not, and it read-modify-writes the entire CFGHR register, so
+     * it was the prime suspect. Without it the register readout alone still
+     * answers the question diag exists to answer: whether GPIOA's clock came up
+     * and CFGHR took the write. */
+#ifdef REIMU_CDC_DIAG_NO_DRIVE
+    report[13] = 0xFFU;   /* not measured in this build */
+    report[14] = 0xFFU;
+#else
     report[13] = drive_probe(0U);   /* PA9 low  -> PA10 should read 0 */
     report[14] = drive_probe(1U);   /* PA9 high -> PA10 should read 1 */
+#endif
 
     report[15] = DIAG_MAGIC0;
     report[16] = DIAG_MAGIC1;

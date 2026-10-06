@@ -23,6 +23,9 @@
 #ifdef REIMU_CDC_DIAG
 #include "vcp_diag.h"
 #endif
+#ifdef REIMU_CDC_PUSH_TEST
+#include "vcp_push_test.h"
+#endif
 #include <string.h>
 
 #define BARRIER()  __asm volatile ("" ::: "memory")
@@ -325,6 +328,13 @@ void UART_Bridge_Service(void)
     /* The self-report image touches neither the rings nor the UART: it only reads
      * registers and briefly drives PA9 as a GPIO to see whether PA10 follows. */
     VCP_Diag_Run();
+    return;
+#elif defined(REIMU_CDC_PUSH_TEST)
+    /* Pushes on a timer instead of in answer to a host write. Everything else --
+     * the ring, the endpoint, USB_CDC_Service() -- is the ordinary path, so this
+     * image is the one variable that separates "pushing works" from "echoing
+     * works". */
+    VCP_Push_Test_Run();
     return;
 #elif defined(REIMU_CDC_BYPASS_UART) || defined(REIMU_CDC_UART_SELFTEST)
     /* Both bisection images share one rule: whatever reaches the host came out

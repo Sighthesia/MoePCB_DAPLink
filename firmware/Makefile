@@ -331,6 +331,10 @@ USB_DAP_NATIVE_RUNTIME_VCP_SOURCES := $(DAP_DIR)/usb_cdc_acm.c \
 # cannot accidentally pull it in.
 USB_DAP_NATIVE_RUNTIME_VCP_DIAG_SOURCES := $(DAP_DIR)/vcp_diag.c
 
+# Pulled in only by the push-test image, which is the only build defining
+# REIMU_CDC_PUSH_TEST.
+USB_DAP_NATIVE_RUNTIME_VCP_PUSH_SOURCES := $(DAP_DIR)/vcp_push_test.c
+
 USB_DAP_NATIVE_RUNTIME_HEADERS := $(DAP_DIR)/led_animation.h \
                                   $(DAP_DIR)/touch_input.h \
                                   $(DAP_DIR)/backlight.h \
@@ -447,6 +451,52 @@ $(USB_DAP_NATIVE_RUNTIME_VCP_DIAG_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_VCP_DIAG
 	$(OBJCOPY) -O ihex $< $@
 
 $(USB_DAP_NATIVE_RUNTIME_VCP_DIAG_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_VCP_DIAG_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
+# Fourth serial bisection image: REIMU_CDC_PUSH_TEST pushes a PUSH-prefixed frame
+# on a timer, reading nothing from the host, while otherwise using the ordinary
+# ring and endpoint path. It exists because bypass echoes 9/10 while diag and
+# selftest push nothing, and those two differ in exactly one property: whether a
+# host write supplied the bytes.
+#   frames seen -> pushing on a timer is fine, so the fault is inside diag
+#   silence     -> pushing without a host write never works, and the 9/10 from
+#                  bypass is only about the round trip
+USB_DAP_NATIVE_RUNTIME_VCP_PUSH_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_vcp_push
+
+.PHONY: usb-dap-native-runtime-vcp-push
+usb-dap-native-runtime-vcp-push: $(USB_DAP_NATIVE_RUNTIME_VCP_PUSH_TARGET).hex $(USB_DAP_NATIVE_RUNTIME_VCP_PUSH_TARGET).bin
+
+$(USB_DAP_NATIVE_RUNTIME_VCP_PUSH_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_PUSH_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DREIMU_CDC_VCP -DREIMU_CDC_PUSH_TEST $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_PUSH_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_NATIVE_RUNTIME_VCP_PUSH_TARGET).map -o $@
+	$(SIZE) $@
+
+$(USB_DAP_NATIVE_RUNTIME_VCP_PUSH_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_VCP_PUSH_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(USB_DAP_NATIVE_RUNTIME_VCP_PUSH_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_VCP_PUSH_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
+# Fifth serial bisection image: the diag report with drive_probe() compiled out.
+# diag delivers 0 bytes while push_test delivers hundreds over the same ring and
+# endpoint, and drive_probe() is the only thing diag does that push_test does
+# not -- it read-modify-writes the whole CFGHR register. This image keeps the
+# register readout (PA9/PA10 config nibbles, USART1 CTLR1/STATR/BRR, which is
+# what the USART1 investigation needs) and drops the pin perturbation.
+#   report arrives -> drive_probe() was the thing breaking it
+#   still silent   -> the fault is elsewhere, and the readout never even shipped
+USB_DAP_NATIVE_RUNTIME_VCP_DIAGND_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_vcp_diagnd
+
+.PHONY: usb-dap-native-runtime-vcp-diagnd
+usb-dap-native-runtime-vcp-diagnd: $(USB_DAP_NATIVE_RUNTIME_VCP_DIAGND_TARGET).hex $(USB_DAP_NATIVE_RUNTIME_VCP_DIAGND_TARGET).bin
+
+$(USB_DAP_NATIVE_RUNTIME_VCP_DIAGND_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_DIAG_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DREIMU_CDC_VCP -DREIMU_CDC_DIAG -DREIMU_CDC_DIAG_NO_DRIVE $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_DIAG_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_NATIVE_RUNTIME_VCP_DIAGND_TARGET).map -o $@
+	$(SIZE) $@
+
+$(USB_DAP_NATIVE_RUNTIME_VCP_DIAGND_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_VCP_DIAGND_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(USB_DAP_NATIVE_RUNTIME_VCP_DIAGND_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_VCP_DIAGND_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
 $(USB_DAP_DEBUG_A_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk

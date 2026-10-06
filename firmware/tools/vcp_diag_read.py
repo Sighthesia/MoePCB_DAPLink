@@ -28,9 +28,22 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from vcp_loopback import find_probe_device  # noqa: E402
 
+# Named constants straight from the SDK, so a wrong bit position is a
+# NameError at import rather than a plausible wrong answer at runtime.
+CTLR1_UE, CTLR1_TE, CTLR1_RE = 0x2000, 0x0008, 0x0004
+STATR_TXE, STATR_TC, STATR_RXNE = 0x0080, 0x0040, 0x0020
+
 HEAD = bytes((0x56, 0x43, 0x50, 0x44))   # "VCPD"
-TAIL = bytes((0x56, 0x43, 0x50, 0x45))   # "VCPE"
-REPORT_LEN = 20
+TAIL = bytes((0x56, 0x43, 0x50, 0x45, 0x4E))   # "VCPEN"
+
+# The record is REPORT_LEN bytes: 4 head, then the payload fields listed in
+# FIELDS, then the 5-byte tail. It was miscounted as 4+12+4 the first time,
+# which made a report that was arriving perfectly well parse as zero records.
+FIELDS = ("pa9_cfg", "pa10_cfg", "pa9_in", "pa10_in",
+          "ctlr1_lo", "ctlr1_hi", "statr_lo", "statr_hi", "brr_lo",
+          "drv_low", "drv_high")
+PAYLOAD_LEN = len(FIELDS)
+REPORT_LEN = len(HEAD) + PAYLOAD_LEN + len(TAIL)
 
 # GPIO configuration nibbles, CH32V20x.
 #
@@ -65,18 +78,36 @@ CFG_NAME = {
 def decode_cfg(nibble):
     return "0x%X %s" % (nibble, CFG_NAME.get(nibble, "reserved"))
 
-STATR_BITS = [(0x01, "PE parity error"), (0x02, "FE framing error"),
-              (0x04, "NE noise error"), (0x08, "ORE overrun"),
-              (0x10, "IDLE"), (0x20, "RXNE data in"), (0x40, "TC transmitted"),
-              (0x80, "TXE transmitter empty")]
+# Also transcribed from the SDK. LBD (0x0100) and CTS (0x0200) were missing here,
+# which the SDK comparison in test_vcp_diag_read.py found immediately.
+#
+# Source: ch32v20x.h, "Bit definition for USART_STATR register".
+STATR_BITS = [(0x0001, "PE parity error"), (0x0002, "FE framing error"),
+              (0x0004, "NE noise error"), (0x0008, "ORE overrun"),
+              (0x0010, "IDLE line detected"), (0x0020, "RXNE data in"),
+              (0x0040, "TC transmitted"), (0x0080, "TXE transmitter empty"),
+              (0x0100, "LBD LIN break"), (0x0200, "CTS flag")]
 
-CTLR1_BITS = [(0x0001, "UE enable"), (0x0002, "WAKE"), (0x0004, "RE receiver enable"),
-              (0x0008, "TE transmitter enable"), (0x0010, "IDLEIE"),
-              (0x0020, "RXNEIE receive int"), (0x0040, "TCIE"),
-              (0x0080, "TXEIE transmit empty int"), (0x0100, "PEIE"),
-              (0x0200, "FEIE"), (0x0400, "NEIE"), (0x0800, "OREIE"),
-              (0x1000, "PS parity select"), (0x2000, "PTC parity check enable"),
-              (0x4000, "STOP 2 stop bits"), (0x8000, "M 9-bit word length")]
+# Transcribed from the SDK, not from memory. An earlier version of this table put
+# UE at 0x0001 and called it WAKE; the SDK has SBK at 0x0001 and UE at 0x2000.
+# That single bit made the decoder read a fully enabled USART1 as "UE=0, USART1
+# not enabled" -- a false verdict pointing at firmware init, when the real
+# reading was UE|TE|RE|RXNEIE all set. Same failure mode as the two bugs this
+# file already documents: a decoder confidently reporting the wrong branch.
+#
+# Source: ch32v20x.h, "Bit definition for USART_CTLR1 register".
+CTLR1_BITS = [(0x0001, "SBK send break"), (0x0002, "RWU receiver wakeup"),
+              (0x0004, "RE receiver enable"), (0x0008, "TE transmitter enable"),
+              (0x0010, "IDLEIE"), (0x0020, "RXNEIE receive int"),
+              (0x0040, "TCIE transmission complete int"),
+              (0x0080, "TXEIE transmit empty int"),
+              (0x0100, "PEIE parity error int"),
+              (0x0200, "PS parity select"),
+              (0x0400, "PCE parity control enable"),
+              (0x0800, "WAKE wakeup method"),
+              (0x1000, "M 9-bit word length"),
+              (0x2000, "UE USART enable"),
+              (0x8000, "OVER8 8x oversampling")]
 
 
 def decode_bits(value, table):
@@ -100,7 +131,7 @@ def configure(fd, baud):
 
 
 def find_records(buf):
-    """Yield every 20-byte record delimited by the head and tail magic."""
+    """Yield every report body delimited by the head and tail magic."""
     pos = 0
     while True:
         start = buf.find(HEAD, pos)
@@ -110,7 +141,7 @@ def find_records(buf):
         if tail < 0:
             return
         body = buf[start + len(HEAD):tail]
-        if len(body) == REPORT_LEN - len(HEAD) - len(TAIL):
+        if len(body) == PAYLOAD_LEN:
             yield body
             pos = tail + len(TAIL)
         else:
@@ -121,19 +152,33 @@ def interpret(rec):
     """Turn one record into a verdict string. None means the record is undecidable."""
     (pa9_cfg, pa10_cfg, pa9_in, pa10_in,
      ctlr1_lo, ctlr1_hi, statr_lo, statr_hi, brr_lo,
-     drv_low, drv_high) = rec[:11]
+     drv_low, drv_high) = rec
 
     ctlr1 = ctlr1_lo | (ctlr1_hi << 8)
     statr = statr_lo | (statr_hi << 8)
     brr = brr_lo | 0   # BRR is 16 bit but the image only ships the low byte
+
+    # 0xFF in either drive field means the image did not measure it
+    # (REIMU_CDC_DIAG_NO_DRIVE). It has to be recognised, not judged: reporting
+    # "the short is not carrying" for a test that never ran is the sort of false
+    # negative that sends the next hour of bench work after the wiring.
+    #
+    # Note this is a *paired* sentinel, and that matters: 255 is not a value a
+    # 1-bit input buffer can ever produce, so requiring both fields to be 0xFF
+    # leaves a genuinely measured 255 to be judged as the fault it is.
+    measured = (drv_low != 0xFF) and (drv_high != 0xFF)
+    wire_ok = (drv_low == 0) and (drv_high == 1)
 
     print("  PA9  cfg=%-22s level=%d" % (decode_cfg(pa9_cfg), pa9_in))
     print("  PA10 cfg=%-22s level=%d" % (decode_cfg(pa10_cfg), pa10_in))
     print("  USART1 CTLR1 = 0x%04X  %s" % (ctlr1, decode_bits(ctlr1, CTLR1_BITS)))
     print("  USART1 STATR = 0x%04X  %s" % (statr, decode_bits(statr, STATR_BITS)))
     print("  USART1 BRR   low byte = 0x%02X" % brr)
-    print("  drive test: PA9 low -> PA10 read %d   |   PA9 high -> PA10 read %d"
-          % (drv_low, drv_high))
+    if measured:
+        print("  drive test: PA9 low -> PA10 read %d   |   PA9 high -> PA10 read %d"
+              % (drv_low, drv_high))
+    else:
+        print("  drive test: not measured in this build (REIMU_CDC_DIAG_NO_DRIVE)")
     print("")
 
     # The pin mux, as the bridge asked for it: alternate-function push-pull.
@@ -143,7 +188,13 @@ def interpret(rec):
     # USART1_TX. This is the same class of mistake as the original 0x8 literal,
     # one level up.
     mux_ok = pa9_cfg in CFG_AF_PUSHPULL
-    uart_ok = (ctlr1 & 0x0001) and (ctlr1 & 0x0008)
+    uart_ok = (ctlr1 & CTLR1_UE) and (ctlr1 & CTLR1_TE) and (ctlr1 & CTLR1_RE)
+
+    # 0xFF in either drive field means the image did not measure it
+    # (REIMU_CDC_DIAG_NO_DRIVE). It has to be recognised, not judged: reporting
+    # "the short is not carrying" for a test that never ran is the sort of false
+    # negative that sends the next hour of work after the wiring.
+    measured = (drv_low != 0xFF) and (drv_high != 0xFF)
     wire_ok = (drv_low == 0) and (drv_high == 1)
 
     if not mux_ok:
@@ -153,7 +204,7 @@ def interpret(rec):
         print("     drive. A floating input reads near 0 V on a DC-coupled scope,")
         print("     which is what a dead USART1 looks like from the outside.")
         return "PA9 没有进 AF 复用"
-    if not wire_ok:
+    if measured and not wire_ok:
         print("  -> PA10 does not follow PA9 (drove low -> read %d, drove high ->"
               % drv_low)
         print("     read %d). The short is not carrying, or these are not the pins" % drv_high)
@@ -161,13 +212,14 @@ def interpret(rec):
         return "连线/引脚身份存疑"
     if not uart_ok:
         print("  -> The wire is fine and the mux is right, but USART1 is not enabled"
-              " (UE=%d TE=%d)." % (ctlr1 & 1, (ctlr1 >> 3) & 1))
+              " (UE=%d TE=%d RE=%d)." % (bool(ctlr1 & CTLR1_UE), bool(ctlr1 & CTLR1_TE),
+             bool(ctlr1 & CTLR1_RE)))
         return "USART1 未使能"
     if brr == 0:
         print("  -> Everything is configured but BRR is zero: USART_Init() read a")
         print("     clock it could not use, so the transmitter has no bit period.")
         return "波特率分频为 0"
-    if not (statr & 0x80):
+    if not (statr & STATR_TXE):
         print("  -> USART1 is enabled and the wire is fine, but TXE is clear: the")
         print("     transmit holding register is not empty. It never gets drained,")
         print("     which points at the TXE interrupt.")
