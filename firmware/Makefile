@@ -823,3 +823,22 @@ $(USB_DAP_NATIVE_RUNTIME_VCP_TXE_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_VCP_TXE_T
 
 $(USB_DAP_NATIVE_RUNTIME_VCP_TXE_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_VCP_TXE_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
+
+# NOARM variant: reports the TXE-arrival counters but never enables the TXE
+# interrupt. Built because every txe_probe build goes silent while push_test
+# and diagnd (both never-arm) report fine; removing only the arming decides
+# whether the silence is caused by the arming or by the probe code itself.
+USB_DAP_NATIVE_RUNTIME_VCP_TXENO_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_vcp_txeno
+
+.PHONY: usb-dap-native-runtime-vcp-txeno
+usb-dap-native-runtime-vcp-txeno: $(USB_DAP_NATIVE_RUNTIME_VCP_TXENO_TARGET).hex $(USB_DAP_NATIVE_RUNTIME_VCP_TXENO_TARGET).bin
+
+$(USB_DAP_NATIVE_RUNTIME_VCP_TXENO_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_TXE_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DREIMU_CDC_VCP -DREIMU_CDC_TXE_PROBE -DREIMU_CDC_TXE_NOARM $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_TXE_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_NATIVE_RUNTIME_VCP_TXENO_TARGET).map -o $@
+	$(SIZE) $@
+
+$(USB_DAP_NATIVE_RUNTIME_VCP_TXENO_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_VCP_TXENO_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(USB_DAP_NATIVE_RUNTIME_VCP_TXENO_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_VCP_TXENO_TARGET).elf
+	$(OBJCOPY) -O binary $< $@

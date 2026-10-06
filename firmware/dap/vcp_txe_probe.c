@@ -154,7 +154,16 @@ void VCP_Txe_Probe_Run(void)
     Bridge_Probe_Counters(&isr_count, &drained, &err_returns, &head, &tail);
 
     /* Arm TXE only when the ring actually holds something, so the interrupt is
-     * never left enabled against an empty ring. */
+     * never left enabled against an empty ring.
+     *
+     * REIMU_CDC_TXE_NOARM compiles this out. It exists because "enables TXE and
+     * then goes silent" has appeared on every txe_probe build while the two
+     * never-arm images (push_test, diagnd) both report fine, and the association
+     * is strong enough to investigate but not to conclude from: the arming could
+     * be the cause, or a coincidence of a shared bug elsewhere. This build keeps
+     * the identical report path and ISR instrumentation and removes only the
+     * arming, so a 0-byte result here clears the arming of suspicion. */
+#ifndef REIMU_CDC_TXE_NOARM
     if (((head - tail) & BRIDGE_PROBE_RING_MASK) != 0U)
     {
         if ((USART1->CTLR1 & USART_CTLR1_TXEIE) == 0U)
@@ -162,6 +171,7 @@ void VCP_Txe_Probe_Run(void)
             USART_ITConfig(USART1, USART_IT_TXE, ENABLE);
         }
     }
+#endif
 
     /* Refill. Deliberately not "fill completely": a full ring would also block a
      * correct drain, and then a working ISR and a broken one would look alike. */
