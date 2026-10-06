@@ -209,13 +209,18 @@ void VCP_Txe_Probe_Run(void)
     }
 #endif
 
-    /* Refill. Deliberately not "fill completely": a full ring would also block a
-     * correct drain, and then a working ISR and a broken one would look alike. */
+#ifndef REIMU_CDC_TXE_HOST_TRIGGER
+    /* Timed probe only: refill to keep the interrupt under sustained load.
+     * The host-triggered variant deliberately does not refill. It puts exactly
+     * one byte in the ring, so a second report can answer whether one TXE event
+     * drains one byte and disables TXEIE, without a concurrent producer making
+     * head/tail snapshots ambiguous. */
     if (((head - tail) & BRIDGE_PROBE_RING_MASK) < BRIDGE_PROBE_RING_MASK)
     {
         uint8_t idx = (uint8_t)(drained & 0x07U);
         Bridge_Probe_Push(marker[idx]);
     }
+#endif
 
     if (++passes < BRIDGE_PROBE_PASSES)
     {

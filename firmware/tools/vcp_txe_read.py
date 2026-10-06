@@ -211,6 +211,8 @@ def main():
     ap.add_argument("--seconds", type=float, default=5.0)
     ap.add_argument("--trigger", action="store_true",
                     help="open the port, then write the firmware's 0x7E TXE trigger")
+    ap.add_argument("--trigger-delay", type=float, default=0.0,
+                    help="with --trigger, collect control reports for this many seconds first")
     args = ap.parse_args()
 
     # Layout check before touching hardware: a stale reader is indistinguishable
@@ -239,11 +241,23 @@ def main():
     try:
         configure(fd, args.baud)
         if args.trigger:
+            if args.trigger_delay > 0.0:
+                pre_deadline = time.time() + args.trigger_delay
+                while time.time() < pre_deadline:
+                    import select
+                    remaining = pre_deadline - time.time()
+                    r, _, _ = select.select([fd], [], [], min(0.2, remaining))
+                    if not r:
+                        continue
+                    try:
+                        buf += os.read(fd, 4096)
+                    except OSError:
+                        break
             # The firmware has a host-triggered variant specifically to remove
             # reset/open timing from this experiment. Send the trigger only
             # after termios is configured and the port is held open.
             os.write(fd, bytes((0x7E,)))
-            print("sent TXE trigger 0x7E")
+            print("sent TXE trigger 0x7E after %.3f s" % args.trigger_delay)
         deadline = time.time() + args.seconds
         while time.time() < deadline:
             import select
