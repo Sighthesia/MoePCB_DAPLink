@@ -19,11 +19,21 @@
 /* One report every N main-loop passes, once TXE is armed. */
 #define BRIDGE_PROBE_PASSES     2000U
 
-/* How many reports to send with TXE still disarmed. These are the control: if
- * they arrive and post-arm reports do not, the arming itself is what stops the
- * firmware. Two seconds' worth at the pass rate above is plenty and keeps the
- * host from mistaking the gap for a dead port. */
-#define BRIDGE_PROBE_PREARM_PASSES 4U
+/* How long to keep reporting with TXE still disarmed, in main-loop passes.
+ *
+ * These reports are the control: if they arrive and armed reports do not, then
+ * arming TXE is what stops the firmware, rather than USART1 failing to transmit.
+ *
+ * It is counted in passes and not in reports on purpose. The first version sent
+ * four reports on four consecutive passes -- roughly 48 ms after reset -- and the
+ * host does not open the port until seconds later, so EP6 had no reader and all
+ * four were dropped. The image then looked exactly like a wedged firmware, which
+ * is the confusion this constant exists to prevent.
+ *
+ * 600000 passes is ~3.6 s at the measured ~165000 passes/s (from push_test: 494
+ * frames in 6 s at BRIDGE_PROBE_PASSES each). Long enough that the host is
+ * connected and draining well before TXE is armed, with margin for a slow open. */
+#define BRIDGE_PROBE_PREARM_PASSES  600000UL
 
 extern void VCP_Txe_Probe_Run(void);
 

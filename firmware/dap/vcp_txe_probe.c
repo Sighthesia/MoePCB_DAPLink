@@ -106,7 +106,7 @@ void VCP_Txe_Probe_Run(void)
     uint32_t drained;
     uint32_t err_returns;
     uint16_t head, tail;
-    static uint32_t prearmed_reports;
+    static uint32_t prearm_passes;
     static uint8_t  armed;
 
     /* Report BEFORE arming TXE, and keep doing it, so the host sees numbers from
@@ -119,19 +119,33 @@ void VCP_Txe_Probe_Run(void)
      * diagnd, 494 frames and 937 reports, neither ever arms TXE) -- then zero
      * bytes arrive and the silence would have been read as "USART1 is dead"
      * instead of "the probe wedged itself". A measurement that cannot survive its
-     * own hypothesis is not a measurement. */
+     * own hypothesis is not a measurement.
+     *
+     * The second version sent the four control reports on four consecutive
+     * passes, which is about 48 ms after reset (pass rate measured from
+     * push_test: ~165000 passes/s). The host does not open the port until
+     * seconds later, so EP6 had nobody draining it, all four were discarded, and
+     * the image produced zero bytes for the same reason as before. Measured
+     * 0 bytes with the corrected ordering in place, which is what sent me
+     * looking at the timing rather than at the firmware.
+     *
+     * So the control phase is now rate-limited like every other report and runs
+     * for BRIDGE_PROBE_PREARM_PASSES rather than BRIDGE_PROBE_PREARM_REPORTS --
+     * long enough that it is still going when the host connects. */
     if (!armed)
     {
+        if (++prearm_passes >= BRIDGE_PROBE_PREARM_PASSES)
+        {
+            armed = 1U;
+            return;
+        }
+        if ((prearm_passes % BRIDGE_PROBE_PASSES) != 0U)
+        {
+            return;
+        }
         Bridge_Probe_Counters(&isr_count, &drained, &err_returns, &head, &tail);
         build_report(rep, isr_count, drained, err_returns, head, tail);
         (void)USB_CDC_PushTx(rep, sizeof(rep));
-        if (++prearmed_reports >= BRIDGE_PROBE_PREARM_PASSES)
-        {
-            /* Every byte still to be shown below this line was pushed with TXE
-             * armed. The host can therefore tell the two phases apart by the
-             * isr_count in the payload rather than by timing. */
-            armed = 1U;
-        }
         return;
     }
 
