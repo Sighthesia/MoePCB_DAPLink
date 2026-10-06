@@ -213,7 +213,7 @@ void USART1_IRQHandler(void)
 #ifdef REIMU_CDC_TXE_PROBE
         probe_err_returns++;
 #endif
-#ifndef REIMU_CDC_TXEFIX
+#ifndef REIMU_CDC_TXEFIX_FALLTHROUGH
         return;
 #endif
     }

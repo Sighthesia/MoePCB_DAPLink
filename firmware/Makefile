@@ -844,13 +844,10 @@ $(USB_DAP_NATIVE_RUNTIME_VCP_TXENO_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_VCP_TXE
 	$(OBJCOPY) -O binary $< $@
 
 
-# TXEFIX variant: the error branch clears ORE/FE/NE with the SDK's own
-# STATR write and does NOT early-return, so the TXE branch can run. Built to
-# confirm the mechanism that made every txe_probe build silent: an error-flag
-# latch that kept every ISR entry in the error branch and never serviced TXE,
-# leaving TXE IE enabled and TXE set, which in turn spins the CPU and starves
-# the main loop. REIMU_CDC_TXEFIX only changes that fall-through; the shipping
-# vcp image and the txeno/diagnd images keep their original control flow.
+# TXEFIX variant: the error branch clears ORE/FE/NE with the SDK's own STATR
+# write, while keeping the original return. This isolates the user's selected
+# A experiment (clear the error flags) from the separate, riskier control-flow
+# change that would fall through into RXNE/TXE using a stale STAT snapshot.
 USB_DAP_NATIVE_RUNTIME_VCP_TXEFIX_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_vcp_txefix
 
 .PHONY: usb-dap-native-runtime-vcp-txefix
@@ -866,10 +863,9 @@ $(USB_DAP_NATIVE_RUNTIME_VCP_TXEFIX_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_VCP_TX
 $(USB_DAP_NATIVE_RUNTIME_VCP_TXEFIX_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_VCP_TXEFIX_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
-# Combined TXE diagnosis and fix image. It keeps the ISR counters from the
-# probe while enabling the TXEFIX fall-through, so the host can observe whether
-# the corrected error handling reaches the TXE drain and whether bytes reach
-# DATAR. The long pre-arm window is intentional; see vcp_txe_probe.h.
+# Combined TXE diagnosis and clear-only fix image. It keeps the ISR counters
+# from the probe while applying only the SDK STATR write. The long pre-arm
+# window is intentional; see vcp_txe_probe.h.
 USB_DAP_NATIVE_RUNTIME_VCP_TXEFIX_PROBE_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_vcp_txefix_probe
 
 .PHONY: usb-dap-native-runtime-vcp-txefix-probe
