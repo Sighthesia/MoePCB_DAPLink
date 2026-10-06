@@ -10,17 +10,22 @@ CH32V208WBU6 调试器固件。通过 USB HID 提供 ARM CMSIS-DAP/SWD 探针功
 > **唯一真相源：[`docs/CURRENT_STATE.md`](docs/CURRENT_STATE.md)。**
 > 与它冲突的任何记述都是历史归档或已作废结论。
 
-2026-10-04 实测结论摘要：
+2026-10-06 实测结论摘要：
 
 | 项 | 结论 |
 |---|---|
-| 本探针读 STM32H750 | ✅ pyOCD 23/23、OpenOCD 5/5，DPIDR `0x6BA02477`、`0x5C001000=0x20036450` |
-| OpenOCD 烧录 | ✅ `program` + `verify` + `reset` PASS |
-| pyOCD 烧录 | ✅ 加 `-e chip` 时真实擦除 + 编程 82944 字节（81 页）+ 校验 PASS |
+| 本探针读 STM32H750 | ✅ **但只能跑 1 kHz**：DPIDR `0x6BA02477`、`0x5C001000=0x20036450`、M7 r1p1、8 断点 4 监视点 |
+| **SWD 速率上限** | ⚠️ **50 kHz 及以上全部连不上 DP**。50/100/1000 kHz 均 `cannot read IDR`；10 kHz 能过 DP 但 examination 失败；**只有 1 kHz 能完整跑通** |
+| 有效读寄存器路径 | **仅 OpenOCD @ `adapter speed 1` + `mdw`**。pyocd 即使 10 kHz 也卡在 ROM 表枚举，读不了寄存器 |
+| 速率退化是否 VCP 引入 | ❌ **不是**。基线镜像与 VCP 镜像阈值逐档完全一致 |
+| OpenOCD 烧录 | ⏳ 2026-10-04 PASS，本轮未复测 |
+| pyOCD 烧录 | ⏳ 2026-10-04 PASS（`-e chip`），本轮未复测 |
 | 示波器通道归属 | **C1 = SWCLK，C2 = SWDIO**（实测；旧文档「CH2=clk」已推翻） |
-| 未解释项 | 曾出现一次 20/20 全 `No ACK`，随后全部恢复。**原因未定位，不得声称根因** |
+| 未解释项 | 1 kHz 阈值**物理原因未定位**；另有历史一次 20/20 全 `No ACK`。**均不得声称根因** |
 
-⚠️ **历史文档里的「本探针读不出目标」「openocd 过不了 examination」均已被推翻。**
+⚠️ **历史文档里的「本探针读不出目标」「openocd 过不了 examination」均已被推翻** ——
+但现在要加一条：**「能读」的前提是 1 kHz**。任何测试命令不带 `-f 1` / `adapter speed 1`，
+就会得到 `Unexpected ACK '5'` 与 `cannot read IDR`，看起来像探针坏了。
 排障叙事见 [`docs/ARCHIVE/`](docs/ARCHIVE/)，**不可作为当前结论引用**。
 
 ### 文档索引
@@ -74,21 +79,36 @@ pyocd list
 SERIAL=$(pyocd list | awk '/wch\.cn/ {for(i=1;i<=NF;i++) if($i=="CMSIS-DAP"){print $(i+1); exit}}')
 ```
 
-只读读目标（attach，不 halt）：
+只读读目标（attach，不 halt）—— ⚠️ **必须 `-f 1`**：
 
 ```bash
-timeout -k 10 90 pyocd cmd -u $SERIAL -t stm32h750xx -f 100000 -M attach \
-  -c "readdp 0x00" -c "read32 0x5C001000"
+# ⚠️ 1 kHz 不是保守建议，是唯一能跑通的速率。100 kHz 会报 Unexpected ACK '5'。
+timeout -k 10 90 pyocd cmd -u $SERIAL -t stm32h750xx -f 1 -M attach -c "readdp 0x00"
+# 注意：pyocd 在任何速率下都卡在 ROM 表枚举，读不了 0x5C001000。
+# 要读那个寄存器只能用下面的 OpenOCD 命令。
 ```
 
-OpenOCD `init` / examination：
+OpenOCD `init` / examination / 寄存器读 —— ⚠️ **必须 `adapter speed 1`**：
 
 ```bash
-timeout -k 5 45 openocd -d4 -s /usr/share/openocd/scripts \
+timeout -k 5 90 openocd -d4 -s /usr/share/openocd/scripts \
   -f interface/cmsis-dap.cfg -c "adapter serial 0123456789" \
-  -c "transport select swd" -f target/stm32h7x.cfg -c "adapter speed 100" \
+  -c "transport select swd" -f target/stm32h7x.cfg -c "adapter speed 1" \
   -c "gdb_port disabled" -c "tcl_port disabled" -c "telnet_port disabled" \
-  -c "init" -c "shutdown"
+  -c "init" -c "mdw 0x5C001000" -c "shutdown"
+# 期望：SWD DPIDR 0x6ba02477 / Cortex-M7 r1p1 / 0x5c001000: 20036450
+```
+
+**速率扫描**（排查 SWD 问题时先跑这个定位阈值）：
+
+```bash
+for SPEED in 1 5 10 50 100 1000; do
+  timeout -k 5 45 openocd -s /usr/share/openocd/scripts \
+    -f interface/cmsis-dap.cfg -c "adapter serial 0123456789" \
+    -c "transport select swd" -f target/stm32h7x.cfg -c "adapter speed $SPEED" \
+    -c "gdb_port disabled" -c "tcl_port disabled" -c "telnet_port disabled" \
+    -c "init" -c "shutdown" 2>&1 | grep -E "DPIDR|examination failed"
+done
 ```
 
 烧录见 [`docs/FLASH.md`](docs/FLASH.md)。**pyOCD 默认的 `identical` 表示跳过写入，测写入能力要加 `-e chip`。**

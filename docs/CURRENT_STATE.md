@@ -3,8 +3,10 @@
 > **本文件是当前状态的唯一真相源。** 任何与本文件冲突的记述都是历史归档或已作废结论。
 > 排障历史在 `docs/ARCHIVE/`，**不可作为当前结论引用**。
 
-- 最后更新：2026-10-04
-- 变更原因：完成「Horco 基线 → 本探针对照 → 示波器取证 → OpenOCD/pyOCD 烧录」全链路实测，推翻了 2026-10-04 早些时候记录的「pyocd 也不通」结论。
+- 最后更新：2026-10-06
+- 变更原因：**SWD 时钟条件被推翻** —— 100 kHz 已不可用，1 kHz 才能完整 examination + 读寄存器。
+  在基线镜像上取得完整 DAP 验证（`DPIDR 0x6ba02477` / `DBGMCU_IDC 0x20036450` / M7 r1p1），
+  并确认 **VCP 改动与该退化无关**（两镜像阈值逐档一致）。详见 §2、§7.1。
 
 ---
 
@@ -17,31 +19,83 @@
 | 判决基准探针 | Horco `faed:4873`，serial `88cc9289`（**插拔后会变，用前先 `pyocd list`**） |
 | 示波器 | SIGLENT SDS824X HD，`192.168.10.2:5025`（LAN 裸 SCPI），**10x 探头** |
 | 工具版本 | pyocd `0.45.1`；OpenOCD `0.12.0-01004-g9ea7f3d64-dirty` |
-| SWD 时钟 | 全部测试固定 `100 kHz` |
-| 连接模式 | pyocd `-O connect_mode=attach`；OpenOCD `adapter speed 100` |
+| SWD 时钟 | ⚠️ **2026-10-06：可用速率 `1 kHz`**（旧记录写 100 kHz，已作废，见 §2.1） |
+| 连接模式 | pyocd `-M attach`；OpenOCD `adapter speed 1` |
 
 > 一次只能有一块探针的 SWD 线接在 target 上。详见 `docs/PROBES.md`。
 
 ---
 
-## 2. 当前工具能力（2026-10-04 实测）
+## 2. 当前工具能力
+
+> ⚠️ **2026-10-06 实测推翻了上表的时钟条件。**
+> **100 kHz 现在读不出 DP，必须降到 1 kHz。** 下面 2026-10-04 那一版的 PASS 数字
+> 本身仍成立，但它们**只在低速下可复现**。任何「pyocd/OpenOCD 可用」的引用都必须带
+> `-f 1` / `adapter speed 1`，否则会得到 `Unexpected ACK '5'` 与 `cannot read IDR`，
+> 看起来像探针坏了。
+
+### 2.1 速率判决（2026-10-06 实测，两镜像一致）
+
+基线镜像 `cirno_usb_dap_native_runtime.bin` 与 VCP 镜像
+`cirno_usb_dap_native_runtime_vcp.bin` **得到完全相同的阈值**：
+
+| SWD 速率 | OpenOCD | pyOCD |
+|---|---|---|
+| **1 kHz** | ✅ `DPIDR 0x6ba02477`，M7 r1p1，8 断点 4 监视点，**寄存器读得出** | — |
+| 5 kHz | ⚠️ DPIDR 读得出，`cpu0` examination 失败 | — |
+| 10 kHz | ⚠️ DPIDR 读得出，`ap2`/`cpu0` examination 失败 | ⚠️ 过 DP（2 次 `cidr=0x0`）后 ROM 表枚举失败 |
+| 50 kHz | ❌ `cannot read IDR` | ❌ `Unexpected ACK '5'` |
+| 100 kHz | ❌ `cannot read IDR` | ❌ `Unexpected ACK '5'` |
+| 1000 kHz | ❌ `cannot read IDR` | — |
+
+**干净阈值在 10–50 kHz 之间；全功能（examination + 寄存器读）只在 1 kHz 成立。**
+
+### 2.2 完整验证（2026-10-06，基线镜像，OpenOCD @ 1 kHz，连测 3/3 稳定）
 
 | 能力 | 判定 | 关键证据 |
 |---|---|---|
-| pyOCD 读 DPIDR | **PASS 23/23** | 唯一值 `{0x6BA02477}` |
-| pyOCD 读 `DBGMCU_IDC(0x5C001000)` | **PASS 23/23** | 唯一值 `{0x20036450}` |
-| OpenOCD `init` + target examination | **PASS 5/5** | `ap2`/`cpu0` 双 `examine-end`，8 断点 4 监视点 |
-| OpenOCD `program` + `verify` + `reset` | **PASS** | `** Programming Started **` → `** Verified OK **` → `** Resetting Target **` |
-| pyOCD 烧录（默认） | **仅校验** | `identical 82944 bytes (81 pages)`，擦除/编程均为 0 |
-| pyOCD 烧录（`-e chip`） | **PASS** | `Erased chip, programmed 82944 bytes (81 pages)` |
+| 读 DPIDR | **PASS** | `0x6ba02477`，与文档旧值一致 |
+| 读 `DBGMCU_IDC(0x5C001000)` | **PASS** | `0x20036450`，DEV_ID `0x450`，与文档旧值一致 |
+| 读 CPUID | **PASS** | `0x411fc271` = Cortex-M7 r1p1 |
+| OpenOCD `init` + target examination | **PASS** | `Cortex-M7 r1p1 processor detected`，8 断点 4 监视点 |
+| pyOCD 读 DPIDR | ⚠️ **仅 1 kHz 以上失败** | 10 kHz 下过 DP 但 ROM 表枚举必失败，**不能用于读寄存器** |
+| OpenOCD `program` + `verify` + `reset` | ⏳ 未复测（2026-10-04 PASS） | 本轮未重跑 |
+| pyOCD 烧录 | ⏳ 未复测（2026-10-04 PASS） | 本轮未重跑 |
 
-两条路径均 **0 Error / 0 Warning**。OpenOCD 全程 `serial=0123456789`，未误选 Horco。
+`0x5C001000` 只有 OpenOCD 读成功过（pyocd 卡在 ROM 表枚举，绕不过去）。
+**已知的 register-read 有效路径只有 OpenOCD @ 1 kHz + `mdw`。**
+
+### 2.3 速率退化的成因：**未定**
+
+- ✅ **不是 VCP 引入的。** 基线镜像与 VCP 镜像阈值**完全一致**（同上表）。
+- ✅ **不是 target 没接。** 本轮 target 确认接好，`0x5C001000` 读出 `0x20036450` 证明
+  目标确实在应答。
+- ✅ **不是探针逻辑坏了。** M7 内核被正确识别，8 断点 4 监视点。
+- ⏳ **物理原因未定位。** 与 `docs/ARCHIVE/` 里那批「20/20 全 `No ACK` 随后恢复」
+  的现象同类：**都是 SWD 电气边沿裕量不足，时好时坏**。
+  嫌疑（**均未测**）：H1 排针杜邦线过长/接触不良、`nRST` 通路 `R14→PA3` 的影响、
+  目标板供电与地回路、探针 `CLK_O`/`DIO_O` 驱动能力。
+  ⚠️ **不要把这些当结论** —— 只测到「1 kHz 稳、50 kHz 不行」这一条现象。
+
+### 2.4 旧记录（2026-10-04）
+
+| 能力 | 判定 | 关键证据 |
+|---|---|---|
+| pyOCD 读 DPIDR | PASS 23/23 | 唯一值 `{0x6BA02477}` |
+| pyOCD 读 `DBGMCU_IDC(0x5C001000)` | PASS 23/23 | 唯一值 `{0x20036450}` |
+| OpenOCD `init` + target examination | PASS 5/5 | `ap2`/`cpu0` 双 `examine-end`，8 断点 4 监视点 |
+| OpenOCD `program` + `verify` + `reset` | PASS | `Programming Started` → `Verified OK` → `Resetting Target` |
+| pyOCD 烧录（默认） | 仅校验 | `identical 82944 bytes (81 pages)`，擦除/编程均为 0 |
+| pyOCD 烧录（`-e chip`） | PASS | `Erased chip, programmed 82944 bytes (81 pages)` |
+
+OpenOCD 全程 `serial=0123456789`，未误选 Horco。
 
 ### 判定边界（重要）
 
 - **默认 pyocd 的 `identical` 不等于写入成功。** 它表示目标内容已与镜像相同，于是跳过擦除与编程。验证写入能力必须加 `-e chip`。详见 `docs/FLASH.md`。
 - 以上均为**目标内容已与镜像一致**这一前提下的结果；首次烧入不同镜像的路径未单独验证。
-- 时钟上限（历史上记为「100 kHz 可用、200 kHz 不行」）**本轮未复测**，沿用旧记录前请先实测。
+- **2026-10-06 已作废的旧边界**：原写「时钟上限历史上记为 100 kHz 可用、200 kHz 不行，本轮未复测」。
+  实测是 **100 kHz 已不可用**，见 §2.1。
 
 ---
 
@@ -121,14 +175,30 @@
 
 ## 7. 未解释项（不要下结论）
 
+### 7.1 SWD 只能跑 1 kHz（**当前最要紧的未解项**）
+
+2026-10-06 实测：50 kHz 及以上全部连不上 DP，**1 kHz 才能完整 examination + 读寄存器**
+（见 §2.1、§2.2）。
+
+- ✅ **已排除**：VCP 改动（基线与 VCP 镜像阈值逐档一致）、target 未接
+  （`0x20036450` 读得出）、探针逻辑故障（M7 r1p1 被正确识别）
+- ⏳ **未定位物理原因。** 嫌疑（**都未测**）：杜邦线过长/接触不良、`nRST` 通路影响、
+  目标供电与地回路、`CLK_O`/`DIO_O` 驱动能力
+- ⚠️ **不得声称固件或硬件有根因。** 只测到现象，没测到机制。
+
+下一步（唯一有价值的实验）：**换短线/紧固 H1.7(H1.9) 后重跑 §2.1 速率扫描。**
+若阈值随之移动 → 接触/线长是决定变量；若阈值不动 → 转向探针侧驱动能力，
+用 `swd-selftest` 镜像在**不接 target** 的前提下测 `CLK_O`/`DIO_O` 波形边沿。
+
+### 7.2 历史暂态 `No ACK`
+
 **曾出现一次 20/20 全 `No ACK`（本探针，pyocd），随后同一台面变成 23/23 全通、OpenOCD 5/5 全通。原因未定位。**
 
 - 该 `0/20` 是**历史暂态，不是当前诊断结论**
 - 两轮之间唯一的物理变化是示波器探头接到了 SWD 线上；**未做「拔掉探头」的 A/B**，因此不能断言因果
 - 也可能是 SWD 线接触、目标状态等暂态因素
-- **不得据此声称固件或硬件存在根因**
-
-下一步（唯一有价值的）：拔掉示波器探头，用同一组命令重跑 20 轮。这是区分「探头接入是决定变量」与「故障从未复现」的唯一实验。
+- ⚠️ **2026-10-06 更新**：§7.1 测到的 1 kHz 阈值与这条很可能**是同一类问题**（SWD 电气裕量），
+  但**没有证据**说明 7.2 那次暂态就是 7.1 的表现，不许合并成一条结论。
 
 ---
 
