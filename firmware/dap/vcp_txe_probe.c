@@ -73,17 +73,9 @@ static const uint8_t marker[8] = {
 
 static uint32_t passes;
 
-void VCP_Txe_Probe_Run(void)
+static void build_report(uint8_t *rep, uint32_t isr_count, uint32_t drained,
+                         uint32_t err_returns, uint16_t head, uint16_t tail)
 {
-    /* 4 head + 13 payload (rep[4]..rep[16]) + 3 tail = 20 */
-    uint8_t rep[20];
-    uint32_t isr_count;
-    uint32_t drained;
-    uint32_t err_returns;
-    uint16_t head, tail;
-
-    Bridge_Probe_Counters(&isr_count, &drained, &err_returns, &head, &tail);
-
     rep[0]  = TXE_HEAD0;
     rep[1]  = TXE_HEAD1;
     rep[2]  = TXE_HEAD2;
@@ -104,6 +96,48 @@ void VCP_Txe_Probe_Run(void)
     rep[17] = TXE_TAIL0;
     rep[18] = TXE_TAIL1;
     rep[19] = TXE_TAIL2;
+}
+
+void VCP_Txe_Probe_Run(void)
+{
+    /* 4 head + 13 payload (rep[4]..rep[16]) + 3 tail = 20 */
+    uint8_t rep[20];
+    uint32_t isr_count;
+    uint32_t drained;
+    uint32_t err_returns;
+    uint16_t head, tail;
+    static uint32_t prearmed_reports;
+    static uint8_t  armed;
+
+    /* Report BEFORE arming TXE, and keep doing it, so the host sees numbers from
+     * a period in which the interrupt was known not to be running.
+     *
+     * The first version built and sent the report after arming instead, which
+     * made the whole image unable to answer the question it was built for: if
+     * enabling TXE wedges the CPU -- a live hypothesis, since TXE is the single
+     * variable separating this image from the two that do report (push_test and
+     * diagnd, 494 frames and 937 reports, neither ever arms TXE) -- then zero
+     * bytes arrive and the silence would have been read as "USART1 is dead"
+     * instead of "the probe wedged itself". A measurement that cannot survive its
+     * own hypothesis is not a measurement. */
+    if (!armed)
+    {
+        Bridge_Probe_Counters(&isr_count, &drained, &err_returns, &head, &tail);
+        build_report(rep, isr_count, drained, err_returns, head, tail);
+        (void)USB_CDC_PushTx(rep, sizeof(rep));
+        if (++prearmed_reports >= BRIDGE_PROBE_PREARM_PASSES)
+        {
+            /* Every byte still to be shown below this line was pushed with TXE
+             * armed. The host can therefore tell the two phases apart by the
+             * isr_count in the payload rather than by timing. */
+            armed = 1U;
+        }
+        return;
+    }
+
+    /* Now arm, and keep the report going. From here on every number in it is
+     * post-arm. */
+    Bridge_Probe_Counters(&isr_count, &drained, &err_returns, &head, &tail);
 
     /* Arm TXE only when the ring actually holds something, so the interrupt is
      * never left enabled against an empty ring. */
@@ -129,6 +163,7 @@ void VCP_Txe_Probe_Run(void)
     }
     passes = 0U;
 
+    build_report(rep, isr_count, drained, err_returns, head, tail);
     (void)USB_CDC_PushTx(rep, sizeof(rep));
 }
 

@@ -16,8 +16,14 @@
 #define BRIDGE_PROBE_RING_SIZE  512U
 #define BRIDGE_PROBE_RING_MASK  (BRIDGE_PROBE_RING_SIZE - 1U)
 
-/* One report every N main-loop passes. */
+/* One report every N main-loop passes, once TXE is armed. */
 #define BRIDGE_PROBE_PASSES     2000U
+
+/* How many reports to send with TXE still disarmed. These are the control: if
+ * they arrive and post-arm reports do not, the arming itself is what stops the
+ * firmware. Two seconds' worth at the pass rate above is plenty and keeps the
+ * host from mistaking the gap for a dead port. */
+#define BRIDGE_PROBE_PREARM_PASSES 4U
 
 extern void VCP_Txe_Probe_Run(void);
 

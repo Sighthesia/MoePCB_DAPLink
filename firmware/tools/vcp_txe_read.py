@@ -149,13 +149,15 @@ def find_records(buf):
 def decode(rec):
     v = {}
     for name, byte in zip(FIELDS, rec):
-        base, _, half = name.partition("_")
-        if half == "hi":
-            v.setdefault(base, 0)
-            v[base] |= byte << 8
-        else:
-            v.setdefault(base, 0)
-            v[base] |= byte
+        # Strip the trailing _lo/_hi rather than partitioning on the first "_".
+        # isr_count_lo and err_returns_lo both contain an underscore of their own,
+        # so partition("_") yielded the key "isr" and the verdict then raised
+        # KeyError on v["isr_count"] -- caught by feeding the decoder synthetic
+        # records, which is cheaper than learning it from a silent port.
+        base, half = (name[:-3], "hi") if name.endswith("_hi") else (
+            name[:-3], "lo") if name.endswith("_lo") else (name, "lo")
+        v.setdefault(base, 0)
+        v[base] |= byte << 8 if half == "hi" else byte
     v["statr"] = v.pop("statr", 0)
     v["pending"] = (v["head"] - v["tail"]) & RING_MASK
     return v
@@ -190,7 +192,8 @@ def verdict(v):
             out.append("   reason.")
     elif drained > 0:
         out.append("The drain works -- %d bytes reached DATAR." % drained)
-        out.append("   The TX ring holds %d and the ISR ran %d times. Software is")
+        out.append("   The TX ring holds %d and the ISR ran %d times. Software is"
+                   % (pending, isr))
         out.append("   doing its job, so the fault is at the pin, the mux or the wire.")
     else:
         out.append("Undecidable: isr=%d drained=%d pending=%d"
@@ -258,8 +261,25 @@ def main():
         return 1
 
     decoded = [decode(r) for r in records]
-    for i, v in enumerate(decoded[:args.records]):
-        print("report %d:" % (i + 1))
+
+    # The firmware sends a few reports with TXE still disarmed, then arms it and
+    # keeps reporting. TXEIE in CTLR1 says which phase a report came from, so the
+    # split does not depend on ordering or on counting bytes.
+    pre = [v for v in decoded if not (v["ctlr1"] & CTLR1_TXEIE)]
+    post = [v for v in decoded if (v["ctlr1"] & CTLR1_TXEIE)]
+
+    print("phase split by CTLR1.TXEIE (firmware's own flag, not by timing):")
+    print("  TXE disarmed : %d report(s)" % len(pre))
+    print("  TXE armed    : %d report(s)" % len(post))
+    print("")
+
+    if not pre:
+        print("  Note: no pre-arm report arrived. The host opened the port after the")
+        print("  firmware had already armed TXE, so there is no control phase here.")
+        print("")
+
+    for i, v in enumerate(post[:args.records] if post else []):
+        print("armed report %d:" % (i + 1))
         print("  ISR ran      %6d" % v["isr_count"])
         print("  drained      %6d bytes to DATAR" % v["drained"])
         print("  err returns  %6d" % v["err_returns"])
@@ -273,13 +293,29 @@ def main():
                  bool(v["statr"] & STATR_RXNE)))
         print("")
 
-    first, last = decoded[0], decoded[-1]
+    if not post:
+        print("NO ARMED REPORT ARRIVED.")
+        print()
+        if pre:
+            print("  Reports with TXE disarmed arrived, then nothing once TXE was")
+            print("  armed. The firmware stops the moment TXEIE is set, so whatever")
+            print("  is wrong happens inside USART1_IRQHandler -- the interrupt")
+            print("  vector, the handler itself, or a storm that never lets the main")
+            print("  loop run again.")
+            print("  This is NOT the same as USART1 failing to transmit: the probe")
+            print("  wedged itself before it could report on the transmit side.")
+        else:
+            print("  Nothing arrived at all, so even the pre-arm control phase is")
+            print("  missing. That is a port or image problem, not a USART1 finding.")
+        return 1
+
+    first, last = post[0], post[-1]
     if last["isr_count"] > first["isr_count"]:
-        print("  ISR count advanced %d -> %d across the run, so the handler is"
+        print("  ISR count advanced %d -> %d across armed reports, so the handler is"
               % (first["isr_count"], last["isr_count"]))
         print("  genuinely being called, not just not crashing.\n")
 
-    print("verdict on the last report:")
+    print("verdict on the last armed report:")
     for line in verdict(last):
         print("  " + line)
     return 0
