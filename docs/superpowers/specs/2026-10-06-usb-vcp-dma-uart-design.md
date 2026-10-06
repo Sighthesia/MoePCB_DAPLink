@@ -2,7 +2,7 @@
 
 ## 状态
 
-设计草案，等待用户审阅。
+设计已确认，进入实现计划阶段。
 
 ## 目标
 
@@ -131,22 +131,28 @@ target，也不得改变基线镜像。
 `dwDTERate == 0`、不支持的数据位或奇偶校验值必须拒绝，不得把 USART 留在
 半初始化状态。配置变更的实际应用仍在主循环，不在 USB 控制请求中完成。
 
-## DMA 映射硬门槛
+## DMA 映射核对结果
 
 参考实现明确使用 USART3 + DMA1 Channel3，但这不能推导 CH32V208 USART1
-的映射。当前 SDK 头文件只定义 DMA 通道寄存器和中断号，没有提供
-`USART1_RX -> DMA1_ChannelN` 的 request 表。
+的映射。已用同 revision 的 WCH SDK 示例完成第一轮核对：
 
-实现前必须完成以下核对并写入验证记录：
+- 来源：[openwch/ch32v20x](https://github.com/openwch/ch32v20x)，本地快照
+  `vendor/ch32v20x/EVT/EXAM/USART/USART_Idle_Recv/User/main.c`。
+- 该示例明确写出 `USART1_TX -> PA9`、`USART1_RX -> PA10`。
+- 该示例定义 `USART_RX_CH` 为 `DMA1_Channel5`。
+- DMA 外设地址为 `&USART1->DATAR`，方向为 peripheral-to-memory，随后调用
+  `USART_DMACmd(USART1, USART_DMAReq_Rx, ENABLE)`。
+- 当前仓库固件源码没有其他 `DMA_Init`、`DMA_Cmd` 或 USART DMA 使用者；USBFS
+  使用的是 USB 外设自己的 endpoint DMA，不占用 DMA1 Channel5。
 
-1. 查 CH32V208 数据手册 DMA request mapping 表，确认 USART1_RX 通道。
-2. 查 CH32V208 USART DMA 示例或 WCH 官方工程，确认 `USART_DMACmd(USART1,
-   USART_DMAReq_Rx, ENABLE)` 的通道选择。
-3. 确认所选 DMA 通道没有被 USBFS、灯效或其他当前 target 使用。
-4. 用一个独立 DMA RX 自检 target 验证：PA9/PA10 短接时，DMA 缓冲区计数器
-   随收到的 UART 字节变化。
+因此当前实现选择 **DMA1 Channel5**，但仍保留硬件自检作为实现完成条件：
 
-在这四项没有完成前，不提交把 DMA 通道写死为 Channel3/4/5 的实现。
+1. 构建独立 DMA RX 自检 target，确认 PA9/PA10 短接时 DMA5 的计数器变化。
+2. 确认 circular/normal buffer 重装流程不会丢掉首个字节。
+3. 只有自检通过后，主 VCP target 才切换到 DMA bridge。
+
+参考示例使用 normal mode + TC/IDLE 辅助处理；本设计采用 circular mode + 主循环
+轮询计数器，以避免新增 DMA 中断上下文并保持 USB/DAP 主循环的所有权边界。
 
 ## 文件边界
 
