@@ -30,10 +30,10 @@
  * four were dropped. The image then looked exactly like a wedged firmware, which
  * is the confusion this constant exists to prevent.
  *
- * 600000 passes is ~3.6 s at the measured ~165000 passes/s (from push_test: 494
+ * 2000000 passes is ~12 s at the measured ~165000 passes/s (from push_test: 494
  * frames in 6 s at BRIDGE_PROBE_PASSES each). Long enough that the host is
  * connected and draining well before TXE is armed, with margin for a slow open. */
-#define BRIDGE_PROBE_PREARM_PASSES  600000UL
+#define BRIDGE_PROBE_PREARM_PASSES  2000000UL
 
 extern void VCP_Txe_Probe_Run(void);
 
