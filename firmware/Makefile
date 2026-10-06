@@ -842,3 +842,26 @@ $(USB_DAP_NATIVE_RUNTIME_VCP_TXENO_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_VCP_TXE
 
 $(USB_DAP_NATIVE_RUNTIME_VCP_TXENO_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_VCP_TXENO_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
+
+
+# TXEFIX variant: the error branch clears ORE/FE/NE with the SDK's own
+# STATR write and does NOT early-return, so the TXE branch can run. Built to
+# confirm the mechanism that made every txe_probe build silent: an error-flag
+# latch that kept every ISR entry in the error branch and never serviced TXE,
+# leaving TXE IE enabled and TXE set, which in turn spins the CPU and starves
+# the main loop. REIMU_CDC_TXEFIX only changes that fall-through; the shipping
+# vcp image and the txeno/diagnd images keep their original control flow.
+USB_DAP_NATIVE_RUNTIME_VCP_TXEFIX_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_vcp_txefix
+
+.PHONY: usb-dap-native-runtime-vcp-txefix
+usb-dap-native-runtime-vcp-txefix: $(USB_DAP_NATIVE_RUNTIME_VCP_TXEFIX_TARGET).hex $(USB_DAP_NATIVE_RUNTIME_VCP_TXEFIX_TARGET).bin
+
+$(USB_DAP_NATIVE_RUNTIME_VCP_TXEFIX_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DREIMU_CDC_VCP -DREIMU_CDC_TXEFIX $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_NATIVE_RUNTIME_VCP_TXEFIX_TARGET).map -o $@
+	$(SIZE) $@
+
+$(USB_DAP_NATIVE_RUNTIME_VCP_TXEFIX_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_VCP_TXEFIX_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(USB_DAP_NATIVE_RUNTIME_VCP_TXEFIX_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_VCP_TXEFIX_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
