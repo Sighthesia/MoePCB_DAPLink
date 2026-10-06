@@ -197,23 +197,20 @@ void USART1_IRQHandler(void)
     {
         (void)USART1->DATAR;
 
-        /* Clear them with the SDK's own write -- the form the SDK uses in
-         * USART_ClearITPendingBit (STATR = ~itmask). Reading DATAR and then
-         * STATR was used before, but with PA9 soldered to PA10 the RX path
-         * hears its own transmit errors, and the error bits re-latched every
-         * entry; that kept every ISR entry in this branch and STARVING the TXE
-         * branch of its onlychance to run. TXE IE stays enabled and TXE stays
-         * set, so the CPU looped: enter ISR -> error branch returns -> TXE
-         * asserts again -> enter ISR -> ... -- main loop starved, no bytes.
-         * Adding the write clears the latch so the next entry can take the
-         * TXE branch. (This is a mechanism hypothesis; REIMU_CDC_TXEFIX turns
-         * on the corrected clear and shows it on real hardware.) */
+        /* The original read pair is retained for the fallthrough-only control
+         * image. A separate clear-write experiment (REIMU_CDC_TXEFIX) produced
+         * no pre-arm report at all, so the SDK helper's write semantics are not
+         * a safe assumption for this aggregate error mask. */
+#ifdef REIMU_CDC_TXEFIX
         USART1->STATR = (uint16_t)~(USART_STATR_ORE | USART_STATR_FE |
                                     USART_STATR_NE | USART_STATR_PE);
+#else
+        (void)USART1->STATR;
+#endif
 #ifdef REIMU_CDC_TXE_PROBE
         probe_err_returns++;
 #endif
-#ifndef REIMU_CDC_TXEFIX_FALLTHROUGH
+#ifndef REIMU_CDC_TXE_PROBE_FALLTHROUGH
         return;
 #endif
     }
