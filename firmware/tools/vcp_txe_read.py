@@ -209,6 +209,8 @@ def main():
     ap.add_argument("--baud", type=int, default=115200)
     ap.add_argument("--records", type=int, default=3)
     ap.add_argument("--seconds", type=float, default=5.0)
+    ap.add_argument("--trigger", action="store_true",
+                    help="open the port, then write the firmware's 0x7E TXE trigger")
     args = ap.parse_args()
 
     # Layout check before touching hardware: a stale reader is indistinguishable
@@ -236,6 +238,12 @@ def main():
     buf = bytearray()
     try:
         configure(fd, args.baud)
+        if args.trigger:
+            # The firmware has a host-triggered variant specifically to remove
+            # reset/open timing from this experiment. Send the trigger only
+            # after termios is configured and the port is held open.
+            os.write(fd, bytes((0x7E,)))
+            print("sent TXE trigger 0x7E")
         deadline = time.time() + args.seconds
         while time.time() < deadline:
             import select

@@ -35,6 +35,11 @@
  * connected and draining well before TXE is armed, with margin for a slow open. */
 #define BRIDGE_PROBE_PREARM_PASSES  2000000UL
 
+/* Host-triggered variant: one byte written by the host starts the TXE phase.
+ * It is deliberately outside the normal report payload so the existing reader
+ * remains able to decode every report. */
+#define TXE_TRIGGER_BYTE            0x7EU
+
 extern void VCP_Txe_Probe_Run(void);
 
 /* Implemented in uart_bridge.c, where the ring and the ISR actually live. */

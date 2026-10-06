@@ -109,6 +109,40 @@ void VCP_Txe_Probe_Run(void)
     static uint32_t prearm_passes;
     static uint8_t  armed;
 
+#ifdef REIMU_CDC_TXE_HOST_TRIGGER
+    /* Host-triggered control experiment. The ordinary probe used a timed
+     * pre-arm window, but that still left a race between reset, enumeration and
+     * the host opening ttyACM. Here the host first observes reports with TXEIE
+     * clear, then writes TXE_TRIGGER_BYTE; only that write arms TXE. */
+    if (!armed)
+    {
+        uint8_t trigger;
+
+        if (USB_CDC_RxTake(&trigger, 1U) != 0U &&
+            trigger == TXE_TRIGGER_BYTE)
+        {
+            /* Put one byte in the ring, but let the next main-loop pass arm the
+             * interrupt. This leaves a reportable boundary between "received
+             * trigger" and "TXE enabled". */
+            Bridge_Probe_Push(marker[0]);
+            armed = 1U;
+        }
+
+        if (!armed)
+        {
+            if (++prearm_passes < BRIDGE_PROBE_PASSES)
+            {
+                return;
+            }
+            prearm_passes = 0U;
+            Bridge_Probe_Counters(&isr_count, &drained, &err_returns, &head, &tail);
+            build_report(rep, isr_count, drained, err_returns, head, tail);
+            (void)USB_CDC_PushTx(rep, sizeof(rep));
+            return;
+        }
+    }
+#endif
+
     /* Report BEFORE arming TXE, and keep doing it, so the host sees numbers from
      * a period in which the interrupt was known not to be running.
      *
@@ -134,6 +168,7 @@ void VCP_Txe_Probe_Run(void)
      * long enough that it is still going when the host connects. */
     if (!armed)
     {
+#ifndef REIMU_CDC_TXE_HOST_TRIGGER
         if (++prearm_passes >= BRIDGE_PROBE_PREARM_PASSES)
         {
             armed = 1U;
@@ -147,6 +182,7 @@ void VCP_Txe_Probe_Run(void)
         build_report(rep, isr_count, drained, err_returns, head, tail);
         (void)USB_CDC_PushTx(rep, sizeof(rep));
         return;
+#endif
     }
 
     /* Now arm, and keep the report going. From here on every number in it is
