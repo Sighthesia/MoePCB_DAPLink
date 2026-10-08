@@ -182,7 +182,7 @@ done
 
 - 运行态设备是 **2 接口复合设备**，两条路都通到同一个 `DAP_ExecuteCommand()`：
   接口 0 = HID `0x03`（OUT `0x01` / IN `0x82`，CMSIS-DAP v1）；接口 1 = 厂商类 `0xFF`（OUT `0x03` / IN `0x84`，**CMSIS-DAP v2**，接口名字符串 `"CMSIS-DAP v2"`）。
-  只有 `usb-dap-native-runtime-vcp` 镜像额外带接口 2/3（CDC-ACM，`MoePCB UART`），见 [`firmware/tools/VCP_SERIAL.md`](firmware/tools/VCP_SERIAL.md)。
+  只有 `usb-dap-native-runtime-vcp` 镜像额外带接口 2/3（CDC-ACM，`CirnoMoePCB`），见 [`firmware/tools/VCP_SERIAL.md`](firmware/tools/VCP_SERIAL.md)。
   **主运行镜像不含第三个接口，加它必须用 `-DREIMU_CDC_VCP` 且只能出独立 target。**
 
 - **线格式是裸 DAP 命令/应答，没有 4 字节头。** 加头会主动坏事（pyocd 默认优先选 v2）。
