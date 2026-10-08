@@ -10,24 +10,27 @@ CH32V208WBU6 调试器固件。通过 USB HID 提供 ARM CMSIS-DAP/SWD 探针功
 > **唯一真相源：[`docs/CURRENT_STATE.md`](docs/CURRENT_STATE.md)。**
 > 与它冲突的任何记述都是历史归档或已作废结论。
 
-2026-10-06 实测结论摘要：
+2026-10-08 实测结论摘要（VCP 镜像，`BENCH_LOG.md` 有原始记录）：
 
 | 项 | 结论 |
 |---|---|
-| 本探针读 STM32H750 | ✅ **但只能跑 1 kHz**：DPIDR `0x6BA02477`、`0x5C001000=0x20036450`、M7 r1p1、8 断点 4 监视点 |
-| **SWD 速率上限** | ⚠️ **50 kHz 及以上全部连不上 DP**。50/100/1000 kHz 均 `cannot read IDR`；10 kHz 能过 DP 但 examination 失败；**只有 1 kHz 能完整跑通** |
-| 有效读寄存器路径 | **仅 OpenOCD @ `adapter speed 1` + `mdw`**。pyocd 即使 10 kHz 也卡在 ROM 表枚举，读不了寄存器 |
-| 速率退化是否 VCP 引入 | ❌ **不是**。基线镜像与 VCP 镜像阈值逐档完全一致 |
+| 本探针读 STM32H750 | ✅ DPIDR `0x6BA02477`、`0x5C001000=0x20036450`、M7 r1p1；OpenOCD examination 在 1 kHz 可过但**台面 flaky**（同一天出现过全过/ap2+cpu0 失败/DPIDR 乱码，整块断电恢复；基线同样复现，非 VCP 回归） |
+| **SWD 速率** | pyOCD（正确单位）：1/5/10/50/100/1000kHz 下 DP + 寄存器**全过**。OpenOCD：DP 全档可读，examination 只在低速稳。两工具行为不一致，原因未定位，**按工具分别记录、不合并** |
+| 虚拟串口 VCP | ✅ 透明桥 10/10 轮回环（64B/轮，115200 8N1），115200→9600→115200 切换不断；PA9 波形 115200 解码正常，空闲 3.31V；H1.2=PA9、H1.4=PA10 经 pinmap 实测确认（125Hz/250Hz） |
+| VCP 的 DAP | ✅ 无退化（DPIDR + `0x5C001000` 与基线一致） |
 | OpenOCD 烧录 | ⏳ 2026-10-04 PASS，本轮未复测 |
 | pyOCD 烧录 | ⏳ 2026-10-04 PASS（`-e chip`），本轮未复测 |
-| 示波器通道归属 | **C1 = SWCLK，C2 = SWDIO**（实测；旧文档「CH2=clk」已推翻） |
-| 未解释项 | 1 kHz 阈值**物理原因未定位**；另有历史一次 20/20 全 `No ACK`。**均不得声称根因** |
+| 示波器通道归属 | **C1 = SWCLK，C2 = SWDIO**（实测；旧文档「CH2=clk」已推翻；10-08 在 C3/C4 上复现一致） |
+| 未解释项 | OpenOCD/pyOCD 速率行为不一致；OpenOCD examination 台面 flaky；历史一次 20/20 全 `No ACK`。**均不得声称根因** |
+
+⚠️ **分支状态**：DMA 串口桥（`uart_dma.c`、DMA 自检、line-coding 修复）只在**未合并分支 `vcp-dma-refactor`**（17 commits ahead of cirno）上，
+本分支 `cirno` 的 `uart_bridge.c` 仍是 TXE 中断版。**上面 VCP 硬件验收用的是分支镜像**，
+合 branch 前不要声称 cirno 自带 DMA 桥。分支是否合并由用户定。
 
 ⚠️ **历史文档里的「本探针读不出目标」「openocd 过不了 examination」均已被推翻** ——
-但现在要加一条：**「能读」的前提是 1 kHz**。任何测试命令不带 `-f 1kHz` / `adapter speed 1`，
-就会得到 `Unexpected ACK '5'` 与 `cannot read IDR`，看起来像探针坏了。
-（pyocd 的 `-f` 单位是 Hz，OpenOCD 的 `adapter speed` 单位是 kHz——2026-10-08 之前
-文档里的 pyocd `-f 1` 实际跑的是 1Hz，已修正。）
+但 OpenOCD 仍要加一条：**完整 examination 的前提是 `adapter speed 1`**，高速率会得到
+`cannot read IDR` / examination 失败，看起来像探针坏了。（pyOCD 用 `-f 1kHz` 起步即可，
+高速率另见速率表。2026-10-08 之前文档里的 pyocd `-f 1` 实际跑的是 1Hz，已修正。）
 排障叙事见 [`docs/ARCHIVE/`](docs/ARCHIVE/)，**不可作为当前结论引用**。
 
 ### 文档索引
@@ -57,7 +60,7 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=$TC <target>
 
 常用 target：`usb-dap-native-runtime`（**主运行镜像** = CMSIS-DAP/SWD + WS2812 灯效）、`check`（静态检查）、
 `daplink` / `usb-dap-native` / `usb-hid-probe`（其他诊断镜像）、
-`usb-dap-native-runtime-vcp`（**主运行镜像 + CDC-ACM 虚拟串口**，桥 USART3）、
+`usb-dap-native-runtime-vcp`（**主运行镜像 + CDC-ACM 虚拟串口**，桥 USART1，见「虚拟串口」节），
 `swd-selftest` / `swd-selftest-reimu`（SWD 上电自检，PB13/PB15 与 PA5/PA7 两版）、
 `touch-selftest` / `touch-selftest-baseline`（触摸阈值 / 基线自检）。
 
@@ -84,7 +87,8 @@ SERIAL=$(pyocd list | awk '/wch\.cn/ {for(i=1;i<=NF;i++) if($i=="CMSIS-DAP"){pri
 只读读目标（attach，不 halt）—— ⚠️ **pyocd 必须 `-f 1kHz`（单位 Hz，`-f 1` 是 1Hz，会超时）**：
 
 ```bash
-# ⚠️ 1 kHz 不是保守建议，是唯一能跑通的速率。100 kHz 会报 Unexpected ACK '5'。
+# ⚠️ OpenOCD 只有 1 kHz 能完整跑通；高速率会报 cannot read IDR / examination 失败。
+# （pyOCD 不受此限：-f 1kHz..1000kHz 下 DP + read32 全过，见 CURRENT_STATE 速率表。）
 timeout -k 10 90 pyocd cmd -u $SERIAL -t stm32h750xx -f 1kHz -M attach -c "readdp 0x00"
 # 2026-10-08 已验证：`-f 1kHz` 下 `readdp 0x00` = 0x6ba02477，
 # `read32 0x5C001000` = 0x20036450。旧结论「pyocd 读不了寄存器」是用错单位（1Hz/10Hz）测出来的，已作废。
@@ -102,7 +106,7 @@ timeout -k 5 90 openocd -d4 -s /usr/share/openocd/scripts \
 # 期望：SWD DPIDR 0x6ba02477 / Cortex-M7 r1p1 / 0x5c001000: 20036450
 ```
 
-**速率扫描**（排查 SWD 问题时先跑这个定位阈值）：
+**速率扫描**（OpenOCD，排查 SWD 问题时先跑这个定位阈值）：
 
 ```bash
 for SPEED in 1 5 10 50 100 1000; do
@@ -111,6 +115,16 @@ for SPEED in 1 5 10 50 100 1000; do
     -c "transport select swd" -f target/stm32h7x.cfg -c "adapter speed $SPEED" \
     -c "gdb_port disabled" -c "tcl_port disabled" -c "telnet_port disabled" \
     -c "init" -c "shutdown" 2>&1 | grep -E "DPIDR|examination failed"
+done
+```
+
+**速率扫描**（pyOCD，注意单位 Hz，`-f` 后必须带 `kHz` 后缀）：
+
+```bash
+for SPEED in 1kHz 5kHz 10kHz 50kHz 100kHz 1000kHz; do
+  echo "=== $SPEED ==="
+  timeout -k 10 60 pyocd cmd -u $SERIAL -t stm32h750xx -f $SPEED -M attach \
+    -c "readdp 0x00" -c "read32 0x5C001000" 2>&1 | grep -E 'DP register|5c001000|Error|Timeout' | head -3
 done
 ```
 
@@ -153,7 +167,8 @@ done
 | 6 | R11→PA8 | 12 | GND |
 
 2/4/6/8/10/11 是 GPIO，**别把目标电源接到这些针上**。目标供电用 1（5V）或 3（3V3），共地用 5 或 12。
-`H1_PINMAP.md` 有专门的实测镜像可把针脚号从推断变成实测。
+`h1-pinmap` 镜像（`make h1-pinmap`）已把 2/4 号针实测为 PA9=125Hz / PA10=250Hz；
+烧它之前**先拆 TX-RX 短接**（它把两脚都配成推挽输出，短接会打架）。
 
 ### SWD 引脚
 
@@ -200,6 +215,21 @@ done
 `usb-dap-native-runtime-vcp` 在复合设备上挂 USB CDC-ACM，桥到 **USART1**：
 **H1.2 = PA9 = TX**、**H1.4 = PA10 = RX**，据 `Netlist_CirnoMoePCB_DAPLink_2026-09-27.txt`
 （`'$1N175' ; R6.1 U6.2` / `PA9 ; R6.2 U2.44`；`'$1N176' ; R7.1 U6.4` / `PA10 ; R7.2 U2.45`；R6/R7 均 100Ω）。
+H1.2/H1.4 归属经 `h1-pinmap` 实测确认（PA9=125Hz、PA10=250Hz，短接时呈双频三台阶）。
+
+- ⚠️ **实现分两版**：本分支 `cirno` 的 `uart_bridge.c` 是 TXE/RXNE **中断版**（从未经硬件验证 TX 成功）；
+  已验证的是**未合并分支 `vcp-dma-refactor`** 上的 **DMA 版**（USART1 RX = DMA1 Channel5，TX = 主循环有界 polling，
+  无 `USART1_IRQHandler`）。要复现验收结果，先切分支或合 branch。
+- ✅ 2026-10-08 硬件验收（分支镜像，`BENCH_LOG.md`）：CDC 枚举出 `/dev/ttyACM0`；
+  透明桥 `vcp_loopback.py` **10/10 轮**（64B/轮，115200 8N1）；115200→9600→115200 切换不断；
+  PA9 波形 115200 解码正常、空闲 3.31V；DAP 无退化。**自检镜像的 `DMR` 记录是 COBS 二进制帧，
+  只能用 `vcp_dma_read.py` 解，不能用普通串口终端看。**
+- VCP 回环测试（TX-RX 短接 H1.2–H1.4，保持 CH3 在 H1.2 上可同时看波形）：
+
+```bash
+python3 firmware/tools/vcp_loopback.py --device /dev/ttyACM0 --rounds 10
+python3 firmware/tools/vcp_loopback.py --device /dev/ttyACM0 --rounds 3 --baud 9600
+```
 
 - PA9/PA10 是 USART1 的**默认**复用引脚，**不用开 AFIO 重映射**。
   ⚠️ **不要调 SDK 的 `GPIO_PinRemapConfig()`**：它的 PCFR1 分支有
@@ -213,10 +243,12 @@ done
   配置描述符因此从 64 → 130 字节、2 → 3 个接口 + 1 个 IAD。
 - 改 USB 描述符后必跑 `python3 firmware/tools/check_cfg_desc.py <elf>`；
   改完校验器本身跑 `mutate_cfg_desc.py`，确认它还能抓错。
-- ⚠️ `USART_DeInit()` 是**整外设复位**（RCC 复位脉冲），会连带清掉 `RXNEIE` ——
-  改线序后必须重新使能接收，否则**改一次波特率就永久收不到**。`uart_apply_coding()` 是唯一开接收的地方。
-- 设计与未验证清单见 [`firmware/tools/VCP_SERIAL.md`](firmware/tools/VCP_SERIAL.md)。
-  **枚举 / 字节传输 / PA9 上有无波形 / DAP 是否退化都还没上机测过。**
+- ⚠️ `USART_DeInit()` 是**整外设复位**（RCC 复位脉冲），以下两版都要小心。
+  中断版靠 `RXNEIE` 接收：改线序后必须重使能，否则改一次波特率就永久收不到。
+  DMA 版在重配时先停 DMA、排空积压再重启，字节保留在软件环里（分支已验证切换不断）。
+- 设计细节见 [`firmware/tools/VCP_SERIAL.md`](firmware/tools/VCP_SERIAL.md)。
+  ⚠️ 该文档写于 TXE 中断版时期，文末「USART1 没有移位输出」一节已被 10-08 实测推翻
+  （同引脚配置下 DMA 版发射正常）；读它只取引脚/端点/描述符事实，结论以 `BENCH_LOG.md` 为准。
 
 ---
 

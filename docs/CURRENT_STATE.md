@@ -3,10 +3,10 @@
 > **本文件是当前状态的唯一真相源。** 任何与本文件冲突的记述都是历史归档或已作废结论。
 > 排障历史在 `docs/ARCHIVE/`，**不可作为当前结论引用**。
 
-- 最后更新：2026-10-06
-- 变更原因：**SWD 时钟条件被推翻** —— 100 kHz 已不可用，1 kHz 才能完整 examination + 读寄存器。
-  在基线镜像上取得完整 DAP 验证（`DPIDR 0x6ba02477` / `DBGMCU_IDC 0x20036450` / M7 r1p1），
-  并确认 **VCP 改动与该退化无关**（两镜像阈值逐档一致）。详见 §2、§7.1。
+- 最后更新：2026-10-08
+- 变更原因：**pyocd 速率单位 bug 被发现并修正**（`-f` 单位 Hz，历史 `-f 1` 实跑 1Hz）；
+  正确单位重测后 pyOCD 1–1000kHz 全过；VCP（DMA 分支镜像）硬件验收通过，
+  DAP 无退化。详见 §2、§7.1、`docs/BENCH_LOG.md`。
 
 ---
 
@@ -19,8 +19,8 @@
 | 判决基准探针 | Horco `faed:4873`，serial `88cc9289`（**插拔后会变，用前先 `pyocd list`**） |
 | 示波器 | SIGLENT SDS824X HD，`192.168.10.2:5025`（LAN 裸 SCPI），**10x 探头** |
 | 工具版本 | pyocd `0.45.1`；OpenOCD `0.12.0-01004-g9ea7f3d64-dirty` |
-| SWD 时钟 | ⚠️ **2026-10-06：可用速率 `1 kHz`**（旧记录写 100 kHz，已作废，见 §2.1） |
-| 连接模式 | pyocd `-M attach`；OpenOCD `adapter speed 1` |
+| SWD 时钟 | OpenOCD：DP 全档可读，examination 低速稳、台面 flaky；pyOCD（正确单位）：1–1000kHz 全过（§2.1） |
+| 连接模式 | pyocd `-f 1kHz -M attach`（⚠️ `-f` 单位 Hz）；OpenOCD `adapter speed 1` |
 
 > 一次只能有一块探针的 SWD 线接在 target 上。详见 `docs/PROBES.md`。
 
