@@ -39,19 +39,22 @@
 基线镜像 `cirno_usb_dap_native_runtime.bin` 与 VCP 镜像
 `cirno_usb_dap_native_runtime_vcp.bin` **得到完全相同的阈值**：
 
-| SWD 速率 | OpenOCD | pyOCD |
+| SWD 速率 | OpenOCD | pyOCD（2026-10-08 用正确单位重测，VCP 镜像） |
 |---|---|---|
-| **1 kHz** | ✅ `DPIDR 0x6ba02477`，M7 r1p1，8 断点 4 监视点，**寄存器读得出** | ✅（2026-10-08 补测）`readdp 0x00=0x6ba02477`，`read32 0x5C001000=0x20036450`，命令用 `-f 1kHz` |
-| 5 kHz | ⚠️ DPIDR 读得出，`cpu0` examination 失败 | —（历史 pyOCD 档位因单位 bug 作废，见下） |
-| 10 kHz | ⚠️ DPIDR 读得出，`ap2`/`cpu0` examination 失败 | ⚠️ 作废：当时 `-f 10` 实际是 10Hz，不是 10 kHz |
-| 50 kHz | ❌ `cannot read IDR` | ❌ 作废：当时 `-f 50` 疑似同类单位问题，未用 `-f 50kHz` 复测 |
-| 100 kHz | ❌ `cannot read IDR` | ❌ 作废：同上，未用 `-f 100kHz` 复测 |
-| 1000 kHz | ❌ `cannot read IDR` | — |
+| **1 kHz** | ✅ `DPIDR 0x6ba02477`，M7 r1p1，8 断点 4 监视点，**寄存器读得出** | ✅ `readdp 0x00=0x6ba02477`，`read32 0x5C001000=0x20036450` |
+| 5 kHz | ⚠️ DPIDR 读得出，`cpu0` examination 失败 | ✅ DPIDR + `read32` 均通过 |
+| 10 kHz | ⚠️ DPIDR 读得出，`ap2`/`cpu0` examination 失败 | ✅ DPIDR + `read32` 均通过 |
+| 50 kHz | ❌ `cannot read IDR` | ✅ DPIDR + `read32` 均通过 |
+| 100 kHz | ❌ `cannot read IDR` | ✅ DPIDR + `read32` 均通过 |
+| 1000 kHz | ❌ `cannot read IDR` | ✅ DPIDR + `read32` 均通过 |
 
 > ⚠️ 2026-10-08 更正：pyocd `-f` 的单位是 **Hz**（`--help` 确认），历史测试带的
 > `-f 1` / `-f 10` 实际跑的是 1Hz / 10Hz（示波器实测 SWCLK 1.11Hz），读不出是必然，
 > 与探针无关。OpenOCD `adapter speed` 单位是 kHz 那列不受影响。
-> pyOCD 高速率档位需用 `-f 50kHz` / `-f 100kHz` 重测后才能下结论，目前记作废不记失败。
+>
+> ⚠️ 未解释项（不得声称根因）：同一探针、同一目标，pyOCD 在 50–1000kHz 下 DP/寄存器
+> 全过，而 OpenOCD 在 50kHz 及以上连 DP 都过不了。两侧行为不一致的原因未定位；
+> 在定位前，速率结论必须按工具分别记录，不合并。
 
 **干净阈值在 10–50 kHz 之间；全功能（examination + 寄存器读）只在 1 kHz 成立。**
 
