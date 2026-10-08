@@ -20,24 +20,6 @@
 #include "ch32v20x.h"
 #include "usb_cdc_acm.h"
 #include "uart_bridge.h"
-#ifdef REIMU_CDC_DIAG
-#include "vcp_diag.h"
-#endif
-#ifdef REIMU_CDC_PUSH_TEST
-#include "vcp_push_test.h"
-#endif
-#ifdef REIMU_CDC_TXE_PROBE
-#include "vcp_txe_probe.h"
-
-/* Counters for dap/vcp_txe_probe.c. Plain uint32_t, written only from the ISR and
- * read only from the main loop. That is a deliberate exception to the
- * single-producer rule the rings follow: these are diagnostics, and a torn read
- * costs one odd number in a report rather than a corrupted byte stream. The ring
- * itself keeps the strict discipline. */
-static volatile uint32_t probe_isr_count;
-static volatile uint32_t probe_drained;
-static volatile uint32_t probe_err_returns;
-#endif
 #include <string.h>
 
 #define BARRIER()  __asm volatile ("" ::: "memory")
@@ -153,7 +135,7 @@ void UART_Bridge_Init(void)
      * DC-coupled scope, which is indistinguishable from a transmitter that is
      * enabled but stuck. (An earlier version of this comment claimed 0x8 was
      * the resulting nibble; GPIO_Init() actually ORs the speed enum into MODE
-     * and writes 0x0B. See dap/vcp_diag.c.) */
+     * and writes 0x0B.) */
     gpio.GPIO_Pin   = GPIO_Pin_9;
     gpio.GPIO_Mode  = GPIO_Mode_AF_PP;
     gpio.GPIO_Speed = GPIO_Speed_50MHz;
@@ -179,40 +161,19 @@ void USART1_IRQHandler(void)
 
     stat = USART1->STATR;
 
-#ifdef REIMU_CDC_TXE_PROBE
-    probe_isr_count++;
-#endif
-
     /* ORE/FE/NE/PE latch in STAT and clear on a DAT read followed by a STAT
      * read. This has to precede the RXNE branch: leaving an error latched
      * keeps the interrupt asserted and RXNE would never be serviced again.
      *
      * Note this returns without touching TXE. With PA9 soldered to PA10 the
      * probe hears itself, so a framing/overrun/noise error is the steady state
-     * rather than an exception -- and each of these returns is a TX ring byte
-     * that will not be handed to DATAR on this pass. Whether that is what is
-     * actually starving the ring is exactly what REIMU_CDC_TXE_PROBE measures;
-     * until it does, this comment records a mechanism and not a verdict. */
+     * rather than an exception. */
     if ((stat & (USART_STATR_ORE | USART_STATR_FE | USART_STATR_NE | USART_STATR_PE)) != 0U)
     {
         (void)USART1->DATAR;
 
-        /* The original read pair is retained for the fallthrough-only control
-         * image. A separate clear-write experiment (REIMU_CDC_TXEFIX) produced
-         * no pre-arm report at all, so the SDK helper's write semantics are not
-         * a safe assumption for this aggregate error mask. */
-#ifdef REIMU_CDC_TXEFIX
-        USART1->STATR = (uint16_t)~(USART_STATR_ORE | USART_STATR_FE |
-                                    USART_STATR_NE | USART_STATR_PE);
-#else
         (void)USART1->STATR;
-#endif
-#ifdef REIMU_CDC_TXE_PROBE
-        probe_err_returns++;
-#endif
-#ifndef REIMU_CDC_TXE_PROBE_FALLTHROUGH
         return;
-#endif
     }
 
     if ((stat & USART_STATR_RXNE) != 0U)
@@ -243,9 +204,6 @@ void USART1_IRQHandler(void)
             USART1->DATAR = tx_ring[tail];
             BARRIER();
             tx_tail = (uint16_t)((tail + 1U) & BRIDGE_RING_MASK);
-#ifdef REIMU_CDC_TXE_PROBE
-            probe_drained++;
-#endif
         }
         else
         {
@@ -253,31 +211,6 @@ void USART1_IRQHandler(void)
         }
     }
 }
-
-#ifdef REIMU_CDC_TXE_PROBE
-void Bridge_Probe_Counters(uint32_t *isr_count, uint32_t *drained,
-                          uint32_t *err_returns, uint16_t *head, uint16_t *tail)
-{
-    *isr_count   = probe_isr_count;
-    *drained     = probe_drained;
-    *err_returns = probe_err_returns;
-    *head        = tx_head;
-    *tail        = tx_tail;
-}
-
-void Bridge_Probe_Push(uint8_t byte)
-{
-    uint16_t head = tx_head;
-
-    if ((uint16_t)(BRIDGE_RING_SIZE - 1U
-                   - ((head - tx_tail) & BRIDGE_RING_MASK)) != 0U)
-    {
-        tx_ring[head] = byte;
-        BARRIER();
-        tx_head = (uint16_t)((head + 1U) & BRIDGE_RING_MASK);
-    }
-}
-#endif
 
 /* ---- main loop ---------------------------------------------------------- */
 
@@ -390,85 +323,6 @@ void UART_Bridge_Service(void)
 {
     CDC_LINE_CODING want;
 
-#if defined(REIMU_CDC_DIAG)
-    /* The self-report image touches neither the rings nor the UART: it only reads
-     * registers and briefly drives PA9 as a GPIO to see whether PA10 follows. */
-    VCP_Diag_Run();
-    return;
-#elif defined(REIMU_CDC_PUSH_TEST)
-    /* Pushes on a timer instead of in answer to a host write. Everything else --
-     * the ring, the endpoint, USB_CDC_Service() -- is the ordinary path, so this
-     * image is the one variable that separates "pushing works" from "echoing
-     * works". */
-    VCP_Push_Test_Run();
-    return;
-#elif defined(REIMU_CDC_TXE_PROBE)
-    /* Keeps the TX ring fed and reports whether the interrupt is draining it.
-     * Needs nothing attached to PA9: every number is firmware's own count. */
-    VCP_Txe_Probe_Run();
-    return;
-#elif defined(REIMU_CDC_BYPASS_UART) || defined(REIMU_CDC_UART_SELFTEST)
-    /* Both bisection images share one rule: whatever reaches the host came out
-     * of the USART1 pin pair, never out of the host's own write. That is what
-     * makes them worth running -- the CDC side has already been shown to work,
-     * so anything the host sees came through PA9 and PA10 and the wire. */
-#if defined(REIMU_CDC_UART_SELFTEST)
-    /* Transmit a repeating marker and forward every received byte. This needs no
-     * oscilloscope: if the pin pair carries anything at all, the marker comes
-     * back out of the host's read. Silence then means USART1 or the wire, and
-     * the two are still not separated -- but the port is known to work, so the
-     * search has collapsed to three things. */
-    static const uint8_t marker[16] = {
-        0xA5, 0x5A, 0xC3, 0x3C, 0x69, 0x96, 0x5A, 0xA5,
-        0xC3, 0x3C, 0x69, 0x96, 0xA5, 0x5A, 0xC3, 0x3C,
-    };
-    static uint16_t phase;
-    uint16_t room;
-
-    for (;;)
-    {
-        room = (uint16_t)(BRIDGE_RING_SIZE - 1U
-                          - ((tx_head - tx_tail) & BRIDGE_RING_MASK));
-        if (room == 0U)
-        {
-            break;
-        }
-        tx_ring[tx_head] = marker[phase];
-        phase = (uint16_t)((phase + 1U) & 0x0FU);
-        BARRIER();
-        tx_head = (uint16_t)((tx_head + 1U) & BRIDGE_RING_MASK);
-    }
-    if ((USART1->CTLR1 & USART_CTLR1_TXEIE) == 0U)
-    {
-        USART_ITConfig(USART1, USART_IT_TXE, ENABLE);
-    }
-    bridge_pump_to_host();
-    return;
-#else
-    /* Bisection image only -- never in the shipping vcp target.
-     *
-     * This is the half of the bridge that has nothing to do with the MCU's UART
-     * pins: it takes what the host wrote and hands it straight back, without ever
-     * touching USART1. A pass proves the whole CDC side -- SET_LINE_CODING, EP5
-     * OUT, the class-layer RX ring, EP6 IN, the TX ring, the host's read -- and
-     * therefore localises any silence to the USART1 half: the peripheral, the
-     * GPIO configuration, the pin mux, or the wiring.
-     *
-     * A fail points the other way, at the CDC layer, and makes the UART
-     * irrelevant. Either way one flash splits a nine-stage path in half.
-     *
-     * Same rationale as the usb-dap-debug-* bisection images, and the same
-     * caution: the result says nothing about the other half. */
-    static uint8_t  bypass[64];
-    uint16_t        got;
-    uint16_t        sent;
-
-    got = USB_CDC_RxTake(bypass, sizeof(bypass));
-    sent = USB_CDC_PushTx(bypass, got);
-    (void)sent;
-    return;
-#endif /* REIMU_CDC_UART_SELFTEST */
-#else
     /* A coding change re-initialises the USART, which truncates whatever frame
      * is in the shift register. So it is only applied in a gap in the outgoing
      * stream -- and for the same reason the change is not *taken* until it can
@@ -486,7 +340,6 @@ void UART_Bridge_Service(void)
 
     bridge_pump_to_target();
     bridge_pump_to_host();
-#endif
 }
 
 uint32_t UART_Bridge_GetRxOverrun(void)
