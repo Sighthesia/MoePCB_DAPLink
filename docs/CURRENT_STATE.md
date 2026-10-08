@@ -31,7 +31,7 @@
 > ⚠️ **2026-10-06 实测推翻了上表的时钟条件。**
 > **100 kHz 现在读不出 DP，必须降到 1 kHz。** 下面 2026-10-04 那一版的 PASS 数字
 > 本身仍成立，但它们**只在低速下可复现**。任何「pyocd/OpenOCD 可用」的引用都必须带
-> `-f 1` / `adapter speed 1`，否则会得到 `Unexpected ACK '5'` 与 `cannot read IDR`，
+> `-f 1kHz` / `adapter speed 1`（pyocd 单位 Hz，OpenOCD 单位 kHz），否则会得到 `Unexpected ACK '5'` 与 `cannot read IDR`，
 > 看起来像探针坏了。
 
 ### 2.1 速率判决（2026-10-06 实测，两镜像一致）
@@ -41,12 +41,17 @@
 
 | SWD 速率 | OpenOCD | pyOCD |
 |---|---|---|
-| **1 kHz** | ✅ `DPIDR 0x6ba02477`，M7 r1p1，8 断点 4 监视点，**寄存器读得出** | — |
-| 5 kHz | ⚠️ DPIDR 读得出，`cpu0` examination 失败 | — |
-| 10 kHz | ⚠️ DPIDR 读得出，`ap2`/`cpu0` examination 失败 | ⚠️ 过 DP（2 次 `cidr=0x0`）后 ROM 表枚举失败 |
-| 50 kHz | ❌ `cannot read IDR` | ❌ `Unexpected ACK '5'` |
-| 100 kHz | ❌ `cannot read IDR` | ❌ `Unexpected ACK '5'` |
+| **1 kHz** | ✅ `DPIDR 0x6ba02477`，M7 r1p1，8 断点 4 监视点，**寄存器读得出** | ✅（2026-10-08 补测）`readdp 0x00=0x6ba02477`，`read32 0x5C001000=0x20036450`，命令用 `-f 1kHz` |
+| 5 kHz | ⚠️ DPIDR 读得出，`cpu0` examination 失败 | —（历史 pyOCD 档位因单位 bug 作废，见下） |
+| 10 kHz | ⚠️ DPIDR 读得出，`ap2`/`cpu0` examination 失败 | ⚠️ 作废：当时 `-f 10` 实际是 10Hz，不是 10 kHz |
+| 50 kHz | ❌ `cannot read IDR` | ❌ 作废：当时 `-f 50` 疑似同类单位问题，未用 `-f 50kHz` 复测 |
+| 100 kHz | ❌ `cannot read IDR` | ❌ 作废：同上，未用 `-f 100kHz` 复测 |
 | 1000 kHz | ❌ `cannot read IDR` | — |
+
+> ⚠️ 2026-10-08 更正：pyocd `-f` 的单位是 **Hz**（`--help` 确认），历史测试带的
+> `-f 1` / `-f 10` 实际跑的是 1Hz / 10Hz（示波器实测 SWCLK 1.11Hz），读不出是必然，
+> 与探针无关。OpenOCD `adapter speed` 单位是 kHz 那列不受影响。
+> pyOCD 高速率档位需用 `-f 50kHz` / `-f 100kHz` 重测后才能下结论，目前记作废不记失败。
 
 **干净阈值在 10–50 kHz 之间；全功能（examination + 寄存器读）只在 1 kHz 成立。**
 
@@ -58,12 +63,13 @@
 | 读 `DBGMCU_IDC(0x5C001000)` | **PASS** | `0x20036450`，DEV_ID `0x450`，与文档旧值一致 |
 | 读 CPUID | **PASS** | `0x411fc271` = Cortex-M7 r1p1 |
 | OpenOCD `init` + target examination | **PASS** | `Cortex-M7 r1p1 processor detected`，8 断点 4 监视点 |
-| pyOCD 读 DPIDR | ⚠️ **仅 1 kHz 以上失败** | 10 kHz 下过 DP 但 ROM 表枚举必失败，**不能用于读寄存器** |
+| pyOCD 读 DPIDR / 寄存器 | ✅ 1kHz 下通过（2026-10-08） | `readdp 0x00=0x6ba02477`，`read32 0x5C001000=0x20036450`；历史「不能用于读寄存器」是用错单位测出来的，已作废 |
 | OpenOCD `program` + `verify` + `reset` | ⏳ 未复测（2026-10-04 PASS） | 本轮未重跑 |
 | pyOCD 烧录 | ⏳ 未复测（2026-10-04 PASS） | 本轮未重跑 |
 
-`0x5C001000` 只有 OpenOCD 读成功过（pyocd 卡在 ROM 表枚举，绕不过去）。
-**已知的 register-read 有效路径只有 OpenOCD @ 1 kHz + `mdw`。**
+`0x5C001000` OpenOCD 与 pyOCD 在 1 kHz 下都能读出（2026-10-08：pyocd `-f 1kHz` 下 `read32` = `0x20036450`）。
+旧结论「只有 OpenOCD 读成功过」是用错 pyocd 速率单位（1Hz/10Hz）测出来的，已作废。
+**全功能（examination + 寄存器读）只在 1 kHz 成立。**
 
 ### 2.3 速率退化的成因：**未定**
 

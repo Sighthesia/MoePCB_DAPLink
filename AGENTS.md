@@ -24,8 +24,10 @@ CH32V208WBU6 调试器固件。通过 USB HID 提供 ARM CMSIS-DAP/SWD 探针功
 | 未解释项 | 1 kHz 阈值**物理原因未定位**；另有历史一次 20/20 全 `No ACK`。**均不得声称根因** |
 
 ⚠️ **历史文档里的「本探针读不出目标」「openocd 过不了 examination」均已被推翻** ——
-但现在要加一条：**「能读」的前提是 1 kHz**。任何测试命令不带 `-f 1` / `adapter speed 1`，
+但现在要加一条：**「能读」的前提是 1 kHz**。任何测试命令不带 `-f 1kHz` / `adapter speed 1`，
 就会得到 `Unexpected ACK '5'` 与 `cannot read IDR`，看起来像探针坏了。
+（pyocd 的 `-f` 单位是 Hz，OpenOCD 的 `adapter speed` 单位是 kHz——2026-10-08 之前
+文档里的 pyocd `-f 1` 实际跑的是 1Hz，已修正。）
 排障叙事见 [`docs/ARCHIVE/`](docs/ARCHIVE/)，**不可作为当前结论引用**。
 
 ### 文档索引
@@ -79,13 +81,14 @@ pyocd list
 SERIAL=$(pyocd list | awk '/wch\.cn/ {for(i=1;i<=NF;i++) if($i=="CMSIS-DAP"){print $(i+1); exit}}')
 ```
 
-只读读目标（attach，不 halt）—— ⚠️ **必须 `-f 1`**：
+只读读目标（attach，不 halt）—— ⚠️ **pyocd 必须 `-f 1kHz`（单位 Hz，`-f 1` 是 1Hz，会超时）**：
 
 ```bash
 # ⚠️ 1 kHz 不是保守建议，是唯一能跑通的速率。100 kHz 会报 Unexpected ACK '5'。
-timeout -k 10 90 pyocd cmd -u $SERIAL -t stm32h750xx -f 1 -M attach -c "readdp 0x00"
-# 注意：pyocd 在任何速率下都卡在 ROM 表枚举，读不了 0x5C001000。
-# 要读那个寄存器只能用下面的 OpenOCD 命令。
+timeout -k 10 90 pyocd cmd -u $SERIAL -t stm32h750xx -f 1kHz -M attach -c "readdp 0x00"
+# 2026-10-08 已验证：`-f 1kHz` 下 `readdp 0x00` = 0x6ba02477，
+# `read32 0x5C001000` = 0x20036450。旧结论「pyocd 读不了寄存器」是用错单位（1Hz/10Hz）测出来的，已作废。
+# 要读那个寄存器也可以用下面的 OpenOCD 命令。
 ```
 
 OpenOCD `init` / examination / 寄存器读 —— ⚠️ **必须 `adapter speed 1`**：
