@@ -49,3 +49,11 @@
 - 整块断电后重测：DPIDR 通过，cpu0 examination 通过（M7 r1p1），`0x5C001000=0x20036450`；
   附带一条非致命 `mem_ap_read: Failed to read memory at 0xe0001fbc`（FPB 地址，不影响后续 `mdw`）。
 - 结论：台面 flaky，按「目标状态依赖」记录，不追根因。VCP 验收有效。
+
+## 2026-10-08 USB 改名验证（分支镜像，rename + iSerial=0）
+
+- 产品名/串口名 `MoePCB UART`→`CirnoMoePCB`（11 字符，bLength 不变），`iSerialNumber=0`。
+- `lsusb`: `1a86:8019 QinHeng Electronics CirnoMoePCB`；`iSerial 0`；`/dev/ttyACM0` 正常枚举。
+- pyocd list 照常识别（UID 变为端口推导值，每次现取）；`readdp=0x6ba02477`，`read32 0x5C001000=0x20036450`。
+- OpenOCD：`adapter serial 0123456789` 已失效（找不到设备），改 `cmsis_dap_vid_pid 0x1a86 0x8019` 后 DPIDR 通过。
+- VCP 回环 2/2 通过，改名无回归。中间 No ACK 插曲经断电恢复，系目标状态问题。

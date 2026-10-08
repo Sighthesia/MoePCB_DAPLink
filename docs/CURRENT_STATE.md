@@ -15,7 +15,7 @@
 | 项 | 值 |
 |---|---|
 | 目标 | STM32H750VBT6（`DBGMCU_IDC` DEV_ID `0x450`） |
-| 本探针 | `1a86:8019`，serial `0123456789`（固定），接在 target 上 |
+| 本探针 | `1a86:8019`，产品名 `CirnoMoePCB`，**无序列号**（iSerial=0，2026-10-08 起），接在 target 上 |
 | 判决基准探针 | Horco `faed:4873`，serial `88cc9289`（**插拔后会变，用前先 `pyocd list`**） |
 | 示波器 | SIGLENT SDS824X HD，`192.168.10.2:5025`（LAN 裸 SCPI），**10x 探头** |
 | 工具版本 | pyocd `0.45.1`；OpenOCD `0.12.0-01004-g9ea7f3d64-dirty` |
@@ -97,7 +97,8 @@
 | pyOCD 烧录（默认） | 仅校验 | `identical 82944 bytes (81 pages)`，擦除/编程均为 0 |
 | pyOCD 烧录（`-e chip`） | PASS | `Erased chip, programmed 82944 bytes (81 pages)` |
 
-OpenOCD 全程 `serial=0123456789`，未误选 Horco。
+OpenOCD 选探针用 `cmsis_dap_vid_pid 0x1a86 0x8019`（无序列号后 `adapter serial` 已失效），未误选 Horco。
+pyOCD 的 UID 无序列号后由端口推导，换口就变，每次 `pyocd list` 现取。
 
 ### 判定边界（重要）
 
@@ -112,7 +113,7 @@ OpenOCD 全程 `serial=0123456789`，未误选 Horco。
 
 | 探针 | VID:PID | Serial | pyocD | OpenOCD | 备注 |
 |---|---|---|---|---|---|
-| **本仓库 ReimuMoePCB** | `1a86:8019` | `0123456789`（固定） | ✅ | ✅ | 当前测试对象 |
+| **本仓库 ReimuMoePCB** | `1a86:8019` | 无（iSerial=0） | ✅ | ✅（vid_pid 选中） | 当前测试对象 |
 | Horco（新，判决基准） | `faed:4873` | **每次插拔都变** | ✅ | ✅ | 本轮 `88cc9289`，20/20 |
 | Horco（旧） | `faed:4870` | `700414658431` | ❌ | ❌ | 被 Windows 虚拟机 USB 直通占用，主机侧 claim 不上 |
 | XRDAP | `0d28:2040` | — | ❌ | ✅ | 历史参考探针；pyocd 不驱动它 |

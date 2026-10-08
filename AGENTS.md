@@ -81,7 +81,8 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=$TC <target>
 ```bash
 ps -eo pid,comm,args | grep -Ei "openocd|pyocd" | grep -v grep   # 必须为空
 pyocd list
-SERIAL=$(pyocd list | awk '/wch\.cn/ {for(i=1;i<=NF;i++) if($i=="CMSIS-DAP"){print $(i+1); exit}}')
+SERIAL=$(pyocd list | awk '/wch\.cn/ {for(i=1;i<=NF;i++) if($i=="CirnoMoePCB"){print $(i+1); exit}}')
+# UID 无序列号后由端口推导，换口就变，每次现取；单探针可省略 -u
 ```
 
 只读读目标（attach，不 halt）—— ⚠️ **pyocd 必须 `-f 1kHz`（单位 Hz，`-f 1` 是 1Hz，会超时）**：
@@ -99,7 +100,7 @@ OpenOCD `init` / examination / 寄存器读 —— ⚠️ **必须 `adapter spee
 
 ```bash
 timeout -k 5 90 openocd -d4 -s /usr/share/openocd/scripts \
-  -f interface/cmsis-dap.cfg -c "adapter serial 0123456789" \
+  -f interface/cmsis-dap.cfg -c "cmsis_dap_vid_pid 0x1a86 0x8019" \
   -c "transport select swd" -f target/stm32h7x.cfg -c "adapter speed 1" \
   -c "gdb_port disabled" -c "tcl_port disabled" -c "telnet_port disabled" \
   -c "init" -c "mdw 0x5C001000" -c "shutdown"
@@ -111,7 +112,7 @@ timeout -k 5 90 openocd -d4 -s /usr/share/openocd/scripts \
 ```bash
 for SPEED in 1 5 10 50 100 1000; do
   timeout -k 5 45 openocd -s /usr/share/openocd/scripts \
-    -f interface/cmsis-dap.cfg -c "adapter serial 0123456789" \
+    -f interface/cmsis-dap.cfg -c "cmsis_dap_vid_pid 0x1a86 0x8019" \
     -c "transport select swd" -f target/stm32h7x.cfg -c "adapter speed $SPEED" \
     -c "gdb_port disabled" -c "tcl_port disabled" -c "telnet_port disabled" \
     -c "init" -c "shutdown" 2>&1 | grep -E "DPIDR|examination failed"
