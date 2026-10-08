@@ -41,3 +41,11 @@
 - `pyocd cmd -M attach` 全档通过：1/5/10/50/100/1000kHz 下 `readdp 0x00=0x6ba02477`，
   `read32 0x5C001000=0x20036450`，共 12 次读全部一次通过。
 - 未解释：同台面 OpenOCD 50kHz+ 连 DP 都过不了，pyOCD 1000kHz 全过。原因未定位，不合并结论。
+
+## 2026-10-08 OpenOCD examination flaky 备注（VCP 镜像）
+
+- 现象：同一条 1kHz 全命令，一天内出现过 examination 全过 / ap2+cpu0 失败 / DPIDR 乱码三种结果；基线镜像同样复现过失败，排除 VCP 回归。
+- pyOCD（`-f 1kHz`，DP+`read32`）全程稳定 12/12+，证明探针驱动与目标 AP 无恙；失败只出现在 OpenOCD examination 序列。
+- 整块断电后重测：DPIDR 通过，cpu0 examination 通过（M7 r1p1），`0x5C001000=0x20036450`；
+  附带一条非致命 `mem_ap_read: Failed to read memory at 0xe0001fbc`（FPB 地址，不影响后续 `mdw`）。
+- 结论：台面 flaky，按「目标状态依赖」记录，不追根因。VCP 验收有效。
