@@ -221,6 +221,10 @@ H1.2/H1.4 归属经 `h1-pinmap` 实测确认（PA9=125Hz、PA10=250Hz，短接�
 - ⚠️ **实现分两版**：本分支 `cirno` 的 `uart_bridge.c` 是 TXE/RXNE **中断版**（从未经硬件验证 TX 成功）；
   已验证的是**未合并分支 `vcp-dma-refactor`** 上的 **DMA 版**（USART1 RX = DMA1 Channel5，TX = 主循环有界 polling，
   无 `USART1_IRQHandler`）。要复现验收结果，先切分支或合 branch。
+- ✅ 2026-10-09 STCISP 烧录验收（分支镜像，AI8051U，Windows）：冷启动握手→下载一把过。
+  修了三个叠加 bug：纯波特率切换改在线重写 BRR（在途字节不断）、SERIAL_STATE 的 RTS
+  从 OverRun 位搬到 DSR、SET_LINE_CODING 的 OUT 数据阶段后补 arm EP0 状态包
+ （真切波特率 5.3s→3ms）。详见分支 `BENCH_LOG.md`（2026-10-09 两节）。
 - ✅ 2026-10-08 硬件验收（分支镜像，`BENCH_LOG.md`）：CDC 枚举出 `/dev/ttyACM0`；
   透明桥 `vcp_loopback.py` **10/10 轮**（64B/轮，115200 8N1）；115200→9600→115200 切换不断；
   PA9 波形 115200 解码正常、空闲 3.31V；DAP 无退化。**自检镜像的 `DMR` 记录是 COBS 二进制帧，
@@ -246,7 +250,8 @@ python3 firmware/tools/vcp_loopback.py --device /dev/ttyACM0 --rounds 3 --baud 9
   改完校验器本身跑 `mutate_cfg_desc.py`，确认它还能抓错。
 - ⚠️ `USART_DeInit()` 是**整外设复位**（RCC 复位脉冲），以下两版都要小心。
   中断版靠 `RXNEIE` 接收：改线序后必须重使能，否则改一次波特率就永久收不到。
-  DMA 版在重配时先停 DMA、排空积压再重启，字节保留在软件环里（分支已验证切换不断）。
+  DMA 版纯波特率切换已不再经过它（在线重写 BRR，2026-10-09），只有帧格式变化
+  才走停 DMA→DeInit→重配→重启；门控仍要求先排空 DMA 积压、发完 TX 并见 TC。
 - 设计细节见 [`firmware/tools/VCP_SERIAL.md`](firmware/tools/VCP_SERIAL.md)。
   ⚠️ 该文档写于 TXE 中断版时期，文末「USART1 没有移位输出」一节已被 10-08 实测推翻
   （同引脚配置下 DMA 版发射正常）；读它只取引脚/端点/描述符事实，结论以 `BENCH_LOG.md` 为准。
