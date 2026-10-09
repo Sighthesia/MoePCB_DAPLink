@@ -188,7 +188,7 @@ done
 
 - **线格式是裸 DAP 命令/应答，没有 4 字节头。** 加头会主动坏事（pyocd 默认优先选 v2）。
 - **一次 USB 包 = 一条 DAP 命令。** 主机先问 `DAP_Info(0x04)` 拿包长然后绝不超。
-- 描述符改动全部在 `#ifdef REIMU_DAP_V2` 里，只由 runtime 镜像打开；其余 target 的描述符逐字节不变。Windows 上 v2 接口需绑 WinUSB（Zadig 或厂商 INF），本仓库未提供 INF。
+- 描述符改动全部在 `#ifdef REIMU_DAP_V2` 里，只由 runtime 镜像打开；其余 target 的描述符逐字节不变。Windows 上 v2 接口（MI_01，`CMSIS-DAP v2`）报代码 28 是预期行为，需用 Zadig 绑 WinUSB（只绑这一个接口，别碰 CDC 串口；本仓库未提供 INF）。CDC 虚拟串口（MI_02/03）走系统 `usbser.sys` 自动认出，显示为`端口(COM和LPT)`下的 COM 口；若刚插上没出现，等驱动装完或重插一次（2026-10-09 实测：v2 报 28 同时串口正常出现）。
 - Linux 上 hidraw 写入必须是 **65 字节** `[0x00, 64-byte DAP packet]`，不要直接写 64 字节；首次访问若无权限运行 `sudo firmware/tools/enable_dap_access.sh`。
 - **不要并发运行多个 hidraw 客户端**，响应会互相错位。USB 重插后等 hidraw 节点重建再测。
 - **一次只能接一块探针**的 SWD 线，两块并联会给出假 `0b111` 且不报错。见 [`docs/PROBES.md`](docs/PROBES.md)。
