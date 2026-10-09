@@ -28,9 +28,11 @@ void Touch_Input_Calibrate(void);
 /* Sample every pad once: reads all three, updates raw / delta / active /
  * pressed, and returns. Deliberately does NOT pace itself and does NOT touch
  * any LED, so the touch-selftest image can call it from its own loop and read
- * the numbers without dragging the animation module in behind it.
+ * the numbers without dragging the animation module in behind it. Includes
+ * the idle baseline tracking and stuck re-anchor, so long selftest sessions
+ * drift the same way the runtime does.
  *
- * Blocking, as every ADC conversion is: about 0.2 ms for all three pads. */
+ * Blocking, as every ADC conversion is: about 1.1 ms for all three pads. */
 void Touch_Input_Poll(void);
 
 /* Touch_Input_Poll() on a 20 ms clock, followed by the three LED actions.

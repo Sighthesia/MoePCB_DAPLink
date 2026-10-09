@@ -31,9 +31,10 @@
  * Timing comes from LED_Animation_Millis() rather than a second timer, because
  * STK_CTLR's STRE bit has to stay exactly as the animation module set it (see
  * the pitfall list in .agents/skills/moepcb-led-patterns/references/
- * cirno-porting.md). The service period also happens to be the debounce: a pad
- * has to read untouched for one whole period before it counts as released, so
- * noise straddling the threshold cannot machine-gun the pattern selector.
+ * cirno-porting.md). The service period plus the two-confirm debounce means a
+ * pad has to read firmly touched across two periods before it counts as
+ * pressed, so noise straddling the threshold cannot machine-gun the pattern
+ * selector.
  *
  * References:
  *   ADCTouch, martin2250, public domain
@@ -96,8 +97,10 @@ static const Touch_Pad touch_pads[TOUCH_PAD_COUNT] = {
 /* Samples per reading. This only averages noise, it does not set the scale:
  * the library's own docstring says the value does not change with the sample
  * count. The reference uses 500 for the power-up baseline and 20 at runtime,
- * and so does this. Runtime cost here is 3 pads x 20 samples x 2 conversions
- * x ~1.7 us = ~0.2 ms per 20 ms period, about 1% of the loop. */
+ * and so does this. Runtime cost here is 3 pads x 20 samples x (2 conversions
+ * x ~1.7 us + ~15 us fixed charge delay) = ~1.1 ms per 20 ms period, about
+ * 6% of the loop. The charge delay dominates on purpose: it is what makes
+ * the gain independent of interrupt load. */
 #define TOUCH_CALIBRATION_SAMPLES 500U
 #define TOUCH_RUNTIME_SAMPLES     20U
 
@@ -112,15 +115,55 @@ static const Touch_Pad touch_pads[TOUCH_PAD_COUNT] = {
  * whether the probe is on a desk or in a hand, and the reference itself needs
  * a different calibration per board. Touch_Input_Baseline() /
  * Touch_Input_Raw() / Touch_Input_Delta() exist to read the real numbers off
- * this board and re-derive it. */
+ * this board and re-derive it.
+ *
+ * TOUCH_THRESHOLD is the default for all three pads; pass
+ * -DTOUCH_THRESHOLD_SKIRT= / _CHEST= / _HEAD= to fit a pad whose foil
+ * answers weaker or hotter than the other two. */
+#ifndef TOUCH_THRESHOLD
 #define TOUCH_THRESHOLD 200
+#endif
+#ifndef TOUCH_THRESHOLD_SKIRT
+#define TOUCH_THRESHOLD_SKIRT TOUCH_THRESHOLD
+#endif
+#ifndef TOUCH_THRESHOLD_CHEST
+#define TOUCH_THRESHOLD_CHEST TOUCH_THRESHOLD
+#endif
+#ifndef TOUCH_THRESHOLD_HEAD
+#define TOUCH_THRESHOLD_HEAD TOUCH_THRESHOLD
+#endif
 
-/* Release below three quarters of the threshold. The reference has no
- * hysteresis at all, which on a noisy threshold makes a held touch flicker
+/* Release below three quarters of each pad's own threshold. The reference has
+ * no hysteresis at all, which on a noisy threshold makes a held touch flicker
  * across it and cycle the pattern several times per second. One quarter of a
  * step of margin is enough to stop that and is small enough that a real touch
- * still registers. */
-#define TOUCH_RELEASE ((TOUCH_THRESHOLD * 3U) / 4U)
+ * still registers. Compiled into touch_release[] in Touch_Input_Init(). */
+#define TOUCH_HYSTERESIS_NUM 3U
+#define TOUCH_HYSTERESIS_DEN 4U
+
+/* Debounce: consecutive confirming polls needed to flip a pad. One 20 ms
+ * period alone cannot tell finger bounce or threshold noise from a second
+ * tap, which is what used to machine-gun the pattern selector and the
+ * brightness stepper. Two periods cost 40 ms of press latency, invisible
+ * next to a human finger. */
+#define TOUCH_MAKE_CONFIRM  2U
+#define TOUCH_BREAK_CONFIRM 2U
+
+/* Baseline tracking deadband: while a pad reads inside +/- this of its
+ * baseline it counts as untouched and the baseline creeps 1 LSB per poll
+ * toward the reading. A real touch lands hundreds of counts in one poll, so
+ * 1 LSB per 20 ms can never chase a finger -- it only follows temperature,
+ * supply and humidity drift that would otherwise walk the delta out of the
+ * threshold window over minutes. Must stay well under the release point. */
+#define TOUCH_TRACK_DEADBAND 50
+
+/* Stuck-active re-anchor: polls a pad may read continuously active before its
+ * reading is taken as the new untouched level. 3000 polls at 20 ms is 60 s;
+ * nobody holds a touch that long on purpose, while drift can pin a pad
+ * active forever (chest anger latched on, head/skirt dead because the rising
+ * edge never comes again). Re-anchoring trades a 60 s+ hold releasing itself
+ * for the probe recovering on its own instead of needing a power cycle. */
+#define TOUCH_STUCK_POLLS 3000U
 
 /* 20 ms, the reference's loop period rounded to this board's frame rate. */
 #define TOUCH_SERVICE_PERIOD_MS 20U
@@ -142,6 +185,22 @@ static const Touch_Pad touch_pads[TOUCH_PAD_COUNT] = {
  * returns the previous value instead of retrying. */
 #define TOUCH_ADC_TIMEOUT 40000U
 
+/* Fixed pad charge time, in busy-loop iterations (~15 us at 96 MHz, scope it
+ * if the loop is ever retuned). The pull-up is the charger, and without a
+ * fixed window the charge time is whatever the discharge conversion plus two
+ * GPIO_Init calls happen to take -- a number that moves with USB/DAP
+ * interrupt load, so the same finger reads differently depending on what the
+ * probe is doing. Must NOT use Delay_Us(): that reprograms SysTick and would
+ * fight the animation timebase in the runtime image. */
+#define TOUCH_CHARGE_DELAY_LOOPS 200U
+
+/* ADC power-up settle and calibration guards. The SDK mandates a Tstab delay
+ * after enabling the ADC followed by reset/start calibration; skipping it
+ * leaves offset/gain error that drifts with temperature and time. Bounded so
+ * a faulty ADC can never hang the boot forever. */
+#define TOUCH_TSTAB_DELAY_LOOPS 20000U
+#define TOUCH_CAL_TIMEOUT       1000000U
+
 /* ---- state ---------------------------------------------------------------- */
 
 static uint16_t touch_baseline[TOUCH_PAD_COUNT];
@@ -149,8 +208,30 @@ static uint16_t touch_raw[TOUCH_PAD_COUNT];
 static int32_t touch_delta[TOUCH_PAD_COUNT];
 static uint8_t touch_active[TOUCH_PAD_COUNT];
 static uint8_t touch_pressed[TOUCH_PAD_COUNT];
-static uint16_t touch_adc_last;
+static uint8_t touch_make[TOUCH_PAD_COUNT];
+static uint8_t touch_break[TOUCH_PAD_COUNT];
+static uint16_t touch_stuck[TOUCH_PAD_COUNT];
+static int32_t touch_threshold[TOUCH_PAD_COUNT];
+static int32_t touch_release[TOUCH_PAD_COUNT];
+/* Last good conversion per ADC channel (pads are 4/14/15, discharge ref is
+ * 1). A shared stale slot would hand all three pads one channel's leftover
+ * on a timeout and fire the wrong pad, so each channel remembers its own. */
+static uint16_t touch_adc_last[18];
+static uint8_t touch_adc_valid[18];
 static uint32_t touch_next_ms;
+
+/* Busy wait that touches neither SysTick nor any peripheral: safe next to
+ * the animation timebase and inside the sampling loop. */
+static void Touch_BusyDelay(uint32_t loops)
+{
+    volatile uint32_t n = loops;
+
+    while (n != 0U)
+    {
+        __NOP();
+        --n;
+    }
+}
 
 void Touch_Input_Init(void)
 {
@@ -184,11 +265,49 @@ void Touch_Input_Init(void)
     adc.ADC_NbrOfChannel = 1U;
     ADC_Init(ADC1, &adc);
     ADC_Cmd(ADC1, ENABLE);
+
+    /* Tstab: let the ADC analog block settle before calibration. */
+    Touch_BusyDelay(TOUCH_TSTAB_DELAY_LOOPS);
+
+    /* SDK-mandated calibration (see EVT EXAM ADC examples). Bounded waits:
+     * a dead ADC must not hang the boot. */
+    {
+        uint32_t guard;
+
+        ADC_ResetCalibration(ADC1);
+        guard = TOUCH_CAL_TIMEOUT;
+        while ((ADC_GetResetCalibrationStatus(ADC1) != RESET) &&
+               (guard != 0U))
+        {
+            --guard;
+        }
+        ADC_StartCalibration(ADC1);
+        guard = TOUCH_CAL_TIMEOUT;
+        while ((ADC_GetCalibrationStatus(ADC1) != RESET) && (guard != 0U))
+        {
+            --guard;
+        }
+    }
+
+    touch_threshold[TOUCH_PAD_SKIRT] = (int32_t)TOUCH_THRESHOLD_SKIRT;
+    touch_threshold[TOUCH_PAD_CHEST] = (int32_t)TOUCH_THRESHOLD_CHEST;
+    touch_threshold[TOUCH_PAD_HEAD] = (int32_t)TOUCH_THRESHOLD_HEAD;
+    for (i = 0U; i < TOUCH_PAD_COUNT; ++i)
+    {
+        touch_release[i] =
+            (touch_threshold[i] * (int32_t)TOUCH_HYSTERESIS_NUM) /
+            (int32_t)TOUCH_HYSTERESIS_DEN;
+    }
 }
 
 static uint16_t Touch_AdcConvert(uint8_t channel)
 {
     uint32_t guard = TOUCH_ADC_TIMEOUT;
+    uint8_t slot = (channel < (uint8_t)(sizeof(touch_adc_last) /
+                                        sizeof(touch_adc_last[0])))
+                       ? channel
+                       : 0U;
+    uint16_t value;
 
     ADC_RegularChannelConfig(ADC1, channel, 1U, TOUCH_ADC_SAMPLE_TIME);
     ADC_ClearFlag(ADC1, ADC_FLAG_EOC);
@@ -197,11 +316,16 @@ static uint16_t Touch_AdcConvert(uint8_t channel)
     {
         if (--guard == 0U)
         {
-            return touch_adc_last;
+            /* Per-channel memory: a timeout must repeat this channel's own
+             * last reading, never a sibling pad's. With no reading yet, 0
+             * fails safe toward "untouched". */
+            return (touch_adc_valid[slot] != 0U) ? touch_adc_last[slot] : 0U;
         }
     }
-    touch_adc_last = ADC_GetConversionValue(ADC1);
-    return touch_adc_last;
+    value = ADC_GetConversionValue(ADC1);
+    touch_adc_last[slot] = value;
+    touch_adc_valid[slot] = 1U;
+    return value;
 }
 
 /* Step 2: aim the sample-and-hold capacitor at a hard 0 V so that step 4
@@ -232,9 +356,15 @@ static uint16_t Touch_ReadPad(const Touch_Pad *pad, uint16_t samples)
     gpio.GPIO_Speed = GPIO_Speed_2MHz;
     gpio.GPIO_Mode = GPIO_Mode_IPU;
     GPIO_Init(pad->port, &gpio);
+    Touch_BusyDelay(TOUCH_CHARGE_DELAY_LOOPS);
 
     for (i = 0U; i < samples; ++i)
     {
+        /* Fixed charge window first: the pad must soak the same length every
+         * sample however busy the USB/DAP interrupts are. The discharge
+         * conversion below adds a little more charge time on top, but the
+         * fixed part dominates so the gain stops moving with CPU load. */
+        Touch_BusyDelay(TOUCH_CHARGE_DELAY_LOOPS);
         Touch_DischargeSampleHold();
         /* AIN rather than plain input on purpose: it takes the digital input
          * buffer off the pin, which would otherwise drain charge from the
@@ -267,40 +397,112 @@ void Touch_Input_Poll(void)
 
     for (i = 0U; i < TOUCH_PAD_COUNT; ++i)
     {
-        uint8_t was_active = touch_active[i];
-
         touch_raw[i] = Touch_ReadPad(&touch_pads[i], TOUCH_RUNTIME_SAMPLES);
         /* Both operands are widened before the subtraction, so the delta is a
          * genuine signed value. C's % would have kept the dividend's sign --
          * and a uint8_t delta could not have held a negative one at all. */
         touch_delta[i] = (int32_t)touch_raw[i] - (int32_t)touch_baseline[i];
+        touch_pressed[i] = 0U;
 
-        if (touch_delta[i] > (int32_t)TOUCH_THRESHOLD)
+        if (touch_delta[i] > touch_threshold[i])
         {
-            touch_active[i] = 1U;
+            touch_break[i] = 0U;
+            if (touch_make[i] < 255U)
+            {
+                ++touch_make[i];
+            }
+            /* Rising edge only after consecutive confirmations, and only on
+             * the transition into active: holding the pad fires once, and
+             * one noisy sample cannot machine-gun the pattern selector. */
+            if ((touch_active[i] == 0U) &&
+                (touch_make[i] >= TOUCH_MAKE_CONFIRM))
+            {
+                touch_active[i] = 1U;
+                touch_pressed[i] = 1U;
+            }
         }
-        else if (touch_delta[i] < (int32_t)TOUCH_RELEASE)
+        else if (touch_delta[i] < touch_release[i])
         {
-            touch_active[i] = 0U;
+            touch_make[i] = 0U;
+            if (touch_break[i] < 255U)
+            {
+                ++touch_break[i];
+            }
+            if ((touch_active[i] != 0U) &&
+                (touch_break[i] >= TOUCH_BREAK_CONFIRM))
+            {
+                touch_active[i] = 0U;
+            }
+            /* Idle tracking: firmly inside the deadband means no finger, so
+             * creep the baseline 1 LSB toward the reading and swallow slow
+             * drift before it can walk the delta out of the window. A real
+             * touch arrives hundreds of counts at once and is never inside
+             * this band, so tracking cannot learn a finger as "untouched". */
+            if ((touch_delta[i] <= (int32_t)TOUCH_TRACK_DEADBAND) &&
+                (touch_delta[i] >= -((int32_t)TOUCH_TRACK_DEADBAND)))
+            {
+                if (touch_raw[i] > touch_baseline[i])
+                {
+                    ++touch_baseline[i];
+                }
+                else if (touch_raw[i] < touch_baseline[i])
+                {
+                    --touch_baseline[i];
+                }
+                touch_delta[i] =
+                    (int32_t)touch_raw[i] - (int32_t)touch_baseline[i];
+            }
+        }
+        else
+        {
+            /* Hysteresis band: hold the state, freeze the counters. A reading
+             * parked here is neither a make nor a break. */
+            touch_make[i] = 0U;
+            touch_break[i] = 0U;
         }
 
-        /* Rising edge, recomputed from scratch every period so it can never
-         * go stale. */
-        touch_pressed[i] = ((touch_active[i] != 0U) && (was_active == 0U))
-                               ? 1U
-                               : 0U;
+        /* Stuck-active re-anchor: active for TOUCH_STUCK_POLLS straight means
+         * drift pinned it, not a 60 s finger. Take the current reading as the
+         * new untouched level so the probe recovers without a power cycle. */
+        if (touch_active[i] != 0U)
+        {
+            if (touch_stuck[i] < 0xFFFFU)
+            {
+                ++touch_stuck[i];
+            }
+            if (touch_stuck[i] >= TOUCH_STUCK_POLLS)
+            {
+                touch_baseline[i] = touch_raw[i];
+                touch_delta[i] = 0;
+                touch_active[i] = 0U;
+                touch_make[i] = 0U;
+                touch_break[i] = 0U;
+                touch_stuck[i] = 0U;
+            }
+        }
+        else
+        {
+            touch_stuck[i] = 0U;
+        }
     }
 }
 
 void Touch_Input_Service(void)
 {
+    uint32_t now;
+
     /* Same millisecond pacing the animation uses, and the same "a missed tick
-     * only makes the loop slower, never stalls it" property. */
-    if ((int32_t)(LED_Animation_Millis() - touch_next_ms) < 0)
+     * only makes the loop slower, never stalls it" property -- with one
+     * addition: a stalled main loop (continuous SWD fill, long USB service)
+     * resynchronises instead of bursting. The old `+= PERIOD` caught up by
+     * polling back-to-back with ~0 ms spacing, which silently deleted the
+     * 20 ms debounce the press detector is built on. */
+    now = LED_Animation_Millis();
+    if ((int32_t)(now - touch_next_ms) < 0)
     {
         return;
     }
-    touch_next_ms += TOUCH_SERVICE_PERIOD_MS;
+    touch_next_ms = now + TOUCH_SERVICE_PERIOD_MS;
 
     Touch_Input_Poll();
 
