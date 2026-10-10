@@ -28,6 +28,15 @@
 #include "DAP_config.h"
 #include "DAP.h"
 
+/* Touch telemetry is present only in the runtime image. Keep these weak so
+ * every other image that shares DAP_vendor.c still links without pulling the
+ * ADC touch driver in. */
+extern uint16_t Touch_Input_Baseline(uint8_t pad) __attribute__((weak));
+extern uint16_t Touch_Input_Raw(uint8_t pad) __attribute__((weak));
+extern int32_t Touch_Input_Delta(uint8_t pad) __attribute__((weak));
+extern uint8_t Touch_Input_Active(uint8_t pad) __attribute__((weak));
+extern uint8_t Touch_Input_Pressed(uint8_t pad) __attribute__((weak));
+
 /* 丢包计数器由 USB 运行时实现（firmware/dap/usb_dap_native_runtime.c），
  * 但本文件被 usb-hsi-probe 等**不带运行时**的目标共用，直接 include 会链接失败。
  * 用弱符号：不带运行时的目标链接时取地址 0，报 0，与「没丢过包」不可区分 ——
@@ -81,6 +90,7 @@ file to the MDK-ARM project under the file group Configuration.
  *                         固件自己产生那条上升沿，示波器只需抓这一个沿的形状
  *
  * 应答：[0x80, 子命令回显, ...负载...]
+ *   0x11 TOUCH_SNAPSHOT 读三路 baseline/raw/delta/active/pressed
  */
 
 #define SWDIO_DIAG_RELEASE          0x00U
@@ -100,6 +110,57 @@ file to the MDK-ARM project under the file group Configuration.
 #define SWDIO_DIAG_FILL_STOP        0x0EU   /* 停止 */
 #define SWDIO_DIAG_FILL_STATUS      0x0FU   /* 读回发了多少次 + 最近一次 ACK */
 #define SWDIO_DIAG_DROP_STATUS      0x10U   /* 读回请求/响应丢包计数 —— 改 DAP_PACKET_COUNT 的判据 */
+#define TOUCH_DIAG_SNAPSHOT          0x11U   /* 读三路触摸遥测快照 */
+
+static uint8_t touch_diag_available(void)
+{
+  return (Touch_Input_Baseline != 0) &&
+         (Touch_Input_Raw != 0) &&
+         (Touch_Input_Delta != 0) &&
+         (Touch_Input_Active != 0) &&
+         (Touch_Input_Pressed != 0);
+}
+
+static void touch_diag_put_u16(uint8_t **out, uint16_t value)
+{
+  *(*out)++ = (uint8_t)(value & 0xFFU);
+  *(*out)++ = (uint8_t)((value >> 8) & 0xFFU);
+}
+
+static void touch_diag_put_s16(uint8_t **out, int32_t value)
+{
+  if (value > 32767) value = 32767;
+  if (value < -32768) value = -32768;
+  touch_diag_put_u16(out, (uint16_t)(int16_t)value);
+}
+
+static void touch_diag_snapshot(uint8_t *response)
+{
+  uint8_t pad;
+  uint8_t *out = response;
+
+  *out++ = touch_diag_available() ? 1U : 0U;
+  *out++ = 3U;
+  for (pad = 0U; pad < 3U; ++pad)
+  {
+    if (touch_diag_available())
+    {
+      touch_diag_put_u16(&out, Touch_Input_Baseline(pad));
+      touch_diag_put_u16(&out, Touch_Input_Raw(pad));
+      touch_diag_put_s16(&out, Touch_Input_Delta(pad));
+      *out++ = Touch_Input_Active(pad);
+      *out++ = Touch_Input_Pressed(pad);
+    }
+    else
+    {
+      touch_diag_put_u16(&out, 0U);
+      touch_diag_put_u16(&out, 0U);
+      touch_diag_put_s16(&out, 0);
+      *out++ = 0U;
+      *out++ = 0U;
+    }
+  }
+}
 
 /* 自持续流量状态。
  *
@@ -433,6 +494,19 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
           }
           response += 8U;
           num += 8U;
+          break;
+
+        case TOUCH_DIAG_SNAPSHOT:
+          /* Response payload:
+           *   [0]    available (1 in the runtime image)
+           *   [1]    pad count (3)
+           *   [2..]  per pad: baseline u16, raw u16, delta s16,
+           *          active u8, pressed u8; all integers little-endian.
+           * The 26-byte payload fits both the HID and bulk DAP packets. */
+          num += 1U << 16;
+          touch_diag_snapshot(response);
+          response += 26U;
+          num += 26U;
           break;
 
         default:
