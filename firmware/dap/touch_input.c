@@ -165,6 +165,15 @@ static const Touch_Pad touch_pads[TOUCH_PAD_COUNT] = {
  * for the probe recovering on its own instead of needing a power cycle. */
 #define TOUCH_STUCK_POLLS 3000U
 
+/* Post-action blanking: milliseconds after a brightness or pattern change
+ * during which no pad may start a new make. Both actions step the whole
+ * strip's current (brightness up to 3x per step, acknowledge clears the
+ * strip for 60 ms plus the backlight), and the resulting supply transient
+ * lands inside the next polls' readings. A hard head press was observed to
+ * switch the pattern along with the brightness through exactly this path.
+ * Release/break still runs while blanked, so a quick tap never latches. */
+#define TOUCH_ACTION_BLANK_MS 150U
+
 /* 20 ms, the reference's loop period rounded to this board's frame rate. */
 #define TOUCH_SERVICE_PERIOD_MS 20U
 
@@ -219,6 +228,7 @@ static int32_t touch_release[TOUCH_PAD_COUNT];
 static uint16_t touch_adc_last[18];
 static uint8_t touch_adc_valid[18];
 static uint32_t touch_next_ms;
+static uint32_t touch_suppress_until;
 
 /* Busy wait that touches neither SysTick nor any peripheral: safe next to
  * the animation timebase and inside the sampling loop. */
@@ -394,7 +404,19 @@ void Touch_Input_Calibrate(void)
 void Touch_Input_Poll(void)
 {
     uint8_t i;
+    uint8_t suppressed;
+    uint8_t disturbed;
+    uint8_t n_over;
 
+    /* Blanking window opened by the last brightness/pattern action: the
+     * supply is still settling, so this poll may neither advance a make
+     * nor emit a press. Break/release below runs as usual. */
+    suppressed = ((int32_t)(LED_Animation_Millis() - touch_suppress_until) < 0)
+                     ? 1U
+                     : 0U;
+
+    /* First pass: sample every pad, so the disturbance check below sees
+     * this poll's deltas on all pads rather than a mix of fresh and stale. */
     for (i = 0U; i < TOUCH_PAD_COUNT; ++i)
     {
         touch_raw[i] = Touch_ReadPad(&touch_pads[i], TOUCH_RUNTIME_SAMPLES);
@@ -403,18 +425,49 @@ void Touch_Input_Poll(void)
          * and a uint8_t delta could not have held a negative one at all. */
         touch_delta[i] = (int32_t)touch_raw[i] - (int32_t)touch_baseline[i];
         touch_pressed[i] = 0U;
+    }
 
+    /* Disturbance veto: one finger moves one pad (measured: a genuine press
+     * lifts its own pad hundreds of counts while the others stay within
+     * ~130). A hard press sloshes all three pads hundreds of counts in both
+     * directions for hundreds of milliseconds (see /tmp/opencode/
+     * head_press.csv: skirt 500, chest 541, head -641 in one session), and
+     * no pad's reading is trustworthy while that lasts. Two or more pads
+     * over threshold therefore inhibits every new make -- releases still
+     * run, so nothing latches. */
+    n_over = 0U;
+    for (i = 0U; i < TOUCH_PAD_COUNT; ++i)
+    {
+        if (touch_delta[i] > touch_threshold[i])
+        {
+            ++n_over;
+        }
+    }
+    disturbed = (n_over >= 2U) ? 1U : 0U;
+
+    /* Second pass: the per-pad state machines on this poll's deltas. */
+    for (i = 0U; i < TOUCH_PAD_COUNT; ++i)
+    {
         if (touch_delta[i] > touch_threshold[i])
         {
             touch_break[i] = 0U;
-            if (touch_make[i] < 255U)
+            if ((suppressed == 0U) && (disturbed == 0U))
             {
-                ++touch_make[i];
+                if (touch_make[i] < 255U)
+                {
+                    ++touch_make[i];
+                }
+            }
+            else
+            {
+                /* Frozen, not reset: a finger held through the window
+                 * resumes its count after it instead of starting over. */
             }
             /* Rising edge only after consecutive confirmations, and only on
              * the transition into active: holding the pad fires once, and
              * one noisy sample cannot machine-gun the pattern selector. */
-            if ((touch_active[i] == 0U) &&
+            if ((suppressed == 0U) && (disturbed == 0U) &&
+                (touch_active[i] == 0U) &&
                 (touch_make[i] >= TOUCH_MAKE_CONFIRM))
             {
                 touch_active[i] = 1U;
@@ -437,8 +490,12 @@ void Touch_Input_Poll(void)
              * creep the baseline 1 LSB toward the reading and swallow slow
              * drift before it can walk the delta out of the window. A real
              * touch arrives hundreds of counts at once and is never inside
-             * this band, so tracking cannot learn a finger as "untouched". */
-            if ((touch_delta[i] <= (int32_t)TOUCH_TRACK_DEADBAND) &&
+             * this band, so tracking cannot learn a finger as "untouched".
+             * Frozen while disturbed: the slosh sweeps every pad's reading
+             * through the deadband each cycle, and tracking those sweeps
+             * walked the skirt baseline +87 in 30 s of hard pressing. */
+            if ((disturbed == 0U) &&
+                (touch_delta[i] <= (int32_t)TOUCH_TRACK_DEADBAND) &&
                 (touch_delta[i] >= -((int32_t)TOUCH_TRACK_DEADBAND)))
             {
                 if (touch_raw[i] > touch_baseline[i])
@@ -507,10 +564,13 @@ void Touch_Input_Service(void)
     Touch_Input_Poll();
 
     /* Head: brightness level, once per press. The reference reaches for
-     * brightness_add() on the hair touch's rising edge. */
+     * brightness_add() on the hair touch's rising edge. Either LED action
+     * steps the whole strip's current, so each opens the blanking window
+     * that keeps the settling transient out of the next polls. */
     if (touch_pressed[TOUCH_PAD_HEAD] != 0U)
     {
         LED_Animation_AddBrightness();
+        touch_suppress_until = now + TOUCH_ACTION_BLANK_MS;
     }
 
     /* Chest: angry on the level, so holding it stays angry and letting go
@@ -523,6 +583,7 @@ void Touch_Input_Service(void)
     {
         LED_Animation_Acknowledge();
         LED_Animation_NextPattern();
+        touch_suppress_until = now + TOUCH_ACTION_BLANK_MS;
     }
 }
 
