@@ -319,12 +319,17 @@ USB_DAP_NATIVE_RUNTIME_SOURCES := $(DAP_DIR)/usb_dap_native_runtime_main.c \
                                    $(SRC)/Peripheral/src/ch32v20x_adc.c \
                                    $(SRC)/Peripheral/src/ch32v20x_misc.c
 
-# The serial bridge adds two sources and needs the USART driver. Kept out of
-# the list above so the runtime image the bench log refers to keeps exactly the
-# file set it had; only the vcp target below pulls them in.
+# The serial bridge adds three sources and needs the USART and DMA drivers.
+# Kept out of the list above so the runtime image the bench log refers to
+# keeps exactly the file set it had; only the vcp target below pulls them in.
+# The bridge is the DMA one (RX = DMA1 Channel5, TX = bounded main-loop
+# polling): ported from the vcp-dma-refactor branch, where it is hardware
+# verified (10/10 loopback, baud switching, STCISP download).
 USB_DAP_NATIVE_RUNTIME_VCP_SOURCES := $(DAP_DIR)/usb_cdc_acm.c \
                                       $(DAP_DIR)/uart_bridge.c \
-                                      $(SRC)/Peripheral/src/ch32v20x_usart.c
+                                      $(DAP_DIR)/uart_dma.c \
+                                      $(SRC)/Peripheral/src/ch32v20x_usart.c \
+                                      $(SRC)/Peripheral/src/ch32v20x_dma.c
 
 USB_DAP_NATIVE_RUNTIME_HEADERS := $(DAP_DIR)/led_animation.h \
                                   $(DAP_DIR)/touch_input.h \
@@ -369,7 +374,7 @@ USB_DAP_NATIVE_RUNTIME_VCP_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_vcp
 .PHONY: usb-dap-native-runtime-vcp
 usb-dap-native-runtime-vcp: $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).hex $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).bin
 
-$(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
+$(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) $(DAP_DIR)/uart_dma.h Link.ld Makefile | $(BUILD) check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DREIMU_CDC_VCP $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).map -o $@
 	$(SIZE) $@
 

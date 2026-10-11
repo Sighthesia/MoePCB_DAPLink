@@ -39,6 +39,19 @@
 #ifndef REIMU_USB_CDC_ACM_H
 #define REIMU_USB_CDC_ACM_H
 
+/* Small scalar types let the shared framing policy also be host-tested without
+ * pulling the target-only WCH device headers into the test executable. */
+#include <stddef.h>
+#ifdef USB_CDC_LINE_CODING_HOST_TEST
+#include <stdint.h>
+typedef struct __attribute__((packed))
+{
+    uint32_t dwDTERate;
+    uint8_t  bCharFormat;
+    uint8_t  bParityType;
+    uint8_t  bDataBits;
+} CDC_LINE_CODING;
+#else
 #include "ch32v20x.h"
 #include "ch32v20x_usb.h"
 
@@ -83,6 +96,25 @@ typedef struct __attribute__((packed))
     uint8_t  bParityType; /* 0 none, 1 odd, 2 even, 3 mark, 4 space */
     uint8_t  bDataBits;   /* 5, 6, 7, 8, 16 */
 } CDC_LINE_CODING;
+#endif
+
+/* The UART bridge supports only nonzero baud, 8 data bits, parity none/odd/even,
+ * and the three stop formats represented by CDC. Keep this policy shared by
+ * the control request path and the hardware bridge. */
+static inline uint8_t USB_CDC_LineCodingSupported(const CDC_LINE_CODING *cfg)
+{
+    return (uint8_t)(cfg != NULL
+        && cfg->dwDTERate != 0UL
+        && cfg->bDataBits == 8U
+        && cfg->bCharFormat <= 2U
+        && cfg->bParityType <= 2U);
+}
+
+static inline uint8_t USB_CDC_LineCodingGenerationStable(uint32_t before,
+                                                          uint32_t after)
+{
+    return (uint8_t)((before == after) && ((before & 1U) == 0U));
+}
 
 #define CDC_LINE_CODING_SIZE  7U
 
@@ -118,11 +150,13 @@ extern uint8_t USB_CDC_GetRts(void);
  * to do with a coding change, which keeps the dependency one way. */
 extern void    USB_CDC_GetLineCoding(CDC_LINE_CODING *cfg);
 
-/* Returns 1 and fills *cfg when the host changed the coding since the last
- * call, so a change is acted on exactly once even if the bridge was busy. */
-extern uint8_t USB_CDC_TakeLineCodingChange(CDC_LINE_CODING *cfg);
+/* Returns a consistent coding snapshot and its publication generation.
+ * The generation remains unchanged across USB bus resets; a reset clears DTR/
+ * RTS and transport queues, but does not discard an accepted UART coding. */
+extern uint8_t USB_CDC_GetLineCodingSnapshot(CDC_LINE_CODING *cfg,
+                                              uint32_t *generation);
 
-/* Host bytes refused because the bridge could not drain fast enough.
+/* Host bytes refused because the CDC receive ring could not drain fast enough.
  * Diagnostics only. */
 extern uint32_t USB_CDC_GetDroppedBytes(void);
 
@@ -143,5 +177,5 @@ extern void USB_CDC_OnEp5Out(const uint8_t *buf, uint16_t len);
 /* Bus reset. Published as a scalar only; the service loop clears the rings. */
 extern void USB_CDC_OnBusReset(void);
 
-#endif /* REIMU_CDC_VCP */
 #endif /* REIMU_USB_CDC_ACM_H */
+#endif /* REIMU_CDC_VCP */

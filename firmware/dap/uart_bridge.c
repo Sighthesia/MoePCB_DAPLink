@@ -1,83 +1,115 @@
-/* uart_bridge.c - USART1 <-> CDC-ACM byte bridge
- *
- * See uart_bridge.h for the netlist evidence behind the pin choice.
- *
- * Ownership split, the same one the rest of this firmware uses:
- *   USART1_IRQHandler   is the only writer of the RX ring and the only reader of
- *                       the TX ring, and it never blocks;
- *   UART_Bridge_Service is the only reader of the RX ring and the only writer of
- *                       the TX ring.
- * So each ring has exactly one producer and one consumer, neither re-entrant,
- * and no critical section is needed. The 16-bit head/tail indices are read into
- * locals and published with a single write, so the worst case is a stale
- * counter read and never a half-written buffer.
- *
- * Nothing here waits on anything. Every loop below runs until one of its three
- * conditions fails -- no room, no data, or nothing accepted -- and returns.
- */
+/* uart_bridge.c - USART1 <-> CDC-ACM byte bridge */
 #ifdef REIMU_CDC_VCP
 
 #include "ch32v20x.h"
 #include "usb_cdc_acm.h"
 #include "uart_bridge.h"
+#include "uart_dma.h"
 #include <string.h>
 
-#define BARRIER()  __asm volatile ("" ::: "memory")
+#define BARRIER()          __asm volatile ("" ::: "memory")
+#define BRIDGE_RING_SIZE   512U
+#define BRIDGE_RING_MASK   (BRIDGE_RING_SIZE - 1U)
+#define BRIDGE_CHUNK       64U
 
-/* 512 bytes each. Larger than the CDC rings so the UART side can absorb a full
- * USB packet plus a UART frame while the main loop is inside a SWD transfer,
- * which at 100 kHz can hold the loop for tens of microseconds. */
-#define BRIDGE_RING_SIZE  512U
-#define BRIDGE_RING_MASK  (BRIDGE_RING_SIZE - 1U)
+/* Both rings are owned by the main loop. DMA owns its separate circular RX
+ * buffer, and uart_dma_to_rx_ring() is the only bridge-side reader of it. */
+static uint8_t rx_ring[BRIDGE_RING_SIZE];
+static uint16_t rx_head;
+static uint16_t rx_tail;
+static uint8_t tx_ring[BRIDGE_RING_SIZE];
+static uint16_t tx_head;
+static uint16_t tx_tail;
 
-/* Chunk size for the copy through a stack block. One full-speed packet. */
-#define BRIDGE_CHUNK      64U
+static uint32_t rx_overrun;
+static uint32_t tx_starved;
 
-/* ---- target -> host ------------------------------------------------------ */
-
-/* Producer: USART1_IRQHandler. Consumer: UART_Bridge_Service. */
-static uint8_t           rx_ring[BRIDGE_RING_SIZE];
-static volatile uint16_t rx_head;
-static volatile uint16_t rx_tail;
-
-/* ---- host -> target ------------------------------------------------------ */
-
-/* Producer: UART_Bridge_Service. Consumer: USART1_IRQHandler (TXE). */
-static uint8_t           tx_ring[BRIDGE_RING_SIZE];
-static volatile uint16_t tx_head;
-static volatile uint16_t tx_tail;
-
-static volatile uint32_t rx_overrun;  /* byte arrived with no room left    */
-static volatile uint32_t tx_starved;  /* pass ended with bytes still here  */
-
-/* Line coding the USART is actually running with. Kept separate from the CDC
- * layer's copy so a change is only announced to the rest of the system after
- * the USART has really been reconfigured. */
-static CDC_LINE_CODING   active_coding = {
+static CDC_LINE_CODING active_coding = {
     115200UL, 0U, 0U, 8U
 };
+static uint32_t applied_coding_generation;
 
-/* ======================================================================== */
+static void uart_configure_pins(void)
+{
+    GPIO_InitTypeDef gpio;
+
+    gpio.GPIO_Pin   = GPIO_Pin_9;
+    gpio.GPIO_Mode  = GPIO_Mode_AF_PP;
+    gpio.GPIO_Speed = GPIO_Speed_50MHz;
+    GPIO_Init(GPIOA, &gpio);
+
+    gpio.GPIO_Pin  = GPIO_Pin_10;
+    gpio.GPIO_Mode = GPIO_Mode_IN_FLOATING;
+    GPIO_Init(GPIOA, &gpio);
+}
+
+static uint8_t uart_same_frame(const CDC_LINE_CODING *a, const CDC_LINE_CODING *b)
+{
+    return (uint8_t)(a->bCharFormat == b->bCharFormat
+                  && a->bParityType == b->bParityType
+                  && a->bDataBits == b->bDataBits);
+}
+
+/* Baud-only switch: recompute BRR exactly the way USART_Init() does
+ * (ch32v20x_usart.c @ baef005; USART1 hangs off PCLK2) and write it live.
+ * A BRR store with UE set takes effect at the next frame boundary, so the
+ * byte already in the shift register completes at the old baud instead of
+ * being destroyed by USART_DeInit()'s whole-peripheral reset -- which dropped
+ * exactly one byte per traffic-coincident switch (B2 stress 2026-10-09:
+ * 8/10 frames short at 9600->115200) and broke STCISP's download phase at
+ * every baud rate. Verified functionally: any BRR error shows up as total
+ * garbage, so the post-flash loopback sweep + B2 10/10 is the proof. */
+static void uart_apply_baud_only(uint32_t baud)
+{
+    RCC_ClocksTypeDef clocks;
+    uint64_t          integerdivider;
+    uint64_t          tmpreg;
+    uint32_t          fractionaldivider;
+
+    RCC_GetClocksFreq(&clocks);
+    integerdivider = ((25ULL * (uint64_t)clocks.PCLK2_Frequency)
+                      / (4ULL * (uint64_t)baud));
+    tmpreg = (integerdivider / 100ULL) << 4;
+    fractionaldivider = (uint32_t)(integerdivider - (100ULL * (tmpreg >> 4)));
+    fractionaldivider = (((fractionaldivider * 16U) + 50U) / 100U);
+    if (fractionaldivider > 0xFU)
+    {
+        tmpreg += 1ULL << 4;
+    }
+    else
+    {
+        tmpreg |= fractionaldivider & 0xFU;
+    }
+    USART1->BRR = (uint16_t)tmpreg;
+}
 
 static void uart_apply_coding(const CDC_LINE_CODING *cfg)
 {
     USART_InitTypeDef init;
 
-    /* Everything the host can ask for that this USART cannot do is rejected
-     * here, BEFORE USART_DeInit(). Deinitialising first and bailing out
-     * afterwards would leave TE/RE off and CTLR1 at zero: a silent port that
-     * looks configured to the terminal. Failing early keeps the previous,
-     * working settings in place instead. */
-    if (cfg->bDataBits != 8U)
+    if (!USB_CDC_LineCodingSupported(cfg))
     {
-        return; /* only 8-bit frames; 16 would need the hardware's 9th bit and
-                 * a 9-bit frame has no meaning on a 100R header pair */
+        return;
+    }
+
+    /* The common case -- 8N1 stays 8N1, only the rate changes, which is all
+     * a programmer tool like STCISP ever does -- must not touch DeInit. */
+    if (uart_same_frame(cfg, &active_coding))
+    {
+        if (cfg->dwDTERate != active_coding.dwDTERate)
+        {
+            uart_apply_baud_only(cfg->dwDTERate);
+        }
+        active_coding = *cfg;
+        return;
     }
 
     USART_StructInit(&init);
     init.USART_BaudRate            = cfg->dwDTERate;
-    init.USART_HardwareFlowControl = 0U; /* no CTS/RTS wire exists on H1 */
-    init.USART_WordLength          = USART_WordLength_8b;
+    init.USART_HardwareFlowControl = 0U;
+    init.USART_WordLength          = cfg->bParityType == 0U
+                                    ? USART_WordLength_8b
+                                    : USART_WordLength_9b;
 
     switch (cfg->bCharFormat)
     {
@@ -92,254 +124,180 @@ static void uart_apply_coding(const CDC_LINE_CODING *cfg)
         case 0U: init.USART_Parity = USART_Parity_No; break;
         case 1U: init.USART_Parity = USART_Parity_Odd; break;
         case 2U: init.USART_Parity = USART_Parity_Even; break;
-        default: return; /* mark and space have no encoding in this USART */
+        default: return;
     }
 
     init.USART_Mode = USART_Mode_Tx | USART_Mode_Rx;
 
+    /* This function is only used after UART_DMA_Init() has completed. */
+    UART_DMA_Stop();
     USART_DeInit(USART1);
+    uart_configure_pins();
     USART_Init(USART1, &init);
-    /* USART_DeInit() is a whole-peripheral reset -- an RCC reset pulse, not a
-     * register write -- so it clears CTLR1 and with it RXNEIE. Re-arm receive
-     * every time, or the bridge goes permanently deaf the first time the host
-     * changes the baud rate. This is the only place receive is enabled, so the
-     * init path cannot forget it either. */
-    USART_ITConfig(USART1, USART_IT_RXNE, ENABLE);
+    USART_Cmd(USART1, ENABLE);
+    UART_DMA_Init();
+    UART_DMA_Start();
     active_coding = *cfg;
 }
 
-/* ======================================================================== */
-
 void UART_Bridge_Init(void)
 {
-    GPIO_InitTypeDef gpio;
-
     RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA, ENABLE);
     RCC_APB2PeriphClockCmd(RCC_APB2Periph_USART1, ENABLE);
-    /* AFIO is deliberately NOT enabled or written here. PA9/PA10 are USART1's
-     * default mapping, which needs no remap, and the SDK's GPIO_PinRemapConfig()
-     * is not safe to call in this firmware: its PCFR1 path executes
-     * `tmpreg |= ~DBGAFR_SWJCFG_MASK`, which ORs garbage into every AFIO bit
-     * outside the SWJ mask before writing the register back. Those are the bits
-     * this probe's SWD path depends on, and the archive shows a previous AFIO
-     * change was already hard to attribute. Leave the reset state alone.
-     * (DAP_config.h enables the AFIO *clock* for the SWD pins regardless; this
-     * comment is about not writing the registers.) */
 
-    /* PA9 = USART1_TX: alternate function push-pull, 50 MHz. PA10 =
-     * USART1_RX: floating input.
-     *
-     * Neither is a reset default -- both come up as 0x0, a high-Z analog
-     * input, and it is these two calls that turn the pair into a UART. That
-     * matters more than it looks: a pin left high-Z reads near 0 V on a
-     * DC-coupled scope, which is indistinguishable from a transmitter that is
-     * enabled but stuck. (An earlier version of this comment claimed 0x8 was
-     * the resulting nibble; GPIO_Init() actually ORs the speed enum into MODE
-     * and writes 0x0B.) */
-    gpio.GPIO_Pin   = GPIO_Pin_9;
-    gpio.GPIO_Mode  = GPIO_Mode_AF_PP;
-    gpio.GPIO_Speed = GPIO_Speed_50MHz;
-    GPIO_Init(GPIOA, &gpio);
-
-    gpio.GPIO_Pin  = GPIO_Pin_10;
-    gpio.GPIO_Mode = GPIO_Mode_IN_FLOATING;
-    GPIO_Init(GPIOA, &gpio);
-
-    uart_apply_coding(&active_coding);
-    /* Receive is armed inside uart_apply_coding(); TXE stays off until there is
-     * something to send, because enabling it here would make the interrupt fire
-     * on every main-loop pass for the life of the firmware. */
-    NVIC_EnableIRQ(USART1_IRQn);
+    /* Initial bring-up is separate from reconfiguration: DMA_Stop/Start is
+     * only valid after the DMA channel has been initialized. */
+    uart_configure_pins();
+    USART_DeInit(USART1);
+    {
+        USART_InitTypeDef init;
+        USART_StructInit(&init);
+        init.USART_BaudRate            = active_coding.dwDTERate;
+        init.USART_HardwareFlowControl = 0U;
+        init.USART_WordLength          = USART_WordLength_8b;
+        init.USART_StopBits            = USART_StopBits_1;
+        init.USART_Parity               = USART_Parity_No;
+        init.USART_Mode                 = USART_Mode_Tx | USART_Mode_Rx;
+        USART_Init(USART1, &init);
+    }
     USART_Cmd(USART1, ENABLE);
+    UART_DMA_Init();
+    UART_DMA_Start();
 }
 
-/* ---- interrupt ---------------------------------------------------------- */
-
-void USART1_IRQHandler(void)
+static uint8_t uart_dma_to_rx_ring(uint16_t budget)
 {
-    uint32_t stat;
+    uint8_t block[BRIDGE_CHUNK];
+    uint16_t handled = 0U;
 
-    stat = USART1->STATR;
-
-    /* ORE/FE/NE/PE latch in STAT and clear on a DAT read followed by a STAT
-     * read. This has to precede the RXNE branch: leaving an error latched
-     * keeps the interrupt asserted and RXNE would never be serviced again.
-     *
-     * Note this returns without touching TXE. With PA9 soldered to PA10 the
-     * probe hears itself, so a framing/overrun/noise error is the steady state
-     * rather than an exception. */
-    if ((stat & (USART_STATR_ORE | USART_STATR_FE | USART_STATR_NE | USART_STATR_PE)) != 0U)
+    while (handled < budget)
     {
-        (void)USART1->DATAR;
-
-        (void)USART1->STATR;
-        return;
-    }
-
-    if ((stat & USART_STATR_RXNE) != 0U)
-    {
-        uint8_t  byte = (uint8_t)USART1->DATAR;
         uint16_t head = rx_head;
         uint16_t room = (uint16_t)(BRIDGE_RING_SIZE - 1U
                                    - ((head - rx_tail) & BRIDGE_RING_MASK));
-
-        if (room != 0U)
-        {
-            rx_ring[head] = byte;
-            BARRIER();
-            rx_head = (uint16_t)((head + 1U) & BRIDGE_RING_MASK);
-        }
-        else
-        {
-            rx_overrun++;
-        }
-    }
-
-    if ((stat & USART_STATR_TXE) != 0U)
-    {
-        uint16_t tail = tx_tail;
-
-        if (tail != tx_head)
-        {
-            USART1->DATAR = tx_ring[tail];
-            BARRIER();
-            tx_tail = (uint16_t)((tail + 1U) & BRIDGE_RING_MASK);
-        }
-        else
-        {
-            USART_ITConfig(USART1, USART_IT_TXE, DISABLE);
-        }
-    }
-}
-
-/* ---- main loop ---------------------------------------------------------- */
-
-/* host -> USART1. Moves whatever the CDC layer has buffered into the TX ring,
- * then arms TXE if any is now waiting. */
-static void bridge_pump_to_target(void)
-{
-    uint8_t  block[BRIDGE_CHUNK];
-
-    for (;;)
-    {
-        uint16_t head = tx_head;
-        uint16_t room = (uint16_t)(BRIDGE_RING_SIZE - 1U
-                                   - ((head - tx_tail) & BRIDGE_RING_MASK));
         uint16_t got;
+        uint16_t accepted;
         uint16_t first;
 
         if (room == 0U)
         {
-            break;
+            return 0U;
         }
-        got = USB_CDC_RxTake(block, (room < (uint16_t)sizeof(block)) ? room
-                                                                   : (uint16_t)sizeof(block));
+        got = UART_DMA_Read(block, sizeof(block));
         if (got == 0U)
         {
-            break;
+            return 1U;
+        }
+        accepted = got < room ? got : room;
+        if (accepted < got)
+        {
+            rx_overrun += (uint32_t)(got - accepted);
+        }
+        if (accepted == 0U)
+        {
+            handled = (uint16_t)(handled + got);
+            return 0U;
         }
 
-        /* One slot is kept free so head == tail never reads as "full". The
-         * write may wrap, hence the two-part copy. */
         first = (uint16_t)(BRIDGE_RING_SIZE - head);
-        if (first > got)
+        if (first > accepted)
         {
-            first = got;
+            first = accepted;
         }
-        memcpy(&tx_ring[head], block, first);
-        if (got > first)
+        memcpy(&rx_ring[head], block, first);
+        if (accepted > first)
         {
-            memcpy(&tx_ring[0], &block[first], (size_t)(got - first));
+            memcpy(rx_ring, &block[first], (size_t)(accepted - first));
         }
         BARRIER();
-        tx_head = (uint16_t)((head + got) & BRIDGE_RING_MASK);
+        rx_head = (uint16_t)((head + accepted) & BRIDGE_RING_MASK);
+        handled = (uint16_t)(handled + got);
+        if (got < sizeof(block))
+        {
+            return (uint8_t)(UART_DMA_Available() == 0U);
+        }
     }
 
-    if (((USART1->CTLR1 & USART_CTLR1_TXEIE) == 0U)
-        && ((tx_head - tx_tail) & BRIDGE_RING_MASK) != 0U)
-    {
-        USART_ITConfig(USART1, USART_IT_TXE, ENABLE);
-    }
+    return (uint8_t)(UART_DMA_Available() == 0U);
 }
 
-/* USART1 -> host. Pushes the RX ring at the CDC layer as fast as EP6 will
- * take it; anything left stays queued for the next pass. */
 static void bridge_pump_to_host(void)
 {
-    for (;;)
+    uint16_t handled = 0U;
+
+    while (handled < BRIDGE_CHUNK && rx_tail != rx_head)
     {
-        uint16_t tail  = rx_tail;
-        uint16_t avail;
-        uint16_t first;
+        uint16_t avail = (uint16_t)((rx_head - rx_tail) & BRIDGE_RING_MASK);
+        uint16_t first = (uint16_t)(BRIDGE_RING_SIZE - rx_tail);
         uint16_t taken;
 
-        BARRIER();
-        avail = (uint16_t)((rx_head - tail) & BRIDGE_RING_MASK);
-        if (avail == 0U)
-        {
-            break;
-        }
-
-        /* Clamp to one chunk: USB_CDC_PushTx() takes a plain contiguous buffer,
-         * so passing it a wrapped ring needs the split below anyway. */
-        first = (uint16_t)(BRIDGE_RING_SIZE - tail);
-        if (first > (uint16_t)BRIDGE_CHUNK)
-        {
-            first = (uint16_t)BRIDGE_CHUNK;
-        }
-        if (first > avail)
-        {
-            first = avail;
-        }
-
-        taken = USB_CDC_PushTx(&rx_ring[tail], first);
-        BARRIER();
-        rx_tail = (uint16_t)((tail + taken) & BRIDGE_RING_MASK);
-
-        if (taken < first)
-        {
-            /* EP6 accepted nothing this pass. Stop immediately: retrying would
-             * spin on a host that is not draining, which is exactly the stall
-             * this whole layer exists to avoid. */
-            break;
-        }
+        if (first > avail) first = avail;
+        if (first > (uint16_t)(BRIDGE_CHUNK - handled))
+            first = (uint16_t)(BRIDGE_CHUNK - handled);
+        taken = USB_CDC_PushTx(&rx_ring[rx_tail], first);
+        rx_tail = (uint16_t)((rx_tail + taken) & BRIDGE_RING_MASK);
+        handled = (uint16_t)(handled + taken);
+        if (taken < first) break;
     }
 
-    if (((rx_head - rx_tail) & BRIDGE_RING_MASK) != 0U)
+    if (rx_tail != rx_head)
     {
         tx_starved++;
     }
 }
 
-/* True when nothing of ours is still heading for the header: the TX ring is
- * empty, so the last byte has been handed to the USART's shift register. */
-static uint8_t bridge_tx_idle(void)
+static void bridge_pump_to_target(void)
 {
-    BARRIER();
-    return (uint8_t)(tx_head == tx_tail);
+    uint8_t block[BRIDGE_CHUNK];
+    uint16_t room = (uint16_t)(BRIDGE_RING_SIZE - 1U
+                               - ((tx_head - tx_tail) & BRIDGE_RING_MASK));
+    uint16_t got;
+    uint16_t first;
+    uint16_t sent = 0U;
+
+    if (room != 0U)
+    {
+        uint16_t want = room < BRIDGE_CHUNK ? room : BRIDGE_CHUNK;
+        got = USB_CDC_RxTake(block, want);
+        first = (uint16_t)(BRIDGE_RING_SIZE - tx_head);
+        if (first > got) first = got;
+        memcpy(&tx_ring[tx_head], block, first);
+        if (got > first) memcpy(tx_ring, &block[first], (size_t)(got - first));
+        BARRIER();
+        tx_head = (uint16_t)((tx_head + got) & BRIDGE_RING_MASK);
+    }
+
+    while (sent < BRIDGE_CHUNK && tx_tail != tx_head)
+    {
+        if ((USART1->STATR & USART_STATR_TXE) == 0U)
+        {
+            break;
+        }
+        USART1->DATAR = tx_ring[tx_tail];
+        tx_tail = (uint16_t)((tx_tail + 1U) & BRIDGE_RING_MASK);
+        sent++;
+    }
 }
 
 void UART_Bridge_Service(void)
 {
     CDC_LINE_CODING want;
+    uint32_t generation;
+    uint8_t dma_recovered;
 
-    /* A coding change re-initialises the USART, which truncates whatever frame
-     * is in the shift register. So it is only applied in a gap in the outgoing
-     * stream -- and for the same reason the change is not *taken* until it can
-     * be applied: consuming it and then deferring would lose it, because the
-     * flag is cleared on take. Waiting for the USB side to drain instead would
-     * be the wrong gate entirely; those bytes have their own framing and do not
-     * care what the header's baud rate becomes.
-     *
-     * If the host keeps typing faster than the bridge drains, the change simply
-     * applies on the first quiet pass. */
-    if (bridge_tx_idle() && USB_CDC_TakeLineCodingChange(&want))
+    /* Drain the complete DMA backlog before a coding reset. If the bridge RX
+     * ring cannot hold it, defer the reset rather than discard DMA bytes. */
+    dma_recovered = uart_dma_to_rx_ring(BRIDGE_CHUNK);
+    if (dma_recovered != 0U
+        && tx_head == tx_tail && (USART1->STATR & USART_STATR_TC) != 0U
+        && USB_CDC_GetLineCodingSnapshot(&want, &generation)
+        && generation != applied_coding_generation)
     {
         uart_apply_coding(&want);
+        applied_coding_generation = generation;
     }
-
-    bridge_pump_to_target();
     bridge_pump_to_host();
+    bridge_pump_to_target();
 }
 
 uint32_t UART_Bridge_GetRxOverrun(void)

@@ -24,9 +24,8 @@
  *                          remapped pair and PA2 (USART2_TX) is already the
  *                          WS2812 data line, so nothing here is free either.
  *
- * Both directions are interrupt driven and never busy-wait. A bridge that
- * blocked on receive would stall the CMSIS-DAP service calls in the same main
- * loop, and a bridge that busy-waited on TXE would do the same.
+ * RX uses a circular DMA buffer polled by the main loop. TX is bounded TXE
+ * polling, so a slow UART cannot stall the CMSIS-DAP service loop.
  */
 #ifdef REIMU_CDC_VCP
 
@@ -35,7 +34,7 @@
 
 #include "ch32v20x.h"
 
-/* Bring up GPIOA, USART1 and the interrupts. Call once, before the main loop.
+/* Bring up GPIOA, USART1 and RX DMA. Call once, before the main loop.
  * The UART is configured immediately, not at SET_CONFIGURATION: the point of a
  * bridge is that the target sees a live, correctly framed line as soon as the
  * probe is powered, whether or not a host has opened the port yet. */

@@ -612,10 +612,23 @@ void USBFS_IRQHandler_C( void )
                                              * SetupReqLen matches the SDK's
                                              * SimulateCDC-HID driver, so the
                                              * following zero-length status IN
-                                             * sees an empty counter. */
+                                             * sees an empty counter. The status
+                                             * packet itself must be armed here:
+                                             * nothing else stages EP0 TX after
+                                             * an OUT data stage, so without
+                                             * this the host's status IN is
+                                             * NAKed until its 5 s timeout --
+                                             * measured 2026-10-09 as 5.3 s per
+                                             * genuine SET_LINE_CODING on Linux
+                                             * (and the same stall breaks
+                                             * STCISP's baud switches on
+                                             * Windows). Mirrors the no-data
+                                             * OUT path at SETUP time below. */
                                             case CDC_SET_LINE_CODING:
                                                 USBFS_SetupReqLen = 0;
                                                 USB_CDC_OnSetupOutData();
+                                                USBFSD->UEP0_TX_LEN  = 0;
+                                                USBFSD->UEP0_TX_CTRL = USBFS_UEP_T_TOG | USBFS_UEP_T_RES_ACK;
                                                 break;
 #endif
                                             default:

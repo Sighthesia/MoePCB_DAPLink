@@ -61,7 +61,7 @@ static CDC_LINE_CODING   cdc_line_coding = {
     0U,         /* bParityType: none */
     8U,         /* bDataBits */
 };
-static volatile uint8_t  cdc_line_coding_changed;
+static volatile uint32_t cdc_line_coding_generation;
 
 static volatile uint8_t  cdc_dtr;
 static volatile uint8_t  cdc_rts;
@@ -197,21 +197,38 @@ void USB_CDC_GetLineCoding(CDC_LINE_CODING *cfg)
 {
     if (cfg != NULL)
     {
-        *cfg = cdc_line_coding;
+        uint32_t generation;
+        while (!USB_CDC_GetLineCodingSnapshot(cfg, &generation))
+        {
+        }
     }
 }
 
-/* Hands the current coding to the bridge and clears the flag, so a coding
- * change is acted on exactly once even if the bridge is busy. */
-uint8_t USB_CDC_TakeLineCodingChange(CDC_LINE_CODING *cfg)
+/* ISR writer / main-loop seqlock snapshot. */
+uint8_t USB_CDC_GetLineCodingSnapshot(CDC_LINE_CODING *cfg,
+                                      uint32_t *generation)
 {
-    if (cfg == NULL || cdc_line_coding_changed == 0U)
+    uint32_t before;
+    uint32_t after;
+
+    if (cfg == NULL || generation == NULL)
     {
         return 0U;
     }
-    BARRIER();
-    *cfg = cdc_line_coding;
-    cdc_line_coding_changed = 0U;
+    do
+    {
+        before = cdc_line_coding_generation;
+        if ((before & 1U) != 0U)
+        {
+            continue;
+        }
+        BARRIER();
+        *cfg = cdc_line_coding;
+        BARRIER();
+        after = cdc_line_coding_generation;
+    }
+    while (!USB_CDC_LineCodingGenerationStable(before, after));
+    *generation = after;
     return 1U;
 }
 
@@ -267,18 +284,26 @@ uint16_t USB_CDC_OnSetupClass(uint8_t *reply, uint16_t max_len)
     switch (USBFS_SetupReqCode)
     {
         case CDC_GET_LINE_CODING:
+        {
+            CDC_LINE_CODING coding;
+            uint32_t generation;
+
             if (max_len < CDC_LINE_CODING_SIZE)
             {
                 return CDC_SETUP_STALL;
             }
-            reply[0] = (uint8_t)(cdc_line_coding.dwDTERate);
-            reply[1] = (uint8_t)(cdc_line_coding.dwDTERate >> 8);
-            reply[2] = (uint8_t)(cdc_line_coding.dwDTERate >> 16);
-            reply[3] = (uint8_t)(cdc_line_coding.dwDTERate >> 24);
-            reply[4] = cdc_line_coding.bCharFormat;
-            reply[5] = cdc_line_coding.bParityType;
-            reply[6] = cdc_line_coding.bDataBits;
+            while (!USB_CDC_GetLineCodingSnapshot(&coding, &generation))
+            {
+            }
+            reply[0] = (uint8_t)(coding.dwDTERate);
+            reply[1] = (uint8_t)(coding.dwDTERate >> 8);
+            reply[2] = (uint8_t)(coding.dwDTERate >> 16);
+            reply[3] = (uint8_t)(coding.dwDTERate >> 24);
+            reply[4] = coding.bCharFormat;
+            reply[5] = coding.bParityType;
+            reply[6] = coding.bDataBits;
             return CDC_LINE_CODING_SIZE;
+        }
 
         case CDC_SET_LINE_CODING:
             /* The seven payload bytes arrive in the OUT data stage, not here. */
@@ -323,17 +348,20 @@ void USB_CDC_OnSetupOutData(void)
     cfg.bParityType = USBFS_EP0_Buf[5];
     cfg.bDataBits   = USBFS_EP0_Buf[6];
 
-    /* A zero baud rate is what "close the port" looks like on some stacks, and
-     * the USART divider would divide by zero. Refuse it here rather than in the
-     * bridge, so the invariant "dwDTERate is never zero" holds for every reader. */
-    if (cfg.dwDTERate == 0UL)
+    /* This hook runs after the EP0 OUT data stage was accepted, so it cannot
+     * reliably retroactively STALL the control transfer. Reject unsupported
+     * coding by preserving the previous accepted/active value; GET_LINE_CODING
+     * continues to report that value. */
+    if (!USB_CDC_LineCodingSupported(&cfg))
     {
         return;
     }
 
+    cdc_line_coding_generation++;
     BARRIER();
     cdc_line_coding = cfg;
-    cdc_line_coding_changed = 1U;
+    BARRIER();
+    cdc_line_coding_generation++;
 }
 
 void USB_CDC_OnBusReset(void)
@@ -344,7 +372,6 @@ void USB_CDC_OnBusReset(void)
      * flags set would make the reconnected host look permanently attached. */
     cdc_dtr = 0U;
     cdc_rts = 0U;
-    cdc_line_coding_changed = 0U;
 }
 
 /* ======================================================================== */
@@ -355,9 +382,12 @@ static void cdc_build_notify(void)
 {
     /* SERIAL_STATE, PSTN1200 table 13. Data byte 0 is the modem status
      * register, byte 1 the line status register; both are 16550 layouts. This
-     * device has no 16550 behind it, so only the bits the bridge can actually
-     * honour are set: DTR and RTS come straight from the host, TXEMPTY reflects
-     * "everything queued has been handed over". */
+     * device has no 16550 behind it: DCD/DSR echo the host's DTR/RTS (the
+     * standard loopback-modem convention, "carrier present while attached"),
+     * all error bits stay zero, and TXEMPTY reflects "everything queued has
+     * been handed over". RTS was previously echoed at bit 6, which is the
+     * OverRun error flag -- a permanently raised error to any host that
+     * actually reads SERIAL_STATE, e.g. a programmer tool. */
     cdc_notify_buf[0] = 0x00U;                              /* bmRequestType, from device */
     cdc_notify_buf[1] = CDC_SERIAL_STATE_NOTIFY;
     cdc_notify_buf[2] = 0x00U;                              /* wValue  = 0 */
@@ -367,7 +397,7 @@ static void cdc_build_notify(void)
     cdc_notify_buf[6] = (uint8_t)CDC_LINE_CODING_SIZE;      /* wLength = 2 ... */
     cdc_notify_buf[7] = 0x00U;                              /* ... of the 16550 pair */
     cdc_notify_buf[8] = (uint8_t)((cdc_dtr ? 0x01U : 0x00U)
-                                | (cdc_rts ? 0x40U : 0x00U));
+                                | (cdc_rts ? 0x02U : 0x00U));
     cdc_notify_buf[9] = (uint8_t)(USB_CDC_IsTxDrained() ? 0x20U : 0x00U); /* TXEMPTY */
 }
 

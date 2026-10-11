@@ -164,7 +164,7 @@ const uint8_t  MyCfgDescr[] =
     0x02,                           // bInterfaceClass: Communications
     0x02,                           // bInterfaceSubClass: Abstract (modem)
     0x01,                           // bInterfaceProtocol: AT commands (none used)
-    0x05,                           // iInterface: string 5, "MoePCB UART"
+    0x05,                           // iInterface: string 5, "Cirno CMSIS-DAP"
 
     /* Header functional descriptor. wTotalLength is 0x0000 by PSTN1200 when an
      * IAD carries the association instead. */
@@ -315,12 +315,12 @@ const uint8_t  MyDapV2Info[] =
 #endif
 
 #ifdef REIMU_CDC_VCP
-/* Interface name, string index 5. "MoePCB UART" is eleven characters, so
- * bLength = 2 + 2*11 = 0x18. The count is the whole descriptor: a wrong value
+/* Interface name, string index 5. "Cirno CMSIS-DAP" is fifteen characters, so
+ * bLength = 2 + 2*15 = 0x20. The count is the whole descriptor: a wrong value
  * is invisible here and shows up on the wire as a host reading past the array.
  * firmware/tools/check_cfg_desc.py checks it against the array on every build. */
 const uint8_t  MyCdcInfo[] =
 {
-    0x18, 0x03, 'M', 0, 'o', 0, 'e', 0, 'P', 0, 'C', 0, 'B', 0, ' ', 0, 'U', 0, 'A', 0, 'R', 0, 'T', 0
+    0x20, 0x03, 'C', 0, 'i', 0, 'r', 0, 'n', 0, 'o', 0, ' ', 0, 'C', 0, 'M', 0, 'S', 0, 'I', 0, 'S', 0, '-', 0, 'D', 0, 'A', 0, 'P', 0
 };
 #endif
