@@ -81,7 +81,8 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=$TC <target>
 ```bash
 ps -eo pid,comm,args | grep -Ei "openocd|pyocd" | grep -v grep   # 必须为空
 pyocd list
-SERIAL=$(pyocd list | awk '/wch\.cn/ {for(i=1;i<=NF;i++) if($i=="CirnoMoePCB"){print $(i+1); exit}}')
+SERIAL=$(pyocd list | awk '/wch\.cn/ {for(i=1;i<=NF;i++) if($i=="CMSIS-DAP"){print $(i+1); exit}}')
+# 产品串是 "Cirno CMSIS-DAP"（含空格），按最后一个词 CMSIS-DAP 定位，再取其后一字段；
 # UID 无序列号后由端口推导，换口就变，每次现取；单探针可省略 -u
 ```
 

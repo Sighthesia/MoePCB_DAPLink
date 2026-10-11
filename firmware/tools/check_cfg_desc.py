@@ -478,14 +478,21 @@ def check_device(dev, rep):
     vid = dev[8] | (dev[9] << 8)
     pid = dev[10] | (dev[11] << 8)
     rep.ok("idVendor 0x%04X idProduct 0x%04X" % (vid, pid))
-    for index, label in ((12, "iManufacturer"), (13, "iProduct"),
-                         (14, "iSerialNumber")):
+    # Device descriptor layout: [0]=bLength [1]=type [2..3]=bcdUSB
+    # [4]=class [5]=subclass [6]=protocol [7]=EP0 [8..9]=VID [10..11]=PID
+    # [12..13]=bcdDevice, so the string indices live at 14/15/16 --
+    # not 12/13/14 (that off-by-two silently checked bcdDevice instead
+    # of the strings, and an iSerialNumber=0 never got noticed).
+    for index, label in ((14, "iManufacturer"), (15, "iProduct"),
+                         (16, "iSerialNumber")):
         if dev[index] != 0 and dev[index] >= len(KNOWN_DESCRIPTORS):
             rep.error("%s is %d but only %d string descriptors exist"
                       % (label, dev[index], len(KNOWN_DESCRIPTORS)))
-    if dev[14] == 0:
-        rep.error("iSerialNumber is 0; pyocd and openocd both select a probe "
-                  "by serial when more than one is attached")
+    if dev[16] == 0:
+        rep.note("iSerialNumber is 0 by design (all units share VID:PID "
+                 "1a86:8019, so a fixed serial would collide); select the "
+                 "probe by cmsis_dap_vid_pid, and take the UID from "
+                 "`pyocd list` live instead of hard-coding it")
 
 
 def main():
@@ -578,7 +585,7 @@ def main():
         4: "MyDapV2Info",
         5: "MyCdcInfo",
     }
-    for index in (dev[12], dev[13], dev[14]):
+    for index in (dev[14], dev[15], dev[16]):
         if index and index not in expected:
             rep.error("a device descriptor field uses string index %d, which "
                       "is not one of %s" % (index, sorted(expected)))

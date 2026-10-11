@@ -32,7 +32,15 @@ const uint8_t  MyDevDescr[] =
     0x00, DEF_IC_PRG_VER,                               // bcdDevice 1.00
     0x01,                                               // iManufacturer (String Index)
     0x02,                                               // iProduct (String Index)
-    0x03,                                               // iSerialNumber (String Index)
+    0x00,                                               // iSerialNumber: none on purpose.
+                                                        // Every unit shares VID:PID
+                                                        // 1a86:8019, so a fixed serial
+                                                        // would collide as soon as two
+                                                        // probes are attached. Select by
+                                                        // cmsis_dap_vid_pid instead.
+                                                        // MySerNumInfo stays defined for
+                                                        // the other images' linker
+                                                        // layout but is never referenced.
     0x01,                                               // bNumConfigurations 1
 };
 
@@ -275,14 +283,14 @@ const uint8_t  MyManuInfo[] =
 };
 
 /* Product Information */
-/* Must say "CMSIS-DAP". Hosts identify a probe by this string or by a known
- * VID:PID; pyocd's FindDap checks is_known_device_string(dev.product) and skips
- * anything it does not recognise, so shipping "CH32V20x" here makes the probe
- * invisible to pyocd, openocd and every other standard CMSIS-DAP host -- only
- * our own dap_probe.py could talk to it. */
+/* Must read "Cirno CMSIS-DAP": hosts show this in lsusb/pyocd list, and it is
+ * the only human-readable probe identity now that iSerialNumber is 0.
+ * "Cirno CMSIS-DAP" is 15 characters, so bLength = 2 + 2*15 = 0x20.
+ * pyocd still recognises the probe (VID:PID 1a86:8019 is known); select it
+ * with cmsis_dap_vid_pid, never by serial. */
 const uint8_t  MyProdInfo[] =
 {
-    0x14, 0x03, 'C', 0, 'M', 0, 'S', 0, 'I', 0, 'S', 0, '-', 0, 'D', 0, 'A', 0, 'P', 0
+    0x20, 0x03, 'C', 0, 'i', 0, 'r', 0, 'n', 0, 'o', 0, ' ', 0, 'C', 0, 'M', 0, 'S', 0, 'I', 0, 'S', 0, '-', 0, 'D', 0, 'A', 0, 'P', 0
 };
 
 /* Serial Number Information */
