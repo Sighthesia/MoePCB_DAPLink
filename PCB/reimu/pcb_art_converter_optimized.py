@@ -4,7 +4,7 @@ import numpy as np
 from scipy.ndimage import gaussian_filter1d
 
 # ==================== 1. 基础配置 ====================
-IMAGE_PATH = 'input_file_0.jpeg'
+IMAGE_PATH = 'reimu.png'
 OUTPUT_DXF = 'Reimu_ArtPCB_MeanShift_Smooth.dxf'
 OUTPUT_DIR = 'PCB_Layers_PNG'
 TARGET_MAX_DIM_MM = 98.0  
