@@ -1,7 +1,7 @@
 # Spec Contract: Bluetooth UART Wireless MoEPCB Link
 
 - **Created**: 2026-10-12
-- **Status**: Blocked on WCH BLE library package and design approval
+- **Status**: Research confirmed; implementation planning
 - **Target Files/Modules**: `firmware/dap/`, `firmware/Makefile`, `firmware/Link.ld`, `firmware/tools/`, WCH BLE library package
 
 ## 1. Core Objective
@@ -13,7 +13,7 @@ animation service.
 
 ## 2. Hard Constraints & Negative Rules (Non-negotiables)
 
-- [ ] **C-01**: Do not claim a working BLE driver until the exact WCH BLE library package, API revision, role configuration, and memory/linker requirements are identified.
+- [ ] **C-01**: Do not claim a working BLE driver until the exact WCH BLE library package, API revision, role configuration, and memory/linker requirements are identified. Public references found: `T0n0T/ch32v20x_usb_mux_uart_ble` and `qiogn/CH32V208RBT6-env-monitor`; their binary/library versions must still be pinned before integration.
 - [ ] **C-02**: Preserve the existing CMSIS-DAP/SWD service path and USB CDC VCP behavior.
 - [ ] **C-03**: Do not silently share USART1 with USB VCP; the firmware must expose an explicit build-time or runtime ownership policy.
 - [ ] **C-04**: Keep BLE transport/GATT callbacks separate from the MoEPCB packet protocol; BLE UART is a GATT service, not a physical UART/AT module.
@@ -21,7 +21,7 @@ animation service.
 
 ## 3. Atomized Acceptance Criteria (Checklist)
 
-- [ ] **AC-01**: CH32V208WBU6 on-chip BLE, WCH BLE library revision, supported roles, and library license/distribution source are documented.
+- [ ] **AC-01**: CH32V208WBU6 on-chip BLE, WCH BLE library revision, supported roles, and library license/distribution source are documented. Public reference implementations have been identified, but the library revision and license are not yet pinned.
 - [ ] **AC-02**: BLE clock source, RF/antenna PCB requirements, MAC address source, flash/SRAM reservation, and linker placement are documented.
 - [ ] **AC-03**: A BLE driver provides stack initialization, peripheral advertising, central scanning/connection where supported, bounded event/service processing, recovery, and observable link state.
 - [ ] **AC-04**: A framed MoEPCB wireless protocol defines packet type, length, sequence/duplicate behavior, integrity check, and maximum payload.
@@ -44,7 +44,8 @@ animation service.
 
 - [x] Initial repository and UART/VCP architecture survey
 - [x] Confirm target is the CH32V208WBU6 integrated BLE controller
-- [ ] Obtain/confirm WCH BLE library and role/API package
+- [x] Locate public WCH BLE library and role/API reference implementations
+- [ ] Pin the WCH BLE library revision and distribution/license boundary
 - [ ] Write BLE driver and build/linker integration
 - [ ] Implement and test MoEPCB wireless framing
 - [ ] Build firmware and run host-side parser tests
