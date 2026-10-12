@@ -46,6 +46,7 @@ animation service.
 - [x] Confirm target is the CH32V208WBU6 integrated BLE controller
 - [x] Locate public WCH BLE library and role/API reference implementations
 - [ ] Pin the WCH BLE library revision and distribution/license boundary
+- [x] Task 1 build gate implemented (`make check-ble-sdk`, `BLE_SDK_DIR`, `firmware/tools/BLE_SDK_LAYOUT.md`); package itself still unsupplied, AC-01/AC-02 remain unchecked
 - [ ] Write BLE driver and build/linker integration
 - [ ] Implement and test MoEPCB wireless framing
 - [ ] Build firmware and run host-side parser tests

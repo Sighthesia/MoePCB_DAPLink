@@ -39,6 +39,12 @@ WCH BLE 库集成形态参考公开的 CH32V208 项目。该项目使用预编�
 `baef0054588f4826548429ff4e7a9257d752ef2f` 不包含该 BLE 库，因此在库包
 导入前只能编译协议和适配接口的宿主测试，不能宣称固件 BLE 可运行。
 
+Task 1 依赖边界（已实现，未固定包）：`firmware/tools/check_ble_sdk.py`
+加 `make check-ble-sdk`（`BLE_SDK_DIR ?= ../vendor/wchble`）是唯一的包
+完整性门。普通目标不读 `BLE_SDK_DIR`。包事实记录在
+`firmware/tools/BLE_SDK_LAYOUT.md`，当前状态为 BLOCKED——包未提供，
+所有版本/许可证/内存字段均为 TBD，不得猜测。
+
 ## 3. 总体架构
 
 ```text

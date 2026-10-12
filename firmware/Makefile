@@ -1,6 +1,11 @@
 SDK_REPOSITORY := https://github.com/openwch/ch32v20x
 SDK_REVISION := baef0054588f4826548429ff4e7a9257d752ef2f
 SDK_DIR ?= ../vendor/ch32v20x
+# External WCH BLE stack package (bluetooth-wireless-link Task 1 boundary).
+# Not vendored: point BLE_SDK_DIR at a locally supplied, audited package;
+# see firmware/tools/BLE_SDK_LAYOUT.md. Only new BLE targets may read it --
+# ordinary (non-BLE) targets never depend on check-ble-sdk.
+BLE_SDK_DIR ?= ../vendor/wchble
 CROSS_COMPILE ?= riscv-none-embed-
 CC := $(CROSS_COMPILE)gcc
 OBJCOPY := $(CROSS_COMPILE)objcopy
@@ -144,6 +149,13 @@ clean:
 check-sdk:
 	@test -f "$(SDK_DIR)/.git/HEAD" && test "$$(git -C "$(SDK_DIR)" rev-parse HEAD)" = "$(SDK_REVISION)" || \
 	 test -f "$(SDK_DIR)/SDK_REVISION" && test "$$(cat "$(SDK_DIR)/SDK_REVISION")" = "$(SDK_REVISION)" || true
+
+# BLE package gate (bluetooth-wireless-link Task 1). Deliberately not a
+# prerequisite of any existing target: ordinary images must build with the
+# package absent. Add it only to new BLE targets.
+.PHONY: check-ble-sdk
+check-ble-sdk:
+	python3 tools/check_ble_sdk.py "$(BLE_SDK_DIR)"
 
 $(BUILD):
 	mkdir -p "$@"
