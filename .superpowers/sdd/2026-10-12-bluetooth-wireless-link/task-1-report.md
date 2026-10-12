@@ -89,9 +89,9 @@ WCH SDK. All tests below use temporary/local fixtures only; the package remains
   order-only prerequisites byte-for-byte. `BLE_SDK_DIR` appears only in
   the new variable/comment and `check-ble-sdk` recipe; no existing build rule
   depends on the gate.
-- The checker has one intentional contract boundary: supplied header or
-  manifest declarations establish the reviewed contract; missing contract symbols
-  fail, while header/archive extras are reported. No aliases are invented.
+- The checker now requires the reviewed header/manifest contract to exactly
+  match archive-defined global symbols; incomplete, duplicate, or ambiguous
+  manifests fail. No aliases are invented.
 
 ## Concerns
 
@@ -107,3 +107,31 @@ WCH SDK. All tests below use temporary/local fixtures only; the package remains
    ROM, Flash/SRAM reservations, and role-link results remain explicitly TBD;
    no BLE target or runtime claim is made until a local audited package is
    supplied.
+
+
+## Reviewer-fix report round 2 (2026-10-12)
+
+The second re-review findings are fixed. No real WCH SDK or third-party binary
+was added; all checks use the existing local RISC-V fixtures and installed
+RISC-V binutils.
+
+| Exact command / fixture | Output / result |
+|---|---|
+| `python3 -m py_compile firmware/tools/check_ble_sdk.py && git diff --check` | exit 0; static checks passed |
+| `CROSS_COMPILE=/home/Sighthesia/.platformio/packages/toolchain-riscv32-esp/bin/riscv32-esp-elf- python3 firmware/tools/check_ble_sdk.py /tmp/opencode/ble-sdk-fixtures-vwq_4m33/good` | exit 0; complete header contract equals archive symbols; member reports `ELF32`, `RISC-V`, `rv32...`, `soft-float ABI`; `PASS` |
+| incomplete manifest containing only `BLE_LibInit` | exit 1; `must exactly match supplied header declarations`; manifest and header sets printed |
+| duplicate manifest entry | exit 1; `duplicates symbol BLE_LibInit` |
+| wrapper named `riscv32-esp-elf-nm` delegating to host `nm` | exit 1; `wrapper scripts are not accepted` |
+| copied host `/usr/bin/nm` renamed `riscv32-esp-elf-nm` | exit 1; `binary lacks its RISC-V toolchain provenance marker riscv32-esp-elf` |
+| explicit `BLE_NM`, `BLE_READELF`, `BLE_AR` pointing to installed RISC-V binutils | exit 0; `PASS` |
+| present empty `wchble_rom.hex` | exit 1; `wchble_rom.hex is empty` |
+| two complete-fixture runs | `DETERMINISTIC_OUTPUT=identical` |
+| `make -C firmware check-ble-sdk` | exit 2; `../vendor/wchble` absent, so package remains **BLOCKED** |
+
+Tool provenance now requires native ELF binaries whose names identify a RISC-V
+triple, whose binary contains that triple marker, and whose binutils output
+advertises the expected RISC-V target/architecture support. Host tools and
+shell wrappers are rejected even when copied or placed under nonstandard paths.
+The reviewed symbol contract now exactly matches both the supplied headers and
+the archive-defined global symbols; incomplete, duplicate, or ambiguous
+manifests fail.

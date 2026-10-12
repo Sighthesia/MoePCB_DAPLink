@@ -45,59 +45,105 @@ def resolve_tool(name):
     return shutil.which(name)
 
 
-def is_host_tool(path, tool_name):
-    return os.path.realpath(path) in (
-        "/usr/bin/%s" % tool_name,
-        "/bin/%s" % tool_name,
-    )
+RISCV_TRIPLE_RE = re.compile(r"^riscv(?:32|64)?-[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def toolchain_triple(path, tool_name):
+    basename = os.path.basename(path or "")
+    suffix = "-" + tool_name
+    if not basename.endswith(suffix):
+        return None
+    triple = basename[: -len(suffix)]
+    return triple if RISCV_TRIPLE_RE.fullmatch(triple) else None
+
+
+def read_tool_bytes(path):
+    try:
+        with open(path, "rb") as handle:
+            return handle.read()
+    except OSError as exc:
+        raise RuntimeError("cannot inspect tool %s: %s" % (path, exc)) from exc
+
+
+def run_tool_probe(path, args):
+    try:
+        return subprocess.run(
+            [path] + args,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError("tool probe failed: %s" % exc) from exc
+
+
+def validate_tool(path, tool_name):
+    if path is None:
+        raise RuntimeError("%s tool is not available" % tool_name)
+    if not os.path.isfile(path) or not os.access(path, os.X_OK):
+        raise RuntimeError("%s rejected: missing or not executable" % path)
+    raw = read_tool_bytes(path)
+    if raw.startswith(b"#!"):
+        raise RuntimeError("%s rejected: wrapper scripts are not accepted" % path)
+    if not raw.startswith(b"\x7fELF"):
+        raise RuntimeError("%s rejected: tool must be a native ELF binary" % path)
+    triple = toolchain_triple(path, tool_name)
+    if triple is None:
+        raise RuntimeError(
+            "%s rejected: basename must identify a RISC-V toolchain %s" % (path, tool_name)
+        )
+    if triple.encode("ascii") not in raw:
+        raise RuntimeError(
+            "%s rejected: binary lacks its RISC-V toolchain provenance marker %s"
+            % (path, triple)
+        )
+    version = run_tool_probe(path, ["--version"])
+    if version.returncode != 0 or not re.search(r"GNU %s\b" % tool_name, version.stdout):
+        raise RuntimeError("%s rejected: not GNU binutils output" % path)
+    help_output = run_tool_probe(path, ["--help"]).stdout.lower()
+    if tool_name in ("nm", "ar") and "elf32-littleriscv" not in help_output:
+        raise RuntimeError("%s rejected: output does not advertise RISC-V targets" % path)
+    if tool_name == "readelf" and "arch-specific" not in help_output:
+        raise RuntimeError("%s rejected: output lacks architecture inspection support" % path)
+    return path
+
+
+def cross_compile_prefix():
+    prefix = os.environ.get("CROSS_COMPILE")
+    if not prefix:
+        return None
+    basename = os.path.basename(prefix.rstrip(os.path.sep))
+    if not basename.endswith("-"):
+        raise RuntimeError("CROSS_COMPILE must end in '-' and identify a RISC-V toolchain")
+    triple = basename[:-1]
+    if not RISCV_TRIPLE_RE.fullmatch(triple):
+        raise RuntimeError("CROSS_COMPILE must identify a RISC-V toolchain: %s" % prefix)
+    return prefix
 
 
 def find_nm():
     override = os.environ.get("BLE_NM")
     if override:
-        path = resolve_tool(override)
-        if path and not is_host_tool(path, "nm"):
-            return path
-        return None
-
-    prefix = os.environ.get("CROSS_COMPILE")
-    candidates = []
+        return validate_tool(resolve_tool(override), "nm")
+    prefix = cross_compile_prefix()
     if prefix:
-        candidates.append(prefix + "nm")
-    candidates += (
-        "riscv32-esp-elf-nm",
-        "riscv-none-embed-nm",
-        "riscv32-unknown-elf-nm",
-    )
-    for name in candidates:
-        path = resolve_tool(name)
-        if path and not is_host_tool(path, "nm"):
-            return path
-    return None
+        return validate_tool(resolve_tool(prefix + "nm"), "nm")
+    raise RuntimeError("set explicit BLE_NM or CROSS_COMPILE for a RISC-V nm tool")
 
 
 def find_companion(nm_path, tool_name):
     override = os.environ.get("BLE_%s" % tool_name.upper())
     if override:
-        path = resolve_tool(override)
-        return path if path and not is_host_tool(path, tool_name) else None
-
-    candidates = []
-    if nm_path.endswith("-nm"):
-        candidates.append(nm_path[: -len("-nm")] + "-" + tool_name)
-    prefix = os.environ.get("CROSS_COMPILE")
+        return validate_tool(resolve_tool(override), tool_name)
+    prefix = cross_compile_prefix()
     if prefix:
-        candidates.append(prefix + tool_name)
-    candidates += (
-        "riscv32-esp-elf-" + tool_name,
-        "riscv-none-embed-" + tool_name,
-        "riscv32-unknown-elf-" + tool_name,
+        return validate_tool(resolve_tool(prefix + tool_name), tool_name)
+    raise RuntimeError(
+        "set explicit BLE_%s or CROSS_COMPILE for a RISC-V %s tool"
+        % (tool_name.upper(), tool_name)
     )
-    for name in candidates:
-        path = resolve_tool(name)
-        if path and not is_host_tool(path, tool_name):
-            return path
-    return None
 
 
 def sha256_of(path):
@@ -128,6 +174,7 @@ def header_symbols(sdk_dir):
 
 def manifest_symbols(path):
     symbols = []
+    seen = set()
     with open(path, "r", errors="replace") as handle:
         for line_number, raw_line in enumerate(handle, 1):
             line = raw_line.split("#", 1)[0].strip()
@@ -140,8 +187,11 @@ def manifest_symbols(path):
                     "%s:%d must contain one C symbol name per line"
                     % (path, line_number)
                 )
+            if line in seen:
+                raise ValueError("%s:%d duplicates symbol %s" % (path, line_number, line))
+            seen.add(line)
             symbols.append(line)
-    return sorted(set(symbols))
+    return sorted(symbols)
 
 
 def reviewed_symbol_contract(sdk_dir):
@@ -151,9 +201,11 @@ def reviewed_symbol_contract(sdk_dir):
         symbols = manifest_symbols(manifest_path)
         if not symbols:
             raise ValueError("%s is empty; cannot establish a symbol contract" % SYMBOL_MANIFEST)
-        if header_documented and not set(symbols).issubset(header_documented):
+        if symbols != header_documented:
             raise ValueError(
-                "%s contains symbols not documented by supplied headers" % SYMBOL_MANIFEST
+                "%s must exactly match supplied header declarations; "
+                "manifest=%s headers=%s"
+                % (SYMBOL_MANIFEST, ",".join(symbols) or "<none>", ",".join(header_documented) or "<none>")
             )
         return symbols, "manifest:%s" % SYMBOL_MANIFEST
     symbols = header_documented
@@ -324,13 +376,10 @@ def main(argv):
     if failures:
         return fail("missing/empty files: %s" % ", ".join(failures))
 
-    nm_path = find_nm()
-    if nm_path is None:
-        return fail(
-            "no RISC-V cross-toolchain nm found (tried CROSS_COMPILE/BLE_NM, "
-            "riscv32-esp-elf-nm, riscv-none-embed-nm, "
-            "riscv32-unknown-elf-nm; host nm is not accepted)"
-        )
+    try:
+        nm_path = find_nm()
+    except RuntimeError as exc:
+        return fail(str(exc))
     print("INFO: nm=%s" % nm_path)
     lib_path = os.path.join(sdk_dir, "libwchble.a")
     try:
@@ -349,20 +398,6 @@ def main(argv):
         "INFO: documented contract symbols (%d): %s"
         % (len(documented), ", ".join(documented))
     )
-    if contract_source.startswith("manifest:"):
-        manifest_only = sorted(set(documented) - set(header_documented))
-        if manifest_only:
-            print(
-                "FAIL: manifest symbols not documented by supplied headers: %s"
-                % ", ".join(manifest_only)
-            )
-            return fail("manifest/header symbol contract mismatch")
-        header_only = sorted(set(header_documented) - set(documented))
-        if header_only:
-            print(
-                "INFO: header-declared symbols outside reviewed manifest (%d): %s"
-                % (len(header_only), ", ".join(header_only))
-            )
     print(
         "INFO: actual defined global symbols (%d): %s"
         % (len(defined), ", ".join(defined) or "<none>")
@@ -372,8 +407,8 @@ def main(argv):
     if missing:
         print("FAIL: documented symbols missing from archive: %s" % ", ".join(missing))
     if archive_only:
-        print("INFO: archive-only symbols outside documented contract (%d): %s" % (len(archive_only), ", ".join(archive_only)))
-    if missing:
+        print("FAIL: archive symbols outside documented contract: %s" % ", ".join(archive_only))
+    if missing or archive_only:
         return fail("header/manifest and archive symbol contract mismatch")
     print("OK: documented symbol contract agrees with libwchble.a")
 

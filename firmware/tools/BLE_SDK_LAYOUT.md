@@ -41,9 +41,12 @@ hashes are recorded, by the checker output.
   `-march=rv32imac -mabi=ilp32`; the archive must match — the checker
   requires a RISC-V machine type via readelf)
 - Symbol contract: function declarations in `wchble.h` / `wchble_rom.h`,
-  or a reviewed `ble_symbol_contract.txt` manifest; every contract symbol must
-  be present in the archive. Header/archive extras are reported informationally;
-  no hard-coded aliases are accepted.
+  or a reviewed `ble_symbol_contract.txt` manifest; the selected contract
+  source must exactly match the archive-defined global symbol set. Incomplete,
+  duplicate, or ambiguous manifests fail; no hard-coded aliases are accepted.
+- Tool provenance: `BLE_NM`, `BLE_READELF`, and `BLE_AR` or `CROSS_COMPILE`
+  must identify native RISC-V binutils binaries; wrappers, host tools, and
+  copied host binaries are rejected before archive validation.
 - Archive ABI evidence: every member must be ELF32 RISC-V, rv32, and
   soft-float/ILP32-compatible; the checker uses RISC-V `nm`, `readelf`, and `ar`.
 - `bleConfig_t` fields used by init: TBD (record field names and the
