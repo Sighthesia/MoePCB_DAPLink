@@ -19,7 +19,7 @@ make -C firmware check-ble-sdk          # default BLE_SDK_DIR=../vendor/wchble
 make -C firmware check-ble-sdk BLE_SDK_DIR=/path/to/package
 ```
 
-Required members (fixed names, non-empty, size + SHA-256 reported):
+Required members (fixed names, non-empty, size + SHA-256 reported; extra package files are allowed):
 
 | File | Purpose | State |
 |---|---|---|
@@ -40,9 +40,12 @@ hashes are recorded, by the checker output.
 - Compiler flags the library was built with: TBD (firmware builds
   `-march=rv32imac -mabi=ilp32`; the archive must match — the checker
   requires a RISC-V machine type via readelf)
-- Required symbols: `BLE_LibInit`, `TMOS_SystemProcess`,
-  `LLE_IRQLibHandler`, `BB_IRQHandler` (must be defined in
-  `libwchble.a`; missing symbols fail the gate with the actual list)
+- Symbol contract: function declarations in `wchble.h` / `wchble_rom.h`,
+  or a reviewed `ble_symbol_contract.txt` manifest; every contract symbol must
+  be present in the archive. Header/archive extras are reported informationally;
+  no hard-coded aliases are accepted.
+- Archive ABI evidence: every member must be ELF32 RISC-V, rv32, and
+  soft-float/ILP32-compatible; the checker uses RISC-V `nm`, `readelf`, and `ar`.
 - `bleConfig_t` fields used by init: TBD (record field names and the
   values the firmware passes)
 - Required `MEM_BUF` size: TBD bytes (do not size the heap by guessing)
@@ -50,7 +53,8 @@ hashes are recorded, by the checker output.
 - IRQ vector names the library handles: `BB_IRQHandler`,
   `LLE_IRQLibHandler` (confirm against the supplied headers; do not
   wire vectors until the package proves the names)
-- ROM image requirement (`wchble_rom.hex` needed or not): TBD
+- ROM image requirement (`wchble_rom.hex` needed or not): TBD; if present,
+  it must be non-empty
 - Flash reservation: TBD bytes at TBD placement (no `Link.ld` change
   until the package states it; fixed-address requirements must also
   adjust startup and flash range, not the linker script alone)

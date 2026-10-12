@@ -1,52 +1,16 @@
 #!/usr/bin/env python3
-"""check_ble_sdk.py - verify the external WCH BLE SDK package boundary.
+"""Verify the external WCH BLE SDK package boundary.
 
-Why this exists
----------------
-The CH32V208 BLE controller needs WCH's precompiled BLE stack, which the
-pinned `vendor/ch32v20x` revision baef0054588f4826548429ff4e7a9257d752ef2f
-does not contain. Until a package is supplied locally and audited, no BLE
-firmware target may claim to link or run. This checker is the build gate:
-`make check-ble-sdk` runs it, and only new BLE targets may depend on it --
-ordinary targets (`all`, `usb-dap-native-runtime`,
-`usb-dap-native-runtime-vcp`, `check`) never read `BLE_SDK_DIR`.
+The checker intentionally does not download or infer an SDK. It validates a
+locally supplied package and keeps BLE integration blocked until the package
+has a reviewed symbol contract and cross-toolchain evidence.
 
 Usage:
     python3 tools/check_ble_sdk.py "$(BLE_SDK_DIR)"
 
-Takes exactly one argument: the SDK directory. Exit status 0 when every
-check passes, 1 otherwise. Output is deterministic: required files are
-checked in a fixed order and symbol lists are printed sorted.
-
-What it verifies
-----------------
-1. The directory exists and contains exactly these non-empty files:
-       libwchble.a
-       wchble.h
-       wchble_rom.h
-       ble_task_scheduler.S
-   Each is reported with size and SHA-256. Missing or empty files fail.
-2. `libwchble.a` is inspected with the configured cross-toolchain `nm`
-   (`<CROSS_COMPILE>nm`, else `riscv32-esp-elf-nm`, `riscv-none-embed-nm`,
-   `riscv32-unknown-elf-nm`, falling back to host `nm`; override with
-   `BLE_NM`). These defined symbols are required:
-       BLE_LibInit, TMOS_SystemProcess, LLE_IRQLibHandler, BB_IRQHandler
-   If any is missing the checker fails and prints the actual defined
-   symbol list instead of guessing aliases. It also reports whether each
-   name is declared in the supplied headers, so a header that documents
-   different entry points shows up as an explicit discrepancy, not a
-   silent substitution.
-3. Best effort: `readelf -h` on the archive must show a RISC-V machine
-   type (rv32imac/ilp32 firmware ABI). If no readelf is found this step
-   is reported SKIP, not PASS.
-4. `wchble_rom.hex`, when present, is reported with size and SHA-256;
-   when absent it is reported as not supplied (it is optional).
-
-Reference: docs/superpowers/specs/2026-10-12-bluetooth-wireless-link-design.md
-section 2 and section 6, firmware/tools/BLE_SDK_LAYOUT.md.
-Public GitHub repositories (e.g. openwch/E_Card) are reference material
-only: their binaries must never be downloaded or committed, and a package
-counts as pinned only after this checker passes on a locally supplied copy.
+The SDK directory must contain the required files below. Extra package files
+are allowed. A PASS requires a RISC-V cross-toolchain ``nm`` plus archive
+member evidence for ELF32, RISC-V, rv32, and soft-float/ILP32-compatible ABI.
 """
 
 import hashlib
@@ -55,29 +19,19 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
-# Required package members, in the fixed (deterministic) check order.
+
 REQUIRED_FILES = (
     "libwchble.a",
     "wchble.h",
     "wchble_rom.h",
     "ble_task_scheduler.S",
 )
-
-# Optional package member.
 OPTIONAL_ROM_HEX = "wchble_rom.hex"
-
-# Symbols the BLE link tasks assume. These are the names the build gate
-# requires; if the supplied headers document different ones, the checker
-# fails with the actual list rather than aliasing.
-REQUIRED_SYMBOLS = (
-    "BLE_LibInit",
-    "TMOS_SystemProcess",
-    "LLE_IRQLibHandler",
-    "BB_IRQHandler",
-)
-
 HEADER_FILES = ("wchble.h", "wchble_rom.h")
+SYMBOL_MANIFEST = "ble_symbol_contract.txt"
+IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def fail(message):
@@ -85,10 +39,27 @@ def fail(message):
     return 1
 
 
+def resolve_tool(name):
+    if os.path.sep in name:
+        return name if os.path.isfile(name) and os.access(name, os.X_OK) else None
+    return shutil.which(name)
+
+
+def is_host_tool(path, tool_name):
+    return os.path.realpath(path) in (
+        "/usr/bin/%s" % tool_name,
+        "/bin/%s" % tool_name,
+    )
+
+
 def find_nm():
     override = os.environ.get("BLE_NM")
     if override:
-        return override if shutil.which(override) else None
+        path = resolve_tool(override)
+        if path and not is_host_tool(path, "nm"):
+            return path
+        return None
+
     prefix = os.environ.get("CROSS_COMPILE")
     candidates = []
     if prefix:
@@ -97,22 +68,35 @@ def find_nm():
         "riscv32-esp-elf-nm",
         "riscv-none-embed-nm",
         "riscv32-unknown-elf-nm",
-        "nm",
     )
     for name in candidates:
-        if shutil.which(name):
-            return name
+        path = resolve_tool(name)
+        if path and not is_host_tool(path, "nm"):
+            return path
     return None
 
 
-def find_readelf(nm_path):
-    if nm_path and nm_path.endswith("-nm"):
-        candidate = nm_path[: -len("-nm")] + "-readelf"
-        if shutil.which(candidate):
-            return candidate
-    for name in ("riscv32-esp-elf-readelf", "riscv-none-embed-readelf", "readelf"):
-        if shutil.which(name):
-            return name
+def find_companion(nm_path, tool_name):
+    override = os.environ.get("BLE_%s" % tool_name.upper())
+    if override:
+        path = resolve_tool(override)
+        return path if path and not is_host_tool(path, tool_name) else None
+
+    candidates = []
+    if nm_path.endswith("-nm"):
+        candidates.append(nm_path[: -len("-nm")] + "-" + tool_name)
+    prefix = os.environ.get("CROSS_COMPILE")
+    if prefix:
+        candidates.append(prefix + tool_name)
+    candidates += (
+        "riscv32-esp-elf-" + tool_name,
+        "riscv-none-embed-" + tool_name,
+        "riscv32-unknown-elf-" + tool_name,
+    )
+    for name in candidates:
+        path = resolve_tool(name)
+        if path and not is_host_tool(path, tool_name):
+            return path
     return None
 
 
@@ -124,18 +108,181 @@ def sha256_of(path):
     return digest.hexdigest()
 
 
-def header_declares(sdk_dir, symbol):
-    pattern = re.compile(r"\b%s\b" % re.escape(symbol))
-    found_in = []
+def strip_c_comments(text):
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.DOTALL)
+    return re.sub(r"//[^\n]*", " ", text)
+
+
+def header_symbols(sdk_dir):
+    """Return function declarations from the supplied public headers."""
+    declaration = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\([^;{}]*\)\s*;")
+    symbols = set()
     for name in HEADER_FILES:
         path = os.path.join(sdk_dir, name)
-        try:
-            with open(path, "r", errors="replace") as handle:
-                if pattern.search(handle.read()):
-                    found_in.append(name)
-        except OSError:
-            pass
-    return found_in
+        with open(path, "r", errors="replace") as handle:
+            text = strip_c_comments(handle.read())
+        text = re.sub(r"^\s*#.*$", "", text, flags=re.MULTILINE)
+        symbols.update(match.group(1) for match in declaration.finditer(text))
+    return sorted(symbols)
+
+
+def manifest_symbols(path):
+    symbols = []
+    with open(path, "r", errors="replace") as handle:
+        for line_number, raw_line in enumerate(handle, 1):
+            line = raw_line.split("#", 1)[0].strip()
+            if not line:
+                continue
+            if line.lower().startswith("required:"):
+                line = line.split(":", 1)[1].strip()
+            if not IDENTIFIER_RE.fullmatch(line):
+                raise ValueError(
+                    "%s:%d must contain one C symbol name per line"
+                    % (path, line_number)
+                )
+            symbols.append(line)
+    return sorted(set(symbols))
+
+
+def reviewed_symbol_contract(sdk_dir):
+    manifest_path = os.path.join(sdk_dir, SYMBOL_MANIFEST)
+    header_documented = header_symbols(sdk_dir)
+    if os.path.isfile(manifest_path):
+        symbols = manifest_symbols(manifest_path)
+        if not symbols:
+            raise ValueError("%s is empty; cannot establish a symbol contract" % SYMBOL_MANIFEST)
+        if header_documented and not set(symbols).issubset(header_documented):
+            raise ValueError(
+                "%s contains symbols not documented by supplied headers" % SYMBOL_MANIFEST
+            )
+        return symbols, "manifest:%s" % SYMBOL_MANIFEST
+    symbols = header_documented
+    if not symbols:
+        raise ValueError(
+            "supplied headers document no function symbols and %s is absent; "
+            "cannot establish an explicit reviewed symbol contract" % SYMBOL_MANIFEST
+        )
+    return symbols, "headers:%s" % ",".join(HEADER_FILES)
+
+
+def nm_defined_symbols(nm_path, lib_path):
+    try:
+        proc = subprocess.run(
+            [nm_path, "-g", "--defined-only", lib_path],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError("nm failed to run: %s" % exc) from exc
+    if proc.returncode != 0:
+        print(proc.stdout.strip())
+        raise RuntimeError("nm could not read libwchble.a (not a valid archive?)")
+    return sorted(
+        {
+            line.split()[-1]
+            for line in proc.stdout.splitlines()
+            if line.split() and not line.rstrip().endswith(":")
+        }
+    )
+
+
+def verify_archive_abi(nm_path, lib_path):
+    readelf_path = find_companion(nm_path, "readelf")
+    ar_path = find_companion(nm_path, "ar")
+    if readelf_path is None:
+        raise RuntimeError("no RISC-V readelf found; architecture/ABI evidence is mandatory")
+    if ar_path is None:
+        raise RuntimeError("no RISC-V ar found; archive members cannot be inspected")
+    print("INFO: readelf=%s" % readelf_path)
+    print("INFO: ar=%s" % ar_path)
+
+    archive = subprocess.run(
+        [ar_path, "t", lib_path],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    if archive.returncode != 0:
+        print(archive.stdout.strip())
+        raise RuntimeError("ar could not list libwchble.a")
+    members = [
+        line.strip()
+        for line in archive.stdout.splitlines()
+        if line.strip() and not line.strip().startswith(("/", "__.SYMDEF"))
+    ]
+    if not members:
+        raise RuntimeError("libwchble.a contains no inspectable archive members")
+
+    with tempfile.TemporaryDirectory(prefix="check-ble-sdk-") as temp_dir:
+        for index, member in enumerate(members):
+            extracted = os.path.join(temp_dir, "member-%04d.o" % index)
+            with open(extracted, "wb") as output:
+                proc = subprocess.run(
+                    [ar_path, "p", lib_path, member],
+                    stdout=output,
+                    stderr=subprocess.PIPE,
+                    timeout=60,
+                    check=False,
+                )
+            if proc.returncode != 0:
+                raise RuntimeError("ar failed to extract archive member %s" % member)
+
+            header = subprocess.run(
+                [readelf_path, "-h", extracted],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            attrs = subprocess.run(
+                [readelf_path, "-A", extracted],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            if header.returncode != 0:
+                print(header.stdout.strip())
+                raise RuntimeError("archive member %s is not an ELF object" % member)
+
+            class_match = re.search(r"Class:\s+ELF(\d+)", header.stdout)
+            machine_match = re.search(r"Machine:\s*(.+)", header.stdout)
+            flags_match = re.search(r"Flags:\s*(.+)", header.stdout)
+            arch_match = re.search(r'Tag_RISCV_arch:\s*"([^"]+)"', attrs.stdout)
+            elf_class = class_match.group(1) if class_match else "?"
+            machine = machine_match.group(1).strip() if machine_match else "?"
+            flags = flags_match.group(1).strip() if flags_match else "?"
+            arch = arch_match.group(1) if arch_match else "?"
+            soft_float = "soft-float ABI" in flags
+            print(
+                "INFO: member=%s Class=ELF%s Machine=%s Arch=%s Flags=%s ABI=%s"
+                % (
+                    member,
+                    elf_class,
+                    machine,
+                    arch,
+                    flags,
+                    "ILP32-compatible soft-float" if soft_float else "?",
+                )
+            )
+            if elf_class != "32":
+                raise RuntimeError("archive member %s is not ELF32" % member)
+            if "RISC-V" not in machine:
+                raise RuntimeError("archive member %s is not RISC-V" % member)
+            if not arch.lower().startswith("rv32"):
+                raise RuntimeError("archive member %s lacks rv32 architecture evidence" % member)
+            if not soft_float:
+                raise RuntimeError(
+                    "archive member %s lacks ILP32-compatible soft-float ABI evidence" % member
+                )
+    print("OK: architecture/ABI evidence verified for %d archive members" % len(members))
 
 
 def main(argv):
@@ -147,8 +294,6 @@ def main(argv):
         return fail("SDK directory not found: %s" % sdk_dir)
 
     failures = []
-
-    # Step 1: required files, fixed order.
     for name in REQUIRED_FILES:
         path = os.path.join(sdk_dir, name)
         if not os.path.isfile(path):
@@ -162,90 +307,80 @@ def main(argv):
             continue
         print("OK: %s size=%d sha256=%s" % (name, size, sha256_of(path)))
 
-    # Optional ROM image: reported, never required.
     rom_path = os.path.join(sdk_dir, OPTIONAL_ROM_HEX)
     if os.path.isfile(rom_path):
-        print(
-            "OK: %s size=%d sha256=%s (optional, supplied)"
-            % (OPTIONAL_ROM_HEX, os.path.getsize(rom_path), sha256_of(rom_path))
-        )
+        rom_size = os.path.getsize(rom_path)
+        if rom_size == 0:
+            print("FAIL: %s is empty" % OPTIONAL_ROM_HEX)
+            failures.append(OPTIONAL_ROM_HEX)
+        else:
+            print(
+                "OK: %s size=%d sha256=%s (optional, supplied)"
+                % (OPTIONAL_ROM_HEX, rom_size, sha256_of(rom_path))
+            )
     else:
         print("NOTE: %s not supplied (optional)" % OPTIONAL_ROM_HEX)
 
     if failures:
         return fail("missing/empty files: %s" % ", ".join(failures))
 
-    # Step 2: symbol inspection of the static library.
     nm_path = find_nm()
     if nm_path is None:
         return fail(
-            "no nm tool found (tried CROSS_COMPILE/BLE_NM, "
+            "no RISC-V cross-toolchain nm found (tried CROSS_COMPILE/BLE_NM, "
             "riscv32-esp-elf-nm, riscv-none-embed-nm, "
-            "riscv32-unknown-elf-nm, nm)"
+            "riscv32-unknown-elf-nm; host nm is not accepted)"
         )
     print("INFO: nm=%s" % nm_path)
     lib_path = os.path.join(sdk_dir, "libwchble.a")
     try:
-        proc = subprocess.run(
-            [nm_path, "-g", "--defined-only", lib_path],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=60,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        return fail("nm failed to run: %s" % exc)
-    if proc.returncode != 0:
-        print(proc.stdout.strip())
-        return fail("nm could not read libwchble.a (not a valid archive?)")
-    defined = sorted(
-        {
-            line.split()[-1]
-            for line in proc.stdout.splitlines()
-            if line.split() and not line.rstrip().endswith(":")
-        }
-    )
-    missing = [sym for sym in REQUIRED_SYMBOLS if sym not in defined]
-    for sym in REQUIRED_SYMBOLS:
-        declared = header_declares(sdk_dir, sym)
-        if declared:
-            print("INFO: %s declared in %s" % (sym, ", ".join(declared)))
-        else:
-            print("INFO: %s not named in supplied headers" % sym)
-    if missing:
-        print("FAIL: missing required symbols: %s" % ", ".join(missing))
-        print("INFO: actual defined global symbols (%d):" % len(defined))
-        for sym in defined:
-            print("    %s" % sym)
-        return fail(
-            "libwchble.a does not export the required entry points; "
-            "not guessing aliases"
-        )
-    print(
-        "OK: required symbols present (%d defined total): %s"
-        % (len(defined), ", ".join(REQUIRED_SYMBOLS))
-    )
+        defined = nm_defined_symbols(nm_path, lib_path)
+        documented, contract_source = reviewed_symbol_contract(sdk_dir)
+        header_documented = header_symbols(sdk_dir)
+    except (OSError, ValueError, RuntimeError) as exc:
+        return fail(str(exc))
 
-    # Step 3: architecture sanity, best effort.
-    readelf_path = find_readelf(nm_path)
-    if readelf_path is None:
-        print("SKIP: no readelf found; ABI/arch check not performed")
-    else:
-        try:
-            proc = subprocess.run(
-                [readelf_path, "-h", lib_path],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                timeout=60,
+    print("INFO: symbol contract source=%s" % contract_source)
+    print(
+        "INFO: header-declared symbols (%d): %s"
+        % (len(header_documented), ", ".join(header_documented) or "<none>")
+    )
+    print(
+        "INFO: documented contract symbols (%d): %s"
+        % (len(documented), ", ".join(documented))
+    )
+    if contract_source.startswith("manifest:"):
+        manifest_only = sorted(set(documented) - set(header_documented))
+        if manifest_only:
+            print(
+                "FAIL: manifest symbols not documented by supplied headers: %s"
+                % ", ".join(manifest_only)
             )
-        except (OSError, subprocess.SubprocessError) as exc:
-            return fail("readelf failed to run: %s" % exc)
-        machines = sorted(set(re.findall(r"Machine:\s*(.+)", proc.stdout)))
-        print("INFO: readelf=%s Machine=%s" % (readelf_path, "; ".join(machines) or "?"))
-        if not any("RISC-V" in entry for entry in machines):
-            print(proc.stdout.strip())
-            return fail("libwchble.a is not a RISC-V archive (need rv32imac/ilp32)")
+            return fail("manifest/header symbol contract mismatch")
+        header_only = sorted(set(header_documented) - set(documented))
+        if header_only:
+            print(
+                "INFO: header-declared symbols outside reviewed manifest (%d): %s"
+                % (len(header_only), ", ".join(header_only))
+            )
+    print(
+        "INFO: actual defined global symbols (%d): %s"
+        % (len(defined), ", ".join(defined) or "<none>")
+    )
+    missing = sorted(set(documented) - set(defined))
+    archive_only = sorted(set(defined) - set(documented))
+    if missing:
+        print("FAIL: documented symbols missing from archive: %s" % ", ".join(missing))
+    if archive_only:
+        print("INFO: archive-only symbols outside documented contract (%d): %s" % (len(archive_only), ", ".join(archive_only)))
+    if missing:
+        return fail("header/manifest and archive symbol contract mismatch")
+    print("OK: documented symbol contract agrees with libwchble.a")
+
+    try:
+        verify_archive_abi(nm_path, lib_path)
+    except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+        return fail(str(exc))
 
     print("PASS: BLE SDK package boundary verified: %s" % sdk_dir)
     return 0
