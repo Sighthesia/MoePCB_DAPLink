@@ -105,6 +105,16 @@ class FrameProtocolTests(unittest.TestCase):
         self.assertEqual(decoded, [ref.decode_frame(valid)])
         self.assertEqual(parser.version_errors, 1)
 
+    def test_invalid_version_preserves_trailing_sof_across_fragments(self):
+        frame = ref.Frame(version=1, frame_type=0x56, flags=0,
+                          sequence=8, payload=b"after-trailing-sof")
+        encoded = ref.encode_frame(frame)
+        parser = ref.Parser()
+
+        self.assertEqual(parser.feed(b"MP\x4D"), [])
+        self.assertEqual(parser.feed(encoded[1:]), [frame])
+        self.assertEqual(parser.version_errors, 1)
+
     def test_crc_failure_is_rejected_and_parser_resynchronizes(self):
         valid = ref.encode_frame(
             ref.Frame(version=1, frame_type=0x77, flags=0,
@@ -118,6 +128,39 @@ class FrameProtocolTests(unittest.TestCase):
         decoded = parser.feed(bytes(bad_crc) + valid)
 
         self.assertEqual(decoded, [ref.decode_frame(valid)])
+        self.assertEqual(parser.crc_errors, 1)
+
+    def test_crc_failure_scans_candidate_for_next_sof(self):
+        embedded = [
+            ref.Frame(version=1, frame_type=0x91, flags=0,
+                      sequence=1, payload=b"first"),
+            ref.Frame(version=1, frame_type=0x92, flags=0,
+                      sequence=2, payload=b"second"),
+        ]
+        payload = ref.encode_frame(embedded[0]) + ref.encode_frame(embedded[1])
+        payload += b"\xAA" * (ref.MOEPCB_LINK_MAX_PAYLOAD - len(payload))
+        bad = bytearray(ref.encode_frame(
+            ref.Frame(version=1, frame_type=0x90, flags=0,
+                      sequence=0, payload=payload)))
+        bad[-1] ^= 0x01
+        parser = ref.Parser()
+
+        decoded = parser.feed(bytes(bad))
+
+        self.assertEqual(decoded, embedded)
+        self.assertEqual(parser.crc_errors, 1)
+
+    def test_crc_failure_preserves_trailing_sof_across_fragments(self):
+        first = ref.Frame(version=1, frame_type=0x93, flags=0,
+                          sequence=3, payload=b"bad")
+        second = ref.Frame(version=1, frame_type=0x94, flags=0,
+                           sequence=4, payload=b"good")
+        bad = bytearray(ref.encode_frame(first))
+        bad[-1] = 0x4D
+        parser = ref.Parser()
+
+        self.assertEqual(parser.feed(bytes(bad)), [])
+        self.assertEqual(parser.feed(ref.encode_frame(second)[1:]), [second])
         self.assertEqual(parser.crc_errors, 1)
 
     def test_garbage_and_partial_sof_resynchronize(self):
@@ -142,6 +185,28 @@ class SequenceTests(unittest.TestCase):
         self.assertEqual(state.accept(0x7F), ref.SEQUENCE_NEW)
         self.assertEqual(state.accept(0x80), ref.SEQUENCE_NEW)
         self.assertEqual(state.accept(0x01), ref.SEQUENCE_STALE)
+
+    def test_exact_half_range_is_stale(self):
+        state = ref.SequenceState()
+
+        self.assertEqual(state.accept(0x00), ref.SEQUENCE_NEW)
+        self.assertEqual(state.accept(0x80), ref.SEQUENCE_STALE)
+
+    def test_connection_reset_flag_contract(self):
+        state = ref.SequenceState(generation=10)
+
+        self.assertEqual(state.accept(100), ref.SEQUENCE_NEW)
+        self.assertEqual(state.accept(7, flags=ref.SEQUENCE_CONNECTION_RESET),
+                         ref.SEQUENCE_NEW)
+        self.assertEqual(state.generation, 11)
+        self.assertEqual(state.accept(7, flags=ref.SEQUENCE_CONNECTION_RESET),
+                         ref.SEQUENCE_DUPLICATE)
+        self.assertEqual(state.generation, 11)
+        self.assertEqual(state.accept(7), ref.SEQUENCE_DUPLICATE)
+
+        state.reset()
+        self.assertEqual(state.generation, 12)
+        self.assertEqual(state.accept(3), ref.SEQUENCE_NEW)
 
     def test_connection_generation_resets_sequence_window(self):
         state = ref.SequenceState(generation=10)

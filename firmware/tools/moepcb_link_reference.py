@@ -1,4 +1,10 @@
-"""Reference implementation of the MoEPCB wireless frame protocol."""
+"""Reference implementation of the MoEPCB wireless frame protocol.
+
+The connection-reset flag starts a new receiver sequence generation and the
+flagged frame is accepted as the first NEW frame. Link lifecycle code can use
+SequenceState.reset() when the connection event itself is the generation
+boundary.
+"""
 
 from dataclasses import dataclass
 
@@ -100,12 +106,12 @@ class Parser:
                 break
             if self._buffer[2] != MOEPCB_LINK_VERSION:
                 self.version_errors += 1
-                del self._buffer[0]
+                self._resync_buffer()
                 continue
             payload_len = int.from_bytes(self._buffer[6:8], "little")
             if payload_len > MOEPCB_LINK_MAX_PAYLOAD:
                 self.length_errors += 1
-                del self._buffer[0]
+                self._resync_buffer()
                 continue
             frame_len = 10 + payload_len
             if len(self._buffer) < frame_len:
@@ -119,14 +125,38 @@ class Parser:
                     self.crc_errors += 1
                 else:
                     self.length_errors += 1
-                # The candidate is discarded; the next SOF in the remaining
-                # stream will be considered on the next loop iteration.
+                self._buffer = bytearray(self._next_sof_suffix(candidate)) + self._buffer
         return frames
+
+    def _resync_buffer(self):
+        """Drop through the next SOF, retaining a trailing 0x4D prefix."""
+        next_sof = self._buffer.find(SOF, 1)
+        if next_sof >= 0:
+            del self._buffer[:next_sof]
+        elif self._buffer[-1:] == SOF[:1]:
+            self._buffer[:] = self._buffer[-1:]
+        else:
+            self._buffer.clear()
+
+    @staticmethod
+    def _next_sof_suffix(candidate: bytes) -> bytes:
+        next_sof = candidate.find(SOF, 1)
+        if next_sof >= 0:
+            return candidate[next_sof:]
+        if candidate.endswith(SOF[:1]):
+            return candidate[-1:]
+        return b""
 
 
 class SequenceState:
     def __init__(self, generation=0):
         self.generation = generation
+        self.initialized = False
+        self.last_sequence = 0
+
+    def reset(self):
+        """Start a new connection generation and clear the sequence window."""
+        self.generation += 1
         self.initialized = False
         self.last_sequence = 0
 
@@ -136,9 +166,9 @@ class SequenceState:
         if generation is not None and generation != self.generation:
             self.generation = generation
             self.initialized = False
-        if flags & SEQUENCE_CONNECTION_RESET:
-            self.generation += 1
-            self.initialized = False
+        if (flags & SEQUENCE_CONNECTION_RESET and
+                (not self.initialized or sequence != self.last_sequence)):
+            self.reset()
         if not self.initialized:
             self.last_sequence = sequence
             self.initialized = True
