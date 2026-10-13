@@ -68,9 +68,12 @@ BLE_SDK_CPPFLAGS := -I$(BLE_SDK_DIR)
 BLE_SDK_LDFLAGS := -L$(BLE_SDK_DIR) -lwchble
 BLE_ADAPTER_SOURCES := $(DAP_DIR)/moepcb_ble_wch.c \
                          $(DAP_DIR)/moepcb_ble_profile.c \
-                         $(DAP_DIR)/moepcb_ble_transport.c
+                         $(DAP_DIR)/moepcb_ble_transport.c \
+                         $(DAP_DIR)/moepcb_ble_peer.c \
+                         $(DAP_DIR)/moepcb_ble_central.c
 BLE_ADAPTER_HEADERS := $(DAP_DIR)/moepcb_ble_config.h $(DAP_DIR)/moepcb_ble_wch.h \
-                       $(DAP_DIR)/moepcb_ble_profile.h $(DAP_DIR)/moepcb_ble_transport.h
+                       $(DAP_DIR)/moepcb_ble_profile.h $(DAP_DIR)/moepcb_ble_transport.h \
+                       $(DAP_DIR)/moepcb_ble_peer.h $(DAP_DIR)/moepcb_ble_central.h
 CPPFLAGS := -DCH32V20x_D8W -I. -I$(DAP_DIR) -I$(CMSIS_DIR) -I$(DEBUG) -I$(SRC)/Peripheral/inc -I$(SRC)/Core -I$(EXAMPLE)
 CFLAGS := -march=rv32imac -mabi=ilp32 -std=gnu99 -Os -g3 -ffreestanding -fno-common -ffunction-sections -fdata-sections -Wall -Wextra -Werror
 DAP_CFLAGS := $(filter-out -Werror,$(CFLAGS)) -Wno-unused-parameter -Wno-attributes
@@ -157,7 +160,7 @@ MOEPCB_LINK_HOST_TEST := $(BUILD)/moepcb_link_protocol_host_test
 MOEPCB_LINK_HOST_CC ?= cc
 MOEPCB_LINK_HOST_CFLAGS ?= -std=c99 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer
 
-.PHONY: test-moepcb-link test-moepcb-ble-profile
+.PHONY: test-moepcb-link test-moepcb-ble-profile test-moepcb-ble-central
 test-moepcb-link: $(MOEPCB_LINK_HOST_TEST)
 	PYTHONPATH=.. python3 -m unittest -v firmware.tools.test_moepcb_link_protocol
 	python3 -m py_compile tools/moepcb_link_reference.py tools/test_moepcb_link_protocol.py
@@ -174,8 +177,16 @@ test-moepcb-ble-profile: $(MOEPCB_BLE_PROFILE_HOST_TEST)
 $(MOEPCB_BLE_PROFILE_HOST_TEST): $(DAP_DIR)/moepcb_ble_profile.c $(DAP_DIR)/moepcb_ble_transport.c $(DAP_DIR)/moepcb_ble_profile.h $(DAP_DIR)/moepcb_ble_transport.h $(DAP_DIR)/moepcb_ble_config.h tools/test_moepcb_ble_profile.c | $(BUILD)
 	$(MOEPCB_LINK_HOST_CC) $(MOEPCB_LINK_HOST_CFLAGS) -I$(DAP_DIR) $(DAP_DIR)/moepcb_ble_profile.c $(DAP_DIR)/moepcb_ble_transport.c tools/test_moepcb_ble_profile.c -o $@
 
+MOEPCB_BLE_CENTRAL_HOST_TEST := $(BUILD)/moepcb_ble_central_host_test
+
+test-moepcb-ble-central: $(MOEPCB_BLE_CENTRAL_HOST_TEST)
+	$<
+
+$(MOEPCB_BLE_CENTRAL_HOST_TEST): $(DAP_DIR)/moepcb_ble_profile.c $(DAP_DIR)/moepcb_ble_transport.c $(DAP_DIR)/moepcb_ble_peer.c $(DAP_DIR)/moepcb_ble_central.c $(DAP_DIR)/moepcb_ble_profile.h $(DAP_DIR)/moepcb_ble_transport.h $(DAP_DIR)/moepcb_ble_peer.h $(DAP_DIR)/moepcb_ble_central.h $(DAP_DIR)/moepcb_ble_config.h tools/test_moepcb_ble_central.c | $(BUILD)
+	$(MOEPCB_LINK_HOST_CC) $(MOEPCB_LINK_HOST_CFLAGS) -I$(DAP_DIR) $(DAP_DIR)/moepcb_ble_profile.c $(DAP_DIR)/moepcb_ble_transport.c $(DAP_DIR)/moepcb_ble_peer.c $(DAP_DIR)/moepcb_ble_central.c tools/test_moepcb_ble_central.c -o $@
+
 clean:
-	rm -f $(BUILD)/cirno_gpio_test.* $(BUILD)/cirno_h1_pinmap.* $(BUILD)/cirno_dap.* $(BUILD)/cirno_usb_hid_probe.* $(BUILD)/cirno_usb_dap_isolation.* $(BUILD)/cirno_usb_dap_native.* $(BUILD)/cirno_usb_dap_native_runtime*.* $(BUILD)/cirno_usb_dap_debug_*.* $(BUILD)/cirno_swd_selftest*.* $(MOEPCB_LINK_HOST_TEST) $(MOEPCB_BLE_PROFILE_HOST_TEST)
+	rm -f $(BUILD)/cirno_gpio_test.* $(BUILD)/cirno_h1_pinmap.* $(BUILD)/cirno_dap.* $(BUILD)/cirno_usb_hid_probe.* $(BUILD)/cirno_usb_dap_isolation.* $(BUILD)/cirno_usb_dap_native.* $(BUILD)/cirno_usb_dap_native_runtime*.* $(BUILD)/cirno_usb_dap_debug_*.* $(BUILD)/cirno_swd_selftest*.* $(MOEPCB_LINK_HOST_TEST) $(MOEPCB_BLE_PROFILE_HOST_TEST) $(MOEPCB_BLE_CENTRAL_HOST_TEST)
 check-sdk:
 	@test -f "$(SDK_DIR)/.git/HEAD" && test "$$(git -C "$(SDK_DIR)" rev-parse HEAD)" = "$(SDK_REVISION)" || \
 	 test -f "$(SDK_DIR)/SDK_REVISION" && test "$$(cat "$(SDK_DIR)/SDK_REVISION")" = "$(SDK_REVISION)" || true

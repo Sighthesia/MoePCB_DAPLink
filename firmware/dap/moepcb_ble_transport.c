@@ -101,6 +101,11 @@ uint8_t MoEPCB_BleTransportConnected(void)
     return g_connected;
 }
 
+uint16_t MoEPCB_BleTransportConnectionHandle(void)
+{
+    return g_conn_handle;
+}
+
 uint16_t MoEPCB_BleTransportPayloadLimit(void)
 {
     return g_payload_limit;

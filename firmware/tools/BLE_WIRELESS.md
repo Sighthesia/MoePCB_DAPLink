@@ -164,3 +164,97 @@ sources through `BLE_ADAPTER_SOURCES` but still stops at `check-ble-sdk`
 service discovery, RX write, TX Notify, disconnect, re-advertisement)
 is documented here as the acceptance procedure and must run where the
 SDK and hardware exist; it was not executed in this environment.
+
+## Task 5 boundary (Central peer/discovery scaffolding; radio BLOCKED)
+
+Task 5 adds only project-owned Central peer-filter and discovery
+progress state. No WCH Central/GATT APIs (`GAPRole_Central`,
+`GATT_InitClient`, `PERIPHERAL_MAX_CONNECTION` /
+`CENTRAL_MAX_CONNECTION`, or any scan/connect/discover/MTU/CCCD call)
+are declared or called, and no linkable Central image is claimed: the
+`usb-dap-native-runtime-ble-central` target still fails closed at
+`check-ble-sdk` (no package, no `Link_ble.ld`) before any link step,
+so the brief Step 5 map grep has no `.map` to run against. Source grep
+confirms none of those symbols appear in the new files.
+
+### Peer filter (brief Step 2, project-owned logic only)
+
+`firmware/dap/moepcb_ble_peer.h/.c` implements the scan candidate
+test and the single-peer address slot:
+
+- `MoEPCB_BlePeerMatchScan()` filters on the service UUID first and
+  the `MoEPCB-` name second: a missing NUS service UUID always
+  rejects, even with a matching name. The name accepts the full
+  `MoEPCB-XXXX` device name (prefix) or the exact shortened `MoEPCB`
+  advertising name; anything else (`Stranger`, `MoEPCBX`, lowercase,
+  empty, NULL) rejects. Scanners must never filter on the name alone.
+- `MoEPCB_BlePeerStore()` records the address type and 6 address
+  bytes from the scan event; `GetAddr` copies them out, `Clear`
+  forgets the peer. One slot only; the single-active-peer rule is
+  enforced by the Central machine (below), not by the slot.
+
+### Central state machine (brief Steps 1/3/4, project-owned only)
+
+`firmware/dap/moepcb_ble_central.h/.c` provides the required
+`MoEPCB_BleCentralStart / Service / Connected / Send /
+SetRxCallback` interface over the state sequence `IDLE`, `SCANNING`,
+`CONNECTING`, `CONNECTED` (link up, discovery outstanding),
+`DISCOVERING_SERVICES`, `DISCOVERING_CHARACTERISTICS`,
+`DISCOVERING_DESCRIPTORS`, `READY`, `ERROR`:
+
+- `Start()` enters `SCANNING` and returns `BLOCKED (-2)` while the
+  package is unavailable. With a link up it leaves everything
+  untouched (also `BLOCKED`), so a stray Start can never disturb a
+  live peer or orphan the transport queues; failed-link recovery is
+  disconnect-first. The boot scan-retry gate is armed, so `Service`
+  alone never auto-starts scanning -- only `Start` does.
+- Discovery enters `READY` only after the service, RX, TX and CCCD
+  handles are all valid, the MTU exchange stored the negotiated
+  payload limit (via `MoEPCB_BleTransportSetPayloadLimit`, never an
+  assumed 20), and the CCCD write completed. MTU and CCCD completion
+  may arrive in either order. Incomplete reports (zero status, zero
+  handle) stall the step without failing; nonzero status moves to
+  `ERROR` with the scan retry armed. `Connected()` is true only in
+  `READY`: frames must wait for discovery, not just link-up.
+- `Send()` delegates to the shared transport only in `READY`
+  (`OK`/`BUSY`/`ERR_ARG`/`BLOCKED`, nothing queued while blocked).
+- Generation increments on every successful `OnConnected`. Older
+  generations leave no frames behind because connect/disconnect
+  reset the transport queues; non-live-handle events are ignored and
+  counted (`StaleEventCount`). A second `OnConnected` while a link
+  is up is rejected without disturbing the first.
+- `OnDisconnected` (live handle only) resets transport queues,
+  handles, discovery flags and the peer slot, then arms the bounded
+  `MOEPCB_BLE_CENTRAL_SCAN_RETRY_DELAY_CALLS` gate; `Service` ticks
+  it once per call and re-enters `SCANNING` when ready, then drains
+  at most `budget` RX chunks to the registered callback.
+- RX notifications are accepted only from the live handle while a
+  link is up and forwarded to the transport RX queue; TX completions
+  forward to the transport completion handler.
+
+### Transport/config/build deltas
+
+- `moepcb_ble_transport.h/.c`: new `MoEPCB_BleTransportConnectionHandle()`
+  accessor (meaningful only while connected) for the Central
+  single-peer identity check. No queueing, handle, or limit semantics
+  changed; the Task 4 host test still passes unmodified.
+- `moepcb_ble_config.h`: new `MOEPCB_BLE_CENTRAL_SCAN_RETRY_DELAY_CALLS`
+  (default 500, `#error`-guarded). No heap/RTC/IRQ/WCH layout facts.
+- `firmware/Makefile`: Central/peer sources and headers appended to
+  `BLE_ADAPTER_SOURCES / BLE_ADAPTER_HEADERS` only, so the Central
+  target picks them up while ordinary runtime/VCP rules are untouched
+  (verified: zero `MOEPCB_BLE`/SDK tokens in their dry-run). New
+  `test-moepcb-ble-central` host target builds
+  `build/moepcb_ble_central_host_test` (gitignored like the other
+  host-test binaries). `usb_dap_native_runtime_main.c` untouched: no
+  new runtime wiring while the stack binding is absent.
+
+Covered by `make -C firmware test-moepcb-ble-central` (strict
+`-std=c99 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined`):
+filter matrix, store/get/clear, boot gate, Start/BLOCKED, scan filter
++ late-scan ignore, first-link generation, second-connection reject,
+stale/out-of-order discovery ignore, discovery walk with incomplete
+stalls, MTU/CCCD ordering to READY, TX + completion flow, RX notify
+via budgeted Service drain, Start-while-READY no-op, disconnect
+reset + bounded rescan, cross-link queue reset, discovery/CCCD
+failure ERROR + recovery, ERROR-with-link Start guard.

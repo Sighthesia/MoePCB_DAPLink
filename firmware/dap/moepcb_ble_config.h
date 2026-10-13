@@ -94,6 +94,16 @@
 #define MOEPCB_BLE_ADV_RETRY_DELAY_CALLS 500U
 #endif
 
+/*
+ * Cooperative main-loop calls before the Central re-enters SCANNING after
+ * a disconnect or a discovery/radio failure.  Boot state is armed (not
+ * ready): the gate only bounds Service-driven re-entry, while
+ * MoEPCB_BleCentralStart enters SCANNING directly and is never gated.
+ */
+#ifndef MOEPCB_BLE_CENTRAL_SCAN_RETRY_DELAY_CALLS
+#define MOEPCB_BLE_CENTRAL_SCAN_RETRY_DELAY_CALLS 500U
+#endif
+
 #if (MOEPCB_BLE_ATT_DEFAULT_PAYLOAD == 0U)
 #error "MOEPCB_BLE_ATT_DEFAULT_PAYLOAD must be non-zero"
 #endif
@@ -112,6 +122,10 @@
 
 #if (MOEPCB_BLE_ADV_RETRY_DELAY_CALLS == 0U)
 #error "MOEPCB_BLE_ADV_RETRY_DELAY_CALLS must be non-zero"
+#endif
+
+#if (MOEPCB_BLE_CENTRAL_SCAN_RETRY_DELAY_CALLS == 0U)
+#error "MOEPCB_BLE_CENTRAL_SCAN_RETRY_DELAY_CALLS must be non-zero"
 #endif
 
 /*

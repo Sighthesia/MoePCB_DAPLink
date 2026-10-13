@@ -51,6 +51,14 @@ void MoEPCB_BleTransportOnDisconnect(uint16_t conn_handle);
 uint8_t MoEPCB_BleTransportConnected(void);
 
 /*
+ * Live connection handle for the Central single-peer identity check.
+ * Meaningful only while Connected() is nonzero; the disconnect path
+ * clears it to 0, and no value is reserved as an "invalid" sentinel
+ * (only handle identity is enforced, here and in the Central).
+ */
+uint16_t MoEPCB_BleTransportConnectionHandle(void);
+
+/*
  * Negotiated ATT payload limit in bytes.  Starts at the default-20 value
  * from moepcb_ble_config.h; the future MTU-exchange handler narrows it via
  * the setter (0 is ignored, values above the max are clamped).
