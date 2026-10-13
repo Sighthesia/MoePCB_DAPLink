@@ -34,6 +34,26 @@ No wire-format fields or constants changed. The C implementation remains freesta
 | `python3 -m py_compile firmware/tools/moepcb_link_reference.py firmware/tools/test_moepcb_link_protocol.py` | exit 0 |
 | `git diff --check` | exit 0; no whitespace errors |
 
+## Round 2 review fix
+
+The scoped re-review found that the public legacy `MoEPCB_LinkParserFeed()` wrapper
+still discarded the consumed-byte result. It could therefore emit the first frame
+from a multi-frame buffer and silently drop the trailing bytes. The unsafe wrapper
+and declaration were removed; `MoEPCB_LinkParserFeedConsumed()` is now the only
+public feed API and its contract requires callers to advance by `consumed` until
+the input fragment is drained. The C regression now calls that public API with two
+back-to-back frames in one buffer and asserts both emitted frames and both consumed
+lengths.
+
+## Round 2 commands and outputs
+
+| Command | Result |
+|---|---|
+| `make -C firmware test-moepcb-link` | exit 0; Python **18 tests OK**, `py_compile` exit 0, C host harness prints `moepcb_link_protocol C host tests: PASS` |
+| `rg -n "MoEPCB_LinkParserFeed\\b" firmware docs/superpowers/plans/2026-10-12-bluetooth-wireless-link.md` | exit 1; no unsafe legacy API declaration, definition, or caller remains |
+| `git diff --check` | exit 0; no whitespace errors |
+
 ## Commit
 
-Committed with conventional message `fix(bluetooth): harden link parser recovery`; see git history for the final commit id.
+- Initial review fixes committed with conventional message `fix(bluetooth): harden link parser recovery`.
+- Round 2 API-hazard fix committed with conventional message `fix(bluetooth): remove unsafe parser feed API`.

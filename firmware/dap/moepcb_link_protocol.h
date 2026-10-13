@@ -67,12 +67,6 @@ int MoEPCB_LinkEncode(const moepcb_link_frame_t *frame,
                       uint16_t *out_len);
 void MoEPCB_LinkParserInit(moepcb_link_parser_t *parser);
 
-/* Legacy single-frame feed. */
-int MoEPCB_LinkParserFeed(moepcb_link_parser_t *parser,
-                          const uint8_t *data,
-                          uint16_t len,
-                          moepcb_link_frame_t *out);
-
 /*
  * Feed a byte stream and report caller-owned bytes consumed. A return value
  * of 1 produces exactly one frame; callers repeat with data + consumed to

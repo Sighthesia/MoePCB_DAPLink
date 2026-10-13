@@ -146,7 +146,7 @@
   uint16_t MoEPCB_LinkCrc16(const uint8_t *data, uint16_t len);
   int MoEPCB_LinkEncode(const moepcb_link_frame_t *frame, uint8_t *out, uint16_t out_cap, uint16_t *out_len);
   void MoEPCB_LinkParserInit(moepcb_link_parser_t *parser);
-  int MoEPCB_LinkParserFeed(moepcb_link_parser_t *parser, const uint8_t *data, uint16_t len, moepcb_link_frame_t *out);
+  int MoEPCB_LinkParserFeedConsumed(moepcb_link_parser_t *parser, const uint8_t *data, uint16_t len, moepcb_link_frame_t *out, uint16_t *consumed);
   int MoEPCB_LinkAcceptSequence(moepcb_link_seq_state_t *state, uint8_t seq, uint8_t flags);
   ```
 
@@ -384,7 +384,7 @@
 
 - [ ] **Step 2: Connect transport RX to parser.**
 
-  Feed each BLE Write/Notify fragment to `MoEPCB_LinkParserFeed()`. Dispatch only complete, CRC-valid frames. Unknown types return an error response and never execute control code.
+  Feed each BLE Write/Notify fragment to `MoEPCB_LinkParserFeedConsumed()` and drain `data + consumed` until the fragment is exhausted. Dispatch only complete, CRC-valid frames. Unknown types return an error response and never execute control code.
 
 - [ ] **Step 3: Implement request/response behavior.**
 
@@ -492,5 +492,5 @@
 
 - **Spec coverage:** dependency/license/memory boundary is Task 1; frame format, CRC, fragmentation and duplicates are Task 2; stack lifecycle and recovery are Task 3; Peripheral UART is Task 4; Central peer link is Task 5; unified MoEPCB transport and runtime coexistence are Task 6; host testing is Task 7; hardware acceptance is Task 8.
 - **No placeholder check:** the plan contains no unfinished markers or unspecified “appropriate handling” step. Any library-dependent item is an explicit Task 1 gate with a required failure condition.
-- **Type consistency:** transport callback `moepcb_ble_rx_cb_t`, `MoEPCB_BleTransportSend`, `MoEPCB_LinkParserFeed`, and `MoEPCB_WirelessLinkService` are defined before their consumers. WCH symbol names are validated against the supplied package instead of being assumed.
+- **Type consistency:** transport callback `moepcb_ble_rx_cb_t`, `MoEPCB_BleTransportSend`, `MoEPCB_LinkParserFeedConsumed`, and `MoEPCB_WirelessLinkService` are defined before their consumers. WCH symbol names are validated against the supplied package instead of being assumed.
 - **Known boundary:** the plan intentionally does not copy the public repositories' binaries or assume their 448 KB/64 KB linker map. That decision is required because this repository's current `Link.ld` is 128 KB Flash/32 KB RAM and the public examples use different mapping assumptions.

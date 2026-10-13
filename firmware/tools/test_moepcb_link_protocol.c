@@ -95,7 +95,7 @@ static void test_crc_and_max_frame(void)
     assert(encoded[7] == 0x00U);
 }
 
-static void test_fragmented_and_multi_frame(void)
+static void test_public_consumed_api_multi_frame(void)
 {
     moepcb_link_frame_t frames[2];
     moepcb_link_frame_t actual;
@@ -122,6 +122,29 @@ static void test_fragmented_and_multi_frame(void)
     lengths[0] = encode(&frames[0], encoded);
     lengths[1] = encode(&frames[1], encoded + lengths[0]);
     total = (uint16_t)(lengths[0] + lengths[1]);
+
+    MoEPCB_LinkParserInit(&parser);
+    {
+        uint16_t consumed = 0U;
+        int result = MoEPCB_LinkParserFeedConsumed(&parser,
+                                                   encoded,
+                                                   total,
+                                                   &actual,
+                                                   &consumed);
+
+        assert(result == 1);
+        assert(consumed == lengths[0]);
+        expect_frame(&actual, &frames[0]);
+
+        result = MoEPCB_LinkParserFeedConsumed(&parser,
+                                               encoded + consumed,
+                                               (uint16_t)(total - consumed),
+                                               &actual,
+                                               &consumed);
+        assert(result == 1);
+        assert(consumed == lengths[1]);
+        expect_frame(&actual, &frames[1]);
+    }
 
     MoEPCB_LinkParserInit(&parser);
     for (index = 0U; index < total; ++index)
@@ -319,7 +342,7 @@ static void test_sequence_rules(void)
 int main(void)
 {
     test_crc_and_max_frame();
-    test_fragmented_and_multi_frame();
+    test_public_consumed_api_multi_frame();
     test_crc_and_resync();
     test_trailing_sof_across_fragments();
     test_crc_trailing_sof_across_fragments();

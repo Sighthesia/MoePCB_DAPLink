@@ -395,16 +395,6 @@ int MoEPCB_LinkParserFeedConsumed(moepcb_link_parser_t *parser,
     return 0;
 }
 
-int MoEPCB_LinkParserFeed(moepcb_link_parser_t *parser,
-                          const uint8_t *data,
-                          uint16_t len,
-                          moepcb_link_frame_t *out)
-{
-    uint16_t consumed;
-
-    return MoEPCB_LinkParserFeedConsumed(parser, data, len, out, &consumed);
-}
-
 void MoEPCB_LinkSequenceInit(moepcb_link_seq_state_t *state)
 {
     if (state == 0)
