@@ -72,3 +72,79 @@ stack/heap bounds, clock source, MAC primitive, CRC/IRQ symbols, and ABI.
 Ordinary `usb-dap-native-runtime` and
 `usb-dap-native-runtime-vcp` targets remain independent of this boundary;
 USART1/PA9/PA10 ownership is unchanged.
+
+## Task 4 boundary (Peripheral GATT UART scaffolding; radio BLOCKED)
+
+Task 4 adds only project-owned Peripheral profile/transport configuration.
+No WCH GATT APIs are declared or called, and no linkable Peripheral image
+is claimed: GATT registration, advertising start/stop, and the radio
+notify path stay in the guarded SDK section until the package contract is
+reviewed.
+
+### UUID decision (brief Step 1)
+
+NUS-compatible 128-bit UUIDs (`6E400001/2/3-B5A3-F393-E0A9-E50E24DCCA9E`,
+design section 3.2) are kept from `moepcb_ble_config.h` for host-tool
+compatibility. The `FFF0/FFF1` service from `qiogn` was considered and
+rejected: it is a telemetry profile, not a UART contract, and reusing it
+would mislead host tools about RX-write/TX-notify semantics. If the
+supplied WCH package makes NUS impractical, a documented 128-bit custom
+UUID plus a design/spec update is required before coding.
+
+### Advertising (brief Step 2, project-owned data only)
+
+- `MoEPCB_BleProfileDeviceName()` derives `MoEPCB-XXXX` from the last two
+  unique-ID bytes (uppercase hex, zero-padded when the UID is short).
+- `MoEPCB_BleProfileBuildAdvData()` emits Flags + Complete List of
+  128-bit Service UUIDs (NUS) + Shortened Local Name (`MoEPCB`): 29 of 31
+  legacy-advertising bytes. The full `MoEPCB-XXXX` name does not fit next
+  to a 128-bit UUID, so scanners must filter on the service UUID, never
+  on the name alone.
+- `MoEPCB_BleProfileBuildScanRespData()` carries the Complete Local Name
+  in the scan response.
+- `MoEPCB_BleProfileGattTable()` describes the intended table (one
+  service, RX = Write/Write-Without-Response, TX = Notify, one
+  connection) as pure data; registration is SDK-bound.
+- `MoEPCB_BleProfileInit()` stores the RX consumer and returns
+  `MOEPCB_BLE_PROFILE_BLOCKED (-2)`; `MoEPCB_BleProfileOnDisconnect()`
+  records disconnects while re-advertising with bounded retry delay
+  (`MOEPCB_BLE_ADV_RETRY_DELAY_CALLS` cooperative calls) waits for the
+  SDK binding.
+
+### Transport (brief Step 3, project-owned queues only)
+
+`firmware/dap/moepcb_ble_transport.h/.c` implements the required
+`MoEPCB_BleTransportSend / PayloadLimit / Connected /
+OnNotifyComplete` interface plus documented seams (`OnConnect`,
+`OnDisconnect`, `OnRxWrite`, `DrainRx`, payload-limit setter, notify
+backend, drop counters):
+
+- TX segments at the negotiated ATT payload limit (default 20, max 244 =
+  MTU 247 minus 3-byte ATT header, zero ignored, oversize clamped); the
+  20-byte value is a starting point, never an assumption.
+- At most one notify chunk is in flight; a busy backend (the future WCH
+  binding maps `blePending` / `MSG_BUFFER_NOT_AVAIL` to nonzero) leaves
+  the head chunk queued with no retry loop -- progress resumes on the
+  next Send, NotifyComplete, or Connect event.
+- `Send` returns `OK (0)` / `BUSY (1, queue full, remainder dropped and
+  counted)` / `ERR_ARG (-1)` / `BLOCKED (-2, not connected or no
+  backend)`; nothing is queued while BLOCKED.
+- RX writes are copied into a bounded queue (newest dropped and counted
+  when full) and delivered to the frame parser via budget-bounded
+  `DrainRx`, outside any IRQ/stack-callback context.
+- Disconnect (matching handle only) resets both queues, the in-flight
+  chunk, the handle, and the payload limit; Connect resets the same so
+  no stale connection data leaks across links.
+- Static cost is `(TX_DEPTH + RX_DEPTH) * ATT_MAX` bytes of BSS in
+  BLE-only images; ordinary runtime/VCP targets never compile these
+  sources (verified: zero `MOEPCB_BLE`/SDK tokens in their dry-run).
+
+### Smoke target (brief Step 4, BLOCKED)
+
+The Peripheral-only smoke target is the existing fail-closed
+`usb-dap-native-runtime-ble-peripheral`, which now picks up the new
+sources through `BLE_ADAPTER_SOURCES` but still stops at `check-ble-sdk`
+(no package) before any link step. The nRF Connect sequence (discovery,
+service discovery, RX write, TX Notify, disconnect, re-advertisement)
+is documented here as the acceptance procedure and must run where the
+SDK and hardware exist; it was not executed in this environment.

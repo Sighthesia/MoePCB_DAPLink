@@ -64,6 +64,57 @@
 #define MOEPCB_BLE_DEVICE_NAME_PREFIX "MoEPCB-"
 
 /*
+ * Peripheral GATT UART transport bounds (Task 4, project-owned only).
+ * The ATT payload limit starts at the default-20 value and is narrowed by
+ * the future MTU-exchange handler; it is never assumed fixed at 20.  The
+ * max is MTU 247 minus the 3-byte ATT header.  FFF0/FFF1 telemetry UUIDs
+ * are deliberately not defined here: they are not a UART contract.
+ */
+#ifndef MOEPCB_BLE_ATT_DEFAULT_PAYLOAD
+#define MOEPCB_BLE_ATT_DEFAULT_PAYLOAD 20U
+#endif
+
+#ifndef MOEPCB_BLE_ATT_MAX_PAYLOAD
+#define MOEPCB_BLE_ATT_MAX_PAYLOAD 244U
+#endif
+
+#ifndef MOEPCB_BLE_TRANSPORT_TX_QUEUE_DEPTH
+#define MOEPCB_BLE_TRANSPORT_TX_QUEUE_DEPTH 4U
+#endif
+
+#ifndef MOEPCB_BLE_TRANSPORT_RX_QUEUE_DEPTH
+#define MOEPCB_BLE_TRANSPORT_RX_QUEUE_DEPTH 4U
+#endif
+
+/*
+ * Cooperative main-loop calls between Peripheral re-advertising attempts
+ * after a disconnect.  The retry itself is SDK-bound; this only bounds it.
+ */
+#ifndef MOEPCB_BLE_ADV_RETRY_DELAY_CALLS
+#define MOEPCB_BLE_ADV_RETRY_DELAY_CALLS 500U
+#endif
+
+#if (MOEPCB_BLE_ATT_DEFAULT_PAYLOAD == 0U)
+#error "MOEPCB_BLE_ATT_DEFAULT_PAYLOAD must be non-zero"
+#endif
+
+#if (MOEPCB_BLE_ATT_MAX_PAYLOAD < MOEPCB_BLE_ATT_DEFAULT_PAYLOAD)
+#error "MOEPCB_BLE_ATT_MAX_PAYLOAD must cover the default payload"
+#endif
+
+#if (MOEPCB_BLE_TRANSPORT_TX_QUEUE_DEPTH == 0U)
+#error "MOEPCB_BLE_TRANSPORT_TX_QUEUE_DEPTH must be non-zero"
+#endif
+
+#if (MOEPCB_BLE_TRANSPORT_RX_QUEUE_DEPTH == 0U)
+#error "MOEPCB_BLE_TRANSPORT_RX_QUEUE_DEPTH must be non-zero"
+#endif
+
+#if (MOEPCB_BLE_ADV_RETRY_DELAY_CALLS == 0U)
+#error "MOEPCB_BLE_ADV_RETRY_DELAY_CALLS must be non-zero"
+#endif
+
+/*
  * No BLE heap size, reserved Flash range, RTC source or IRQ number is defined
  * here.  Those values are SDK/package facts, not safe project defaults.
  */

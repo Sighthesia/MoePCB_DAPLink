@@ -66,8 +66,11 @@ BLE_LINKER_SCRIPT := Link_ble.ld
 BLE_SCHEDULER_SOURCE := $(BLE_SDK_DIR)/ble_task_scheduler.S
 BLE_SDK_CPPFLAGS := -I$(BLE_SDK_DIR)
 BLE_SDK_LDFLAGS := -L$(BLE_SDK_DIR) -lwchble
-BLE_ADAPTER_SOURCES := $(DAP_DIR)/moepcb_ble_wch.c
-BLE_ADAPTER_HEADERS := $(DAP_DIR)/moepcb_ble_config.h $(DAP_DIR)/moepcb_ble_wch.h
+BLE_ADAPTER_SOURCES := $(DAP_DIR)/moepcb_ble_wch.c \
+                         $(DAP_DIR)/moepcb_ble_profile.c \
+                         $(DAP_DIR)/moepcb_ble_transport.c
+BLE_ADAPTER_HEADERS := $(DAP_DIR)/moepcb_ble_config.h $(DAP_DIR)/moepcb_ble_wch.h \
+                       $(DAP_DIR)/moepcb_ble_profile.h $(DAP_DIR)/moepcb_ble_transport.h
 CPPFLAGS := -DCH32V20x_D8W -I. -I$(DAP_DIR) -I$(CMSIS_DIR) -I$(DEBUG) -I$(SRC)/Peripheral/inc -I$(SRC)/Core -I$(EXAMPLE)
 CFLAGS := -march=rv32imac -mabi=ilp32 -std=gnu99 -Os -g3 -ffreestanding -fno-common -ffunction-sections -fdata-sections -Wall -Wextra -Werror
 DAP_CFLAGS := $(filter-out -Werror,$(CFLAGS)) -Wno-unused-parameter -Wno-attributes
