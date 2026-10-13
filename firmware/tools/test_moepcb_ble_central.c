@@ -318,6 +318,33 @@ int main(void)
     assert(MoEPCB_BleCentralStart() == MOEPCB_BLE_CENTRAL_BLOCKED);
     assert(MoEPCB_BleCentralState() == MOEPCB_BLE_CENTRAL_SCANNING);
 
+    /* 15: ERROR with a live link never re-enters SCANNING via Service.
+     * Force a discovery failure on a live link, tick Service well past
+     * the retry gate, and require ERROR + the live handle to survive;
+     * only the disconnect may return to IDLE and the bounded rescan. */
+    MoEPCB_BleCentralOnScanResult(0U, PEER_ADDR, 1, "MoEPCB-ABCD");
+    assert(MoEPCB_BleCentralState() == MOEPCB_BLE_CENTRAL_CONNECTING);
+    MoEPCB_BleCentralOnConnected(0x0034U);
+    MoEPCB_BleCentralOnServicesDiscovered(0x0034U, 7U, 0U);
+    assert(MoEPCB_BleCentralState() == MOEPCB_BLE_CENTRAL_ERROR);
+    assert(MoEPCB_BleCentralConnectionHandle() == 0x0034U);
+    assert(MoEPCB_BleCentralConnected() == 0);
+    for (i = 0U;
+         i < (unsigned)MOEPCB_BLE_CENTRAL_SCAN_RETRY_DELAY_CALLS + 10U;
+         i++)
+    {
+        MoEPCB_BleCentralService(0U);
+    }
+    assert(MoEPCB_BleCentralState() == MOEPCB_BLE_CENTRAL_ERROR);
+    assert(MoEPCB_BleCentralConnectionHandle() == 0x0034U);
+    assert(MoEPCB_BleCentralConnected() == 0);
+    MoEPCB_BleCentralOnDisconnected(0x0034U);
+    assert(MoEPCB_BleCentralState() == MOEPCB_BLE_CENTRAL_IDLE);
+    assert(MoEPCB_BleCentralScanRetryReady() == 0U);
+    drain_scan_gate();
+    assert(MoEPCB_BleCentralState() == MOEPCB_BLE_CENTRAL_SCANNING);
+    assert(MoEPCB_BleCentralScanRetryReady() == 1U);
+
     printf("moepcb_ble_central/peer host boundary tests: PASS\n");
     return 0;
 }

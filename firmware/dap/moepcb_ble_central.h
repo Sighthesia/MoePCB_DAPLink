@@ -11,8 +11,10 @@
  * failures.  READY is entered only after the service handle, the RX
  * handle, the TX handle and the CCCD handle are all valid, the MTU
  * exchange stored a negotiated payload limit, and TX notifications were
- * enabled.  CONNECTED here means "link up, discovery outstanding";
- * READY means "usable UART link".
+ * enabled.  CONNECTED means the GATT handles are known while the MTU
+ * exchange and/or the CCCD subscription are still pending (link up,
+ * discovery outstanding, frames not yet allowed); READY means "usable
+ * UART link".
  *
  * This file contains no WCH stack declarations.  Scan initiation,
  * connection initiation, service/characteristic/descriptor discovery,
@@ -69,9 +71,12 @@ int MoEPCB_BleCentralStart(void);
 
 /*
  * Cooperative service: ticks the bounded scan-retry backoff once per
- * call (IDLE/ERROR re-enter SCANNING when the gate is ready) and drains
- * at most budget queued RX chunks to the callback registered with
- * SetRxCallback.  Never blocks, never touches the radio.
+ * call (IDLE/ERROR with no live link re-enter SCANNING when the gate
+ * is ready; while a link is up the countdown is frozen and ERROR never
+ * re-enters SCANNING, preserving the handle/state for OnDisconnected)
+ * and drains at most budget queued RX chunks to the callback
+ * registered with SetRxCallback.  Never blocks, never touches the
+ * radio.
  */
 void MoEPCB_BleCentralService(uint16_t budget);
 
@@ -100,7 +105,12 @@ void MoEPCB_BleCentralSetRxCallback(moepcb_ble_rx_cb_t callback);
  * ignored and counted as stale, never applied to the link state.
  */
 
-/* Scan report: filter (UUID first, name second), store peer, CONNECTING. */
+/* Scan report: filter (UUID first, name second), store peer, CONNECTING.
+ * Callers must set has_service_uuid nonzero only after matching the
+ * configured NUS service UUID from moepcb_ble_config.h in the
+ * advertisement (never on name match alone).  name must be a
+ * NUL-terminated copied buffer (possibly truncated), never a pointer
+ * into raw length-prefixed advertisement data. */
 void MoEPCB_BleCentralOnScanResult(uint8_t addr_type, const uint8_t *addr,
                                    int has_service_uuid, const char *name);
 

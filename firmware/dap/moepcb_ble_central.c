@@ -99,14 +99,21 @@ int MoEPCB_BleCentralStart(void)
 
 void MoEPCB_BleCentralService(uint16_t budget)
 {
-    if (((g_state == MOEPCB_BLE_CENTRAL_IDLE) ||
-         (g_state == MOEPCB_BLE_CENTRAL_ERROR)) &&
+    /*
+     * The scan-retry gate only runs with no live link.  In ERROR with a
+     * link still up the failed link's disconnect must clean up first:
+     * the countdown stays frozen and ERROR never re-enters SCANNING
+     * while g_link_up is set, so the live handle and discovery state
+     * are preserved until OnDisconnected arms the bounded rescan.
+     */
+    if ((!g_link_up) && ((g_state == MOEPCB_BLE_CENTRAL_IDLE) ||
+                         (g_state == MOEPCB_BLE_CENTRAL_ERROR)) &&
         (g_scan_retry_remaining > 0U))
     {
         g_scan_retry_remaining--;
     }
-    if (((g_state == MOEPCB_BLE_CENTRAL_IDLE) ||
-         (g_state == MOEPCB_BLE_CENTRAL_ERROR)) &&
+    if ((!g_link_up) && ((g_state == MOEPCB_BLE_CENTRAL_IDLE) ||
+                         (g_state == MOEPCB_BLE_CENTRAL_ERROR)) &&
         (g_scan_retry_remaining == 0U))
     {
         g_state = MOEPCB_BLE_CENTRAL_SCANNING;

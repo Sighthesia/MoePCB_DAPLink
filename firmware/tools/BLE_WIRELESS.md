@@ -198,7 +198,8 @@ test and the single-peer address slot:
 `firmware/dap/moepcb_ble_central.h/.c` provides the required
 `MoEPCB_BleCentralStart / Service / Connected / Send /
 SetRxCallback` interface over the state sequence `IDLE`, `SCANNING`,
-`CONNECTING`, `CONNECTED` (link up, discovery outstanding),
+`CONNECTING`, `CONNECTED` (GATT handles known, MTU exchange and/or
+CCCD subscription still pending),
 `DISCOVERING_SERVICES`, `DISCOVERING_CHARACTERISTICS`,
 `DISCOVERING_DESCRIPTORS`, `READY`, `ERROR`:
 
@@ -226,11 +227,19 @@ SetRxCallback` interface over the state sequence `IDLE`, `SCANNING`,
 - `OnDisconnected` (live handle only) resets transport queues,
   handles, discovery flags and the peer slot, then arms the bounded
   `MOEPCB_BLE_CENTRAL_SCAN_RETRY_DELAY_CALLS` gate; `Service` ticks
-  it once per call and re-enters `SCANNING` when ready, then drains
+  it once per call (only with no live link: in `ERROR` with a link
+  still up the countdown is frozen and `SCANNING` is never re-entered,
+  preserving the handle/state until the disconnect) and re-enters
+  `SCANNING` when ready, then drains
   at most `budget` RX chunks to the registered callback.
 - RX notifications are accepted only from the live handle while a
   link is up and forwarded to the transport RX queue; TX completions
   forward to the transport completion handler.
+- `OnScanResult` binding contract: `has_service_uuid` must be set only
+  after matching the configured NUS service UUID in the advertisement
+  (never on name match alone); `name` must be a NUL-terminated copied
+  buffer (possibly truncated), never a pointer into raw
+  length-prefixed advertisement data.
 
 ### Transport/config/build deltas
 
