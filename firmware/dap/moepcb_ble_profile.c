@@ -1,5 +1,7 @@
 #include "moepcb_ble_profile.h"
 
+#include <stddef.h>
+
 /*
  * Project-owned Peripheral profile data only.  No WCH symbols are guessed
  * or referenced here: GATT registration and advertising control belong in
@@ -9,6 +11,8 @@
 
 static moepcb_ble_rx_cb_t g_rx_callback;
 static uint32_t g_disconnect_count;
+/* Remaining cooperative-loop ticks before a re-advertise attempt. 0 = ready. */
+static uint32_t g_adv_retry_remaining;
 
 static const moepcb_ble_gatt_table_t g_gatt_table = {
     MOEPCB_BLE_NUS_SERVICE_UUID,
@@ -20,9 +24,13 @@ static const moepcb_ble_gatt_table_t g_gatt_table = {
 };
 
 /*
- * NUS service UUID 6E400001-B5A3-F393-E0A9-E50E24DCCA9E in little-endian
- * advertising byte order: the first three groups are byte-reversed,
- * the last two groups are emitted as written.
+ * NUS service UUID 6E400001-B5A3-F393-E0A9-E50E24DCCA9E in advertising
+ * byte order.  Bluetooth Core Spec: a 128-bit UUID in an AD structure is
+ * the 16-octet value sent little-endian, i.e. the full 16-byte sequence
+ * byte-reversed relative to the big-endian string rendering above
+ * (6E400001...CA9E -> 9ECA...6E).  This is NOT the mixed-endian GUID
+ * convention that reverses only the first three fields; the bytes below
+ * were checked octave-by-octave against the full reversal.
  */
 static const uint8_t g_nus_service_uuid_le[16] = {
     0x9EU, 0xCAU, 0xDCU, 0x24U, 0x0EU, 0xE5U, 0xA9U, 0xE0U,
@@ -70,11 +78,22 @@ int MoEPCB_BleProfileDeviceName(const uint8_t *uid, uint8_t uid_len,
     uint8_t index = 0U;
     uint8_t hi_byte = 0U;
     uint8_t lo_byte = 0U;
+    uint8_t prefix_len = 0U;
     const char *prefix = MOEPCB_BLE_DEVICE_NAME_PREFIX;
 
     if ((out == 0) || (out_size < MOEPCB_BLE_DEVICE_NAME_LEN))
     {
         return -1;
+    }
+    /* Prefix is project-owned, but bound it anyway so a future longer
+     * prefix cannot overrun the "XXXX\0" tail. */
+    while (prefix[prefix_len] != '\0')
+    {
+        prefix_len++;
+        if (prefix_len > (uint8_t)(MOEPCB_BLE_DEVICE_NAME_LEN - 5U))
+        {
+            return -1;
+        }
     }
     while (prefix[index] != '\0')
     {
@@ -141,7 +160,7 @@ int MoEPCB_BleProfileBuildScanRespData(const char *device_name,
                                        uint8_t *out, uint8_t out_size,
                                        uint8_t *written)
 {
-    uint8_t name_len = 0U;
+    size_t name_len = 0U;
     uint8_t needed;
     uint8_t i;
 
@@ -152,8 +171,9 @@ int MoEPCB_BleProfileBuildScanRespData(const char *device_name,
     while (device_name[name_len] != '\0')
     {
         name_len++;
-        /* Complete-name AD field must still fit a 31-byte scan response. */
-        if (name_len > (uint8_t)(MOEPCB_BLE_ADV_MAX_BYTES - 2U))
+        /* Complete-name AD field must still fit a 31-byte scan response.
+         * size_t measurement: no uint8_t wrap on hostile long input. */
+        if (name_len > (size_t)(MOEPCB_BLE_ADV_MAX_BYTES - 2U))
         {
             return -1;
         }
@@ -176,9 +196,33 @@ int MoEPCB_BleProfileBuildScanRespData(const char *device_name,
 void MoEPCB_BleProfileOnDisconnect(void)
 {
     g_disconnect_count++;
+    g_adv_retry_remaining = (uint32_t)MOEPCB_BLE_ADV_RETRY_DELAY_CALLS;
 }
 
 uint32_t MoEPCB_BleProfileDisconnectCount(void)
 {
     return g_disconnect_count;
+}
+
+void MoEPCB_BleProfileAdvRetryArm(void)
+{
+    g_adv_retry_remaining = (uint32_t)MOEPCB_BLE_ADV_RETRY_DELAY_CALLS;
+}
+
+void MoEPCB_BleProfileAdvRetryTick(void)
+{
+    if (g_adv_retry_remaining > 0U)
+    {
+        g_adv_retry_remaining--;
+    }
+}
+
+uint8_t MoEPCB_BleProfileAdvRetryReady(void)
+{
+    return g_adv_retry_remaining == 0U ? 1U : 0U;
+}
+
+uint32_t MoEPCB_BleProfileAdvRetryRemaining(void)
+{
+    return g_adv_retry_remaining;
 }

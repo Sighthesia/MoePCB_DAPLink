@@ -107,17 +107,21 @@ UUID plus a design/spec update is required before coding.
   connection) as pure data; registration is SDK-bound.
 - `MoEPCB_BleProfileInit()` stores the RX consumer and returns
   `MOEPCB_BLE_PROFILE_BLOCKED (-2)`; `MoEPCB_BleProfileOnDisconnect()`
-  records disconnects while re-advertising with bounded retry delay
-  (`MOEPCB_BLE_ADV_RETRY_DELAY_CALLS` cooperative calls) waits for the
-  SDK binding.
+  records disconnects and arms the re-advertising retry gate
+  (`MoEPCB_BleProfileAdvRetryArm/Tick/Ready/Remaining`), which consumes
+  `MOEPCB_BLE_ADV_RETRY_DELAY_CALLS` as a testable countdown: the future
+  SDK binding ticks once per cooperative main-loop pass and restarts
+  advertising only when `Ready` is nonzero. The gate never touches the
+  radio; boot state is ready so the first advertising start is ungated.
+  Covered by `make -C firmware test-moepcb-ble-profile`.
 
 ### Transport (brief Step 3, project-owned queues only)
 
 `firmware/dap/moepcb_ble_transport.h/.c` implements the required
 `MoEPCB_BleTransportSend / PayloadLimit / Connected /
 OnNotifyComplete` interface plus documented seams (`OnConnect`,
-`OnDisconnect`, `OnRxWrite`, `DrainRx`, payload-limit setter, notify
-backend, drop counters):
+`OnDisconnect`, `OnRxWrite(conn_handle, ...)`, `DrainRx`,
+payload-limit setter, notify backend, drop/error counters):
 
 - TX segments at the negotiated ATT payload limit (default 20, max 244 =
   MTU 247 minus 3-byte ATT header, zero ignored, oversize clamped); the
@@ -127,11 +131,23 @@ backend, drop counters):
   the head chunk queued with no retry loop -- progress resumes on the
   next Send, NotifyComplete, or Connect event.
 - `Send` returns `OK (0)` / `BUSY (1, queue full, remainder dropped and
-  counted)` / `ERR_ARG (-1)` / `BLOCKED (-2, not connected or no
+  counted per-chunk)` / `ERR_ARG (-1)` / `BLOCKED (-2, not connected or no
   backend)`; nothing is queued while BLOCKED.
+- `OnNotifyComplete(handle, status)`: matching-handle completions retire
+  the in-flight chunk and kick the next; `status != 0` additionally
+  increments the TX error counter, so a failed notify is retired visibly,
+  never silently lost (no automatic requeue of discarded stack state).
+- `OnRxWrite(handle, ...)` accepts only the live connection handle and
+  returns `-2` otherwise, so stale/foreign writers cannot inject bytes;
+  `NULL`/oversize still return `-1`.
 - RX writes are copied into a bounded queue (newest dropped and counted
   when full) and delivered to the frame parser via budget-bounded
-  `DrainRx`, outside any IRQ/stack-callback context.
+  `DrainRx`, outside any IRQ/stack-callback context (`DrainRx` is not
+  reentrant: the consumer must not call back into it, `OnRxWrite`, or
+  `Send`).
+- Any `uint16_t` is accepted as a connection handle; no value is treated
+  as a reserved/invalid sentinel (WCH sentinels are unverified and not
+  guessed) -- only handle identity is enforced.
 - Disconnect (matching handle only) resets both queues, the in-flight
   chunk, the handle, and the payload limit; Connect resets the same so
   no stale connection data leaks across links.

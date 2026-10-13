@@ -15,6 +15,12 @@
  *   next Send, NotifyComplete, or Connect event.  No blocking retry loop.
  * - Disconnect resets both queues, the in-flight chunk, the connection
  *   handle and the payload limit, then re-advertising is SDK-bound.
+ *
+ * Connection-handle contract: any uint16_t value is accepted as a handle.
+ * No handle value is reserved or rejected as "invalid" here -- WCH sentinel
+ * values are unverified package facts and are not guessed.  The only rule
+ * is identity: events carrying the current handle apply, all others are
+ * ignored (disconnect/completion) or rejected (RX write).
  */
 
 #include <stdint.h>
@@ -56,7 +62,7 @@ void MoEPCB_BleTransportSetPayloadLimit(uint16_t limit);
  * Queue data for TX Notify, segmented at the current payload limit.
  * Returns MOEPCB_BLE_TRANSPORT_OK when every byte was queued (the head
  * chunk is kicked when the link is idle), BUSY when the TX queue filled
- * and the remainder was dropped (counter incremented, caller must not
+ * and the remainder was dropped (per-chunk drop counter incremented, caller must not
  * spin), ERR_ARG on NULL data, BLOCKED when not connected or with no
  * notify backend bound (nothing is queued).  Zero-length sends are a
  * no-op returning OK.
@@ -66,28 +72,53 @@ int MoEPCB_BleTransportSend(const uint8_t *data, uint16_t len);
 /*
  * Notify-completion callback for the future GATT stack binding.
  * A completion for the current handle retires the in-flight chunk and
- * kicks the next queued one; other handles are ignored.  Never blocks.
+ * kicks the next queued one; other handles are ignored.  The status byte
+ * is the stack's completion status (0 = success):
+ * - status 0 retires the chunk silently;
+ * - status nonzero ALSO retires the chunk but increments the TX error
+ *   counter (MoEPCB_BleTransportTxErrorCount), so a failed notify is
+ *   never silently lost: it is visibly retired-as-failed rather than
+ *   kept pending.  Rationale: the failure reason (link loss, procedure
+ *   timeout) is per-attempt state the stack already discarded, so an
+ *   automatic requeue would risk unbounded stale retransmit; the error
+ *   count tells the application layer an explicit higher-level retry is
+ *   due.  Never blocks.
  */
 void MoEPCB_BleTransportOnNotifyComplete(uint16_t conn_handle, uint8_t status);
 
 /*
  * RX-write ingress for the future GATT write callback: copies one chunk
- * into the RX queue for later delivery to the frame parser.  Returns 0 on
- * success, 1 when the RX queue is full (newest chunk dropped, counter
- * incremented), -1 on NULL data or oversize length.  Zero-length writes
- * are a no-op returning 0.
+ * into the RX queue for later delivery to the frame parser.  Writes are
+ * accepted only from the current connection: returns -2 and queues
+ * nothing when not connected or when conn_handle differs from the live
+ * handle, so a stale/foreign writer can never inject bytes into the
+ * parser stream.  Otherwise returns 0 on success, 1 when the RX queue is
+ * full (newest chunk dropped, counter incremented), -1 on NULL data or
+ * oversize length.  Zero-length non-NULL writes from the current handle
+ * are a no-op returning 0; from any other handle they return -2.
  */
-int MoEPCB_BleTransportOnRxWrite(const uint8_t *data, uint16_t len);
+int MoEPCB_BleTransportOnRxWrite(uint16_t conn_handle, const uint8_t *data,
+                                 uint16_t len);
 
 /*
  * Deliver queued RX chunks to the frame parser, at most budget chunks,
  * in FIFO order.  Returns the number of chunks delivered (0 when cb is
- * NULL, budget is 0, or the queue is empty).
+ * NULL, budget is 0, or the queue is empty).  Not reentrant: cb must not
+ * call DrainRx, OnRxWrite, or Send (queue indices are mutated during the
+ * walk); the future binding always calls this from the cooperative main
+ * loop, never from a stack callback.
  */
 uint16_t MoEPCB_BleTransportDrainRx(moepcb_ble_rx_cb_t cb, uint16_t budget);
 
-/* Diagnostics: cumulative drop counts and current TX backlog. */
+/*
+ * Diagnostics.  The TX drop counter counts chunks (ATT-payload segments)
+ * discarded by queue-full Send truncation, not Send calls or bytes: one
+ * truncated Send can drop several chunks.  The TX error counter counts
+ * in-flight chunks retired by nonzero-status NotifyComplete events.
+ * RX drop counter counts newest-chunks discarded on RX overflow.
+ */
 uint32_t MoEPCB_BleTransportTxDroppedCount(void);
+uint32_t MoEPCB_BleTransportTxErrorCount(void);
 uint32_t MoEPCB_BleTransportRxDroppedCount(void);
 uint16_t MoEPCB_BleTransportTxPendingCount(void);
 

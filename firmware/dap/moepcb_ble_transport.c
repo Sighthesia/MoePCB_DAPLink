@@ -26,6 +26,7 @@ static uint16_t g_conn_handle;
 static uint16_t g_payload_limit = MOEPCB_BLE_ATT_DEFAULT_PAYLOAD;
 static uint8_t g_tx_in_flight;
 static uint32_t g_tx_dropped_count;
+static uint32_t g_tx_error_count;
 static uint32_t g_rx_dropped_count;
 static moepcb_ble_notify_backend_t g_backend;
 
@@ -144,8 +145,17 @@ int MoEPCB_BleTransportSend(const uint8_t *data, uint16_t len)
 
         if (g_tx_count >= MOEPCB_BLE_TRANSPORT_TX_QUEUE_DEPTH)
         {
+            /*
+             * Queue full: drop the rest of this Send.  Units are chunks,
+             * not calls: count every segment that would still have been
+             * queued from the unqueued remainder.
+             */
+            uint16_t dropped_remain = (uint16_t)(len - offset);
+            uint16_t dropped_chunks =
+                (uint16_t)((dropped_remain + g_payload_limit - 1U) /
+                           g_payload_limit);
+            g_tx_dropped_count += dropped_chunks;
             dropped = 1U;
-            g_tx_dropped_count++;
             break;
         }
         tail = tx_tail();
@@ -161,8 +171,6 @@ int MoEPCB_BleTransportSend(const uint8_t *data, uint16_t len)
 
 void MoEPCB_BleTransportOnNotifyComplete(uint16_t conn_handle, uint8_t status)
 {
-    (void)status;
-
     if (!g_connected || (conn_handle != g_conn_handle))
     {
         return;
@@ -172,12 +180,23 @@ void MoEPCB_BleTransportOnNotifyComplete(uint16_t conn_handle, uint8_t status)
         g_tx_head = (uint16_t)((g_tx_head + 1U) %
                                MOEPCB_BLE_TRANSPORT_TX_QUEUE_DEPTH);
         g_tx_count--;
+        /*
+         * Bounded error behavior: a failed notify retires the chunk like
+         * a success, but the loss is recorded, never silent.  No requeue:
+         * the per-attempt stack state is already gone, and unbounded
+         * stale retransmit is worse than a counted, explicit retry.
+         */
+        if (status != 0U)
+        {
+            g_tx_error_count++;
+        }
     }
     g_tx_in_flight = 0U;
     kick_tx();
 }
 
-int MoEPCB_BleTransportOnRxWrite(const uint8_t *data, uint16_t len)
+int MoEPCB_BleTransportOnRxWrite(uint16_t conn_handle, const uint8_t *data,
+                                 uint16_t len)
 {
     uint16_t tail;
     moepcb_ble_chunk_t *slot;
@@ -185,6 +204,10 @@ int MoEPCB_BleTransportOnRxWrite(const uint8_t *data, uint16_t len)
     if (data == 0)
     {
         return -1;
+    }
+    if (!g_connected || (conn_handle != g_conn_handle))
+    {
+        return -2;
     }
     if (len == 0U)
     {
@@ -231,6 +254,11 @@ uint16_t MoEPCB_BleTransportDrainRx(moepcb_ble_rx_cb_t cb, uint16_t budget)
 uint32_t MoEPCB_BleTransportTxDroppedCount(void)
 {
     return g_tx_dropped_count;
+}
+
+uint32_t MoEPCB_BleTransportTxErrorCount(void)
+{
+    return g_tx_error_count;
 }
 
 uint32_t MoEPCB_BleTransportRxDroppedCount(void)

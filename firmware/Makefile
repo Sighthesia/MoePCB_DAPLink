@@ -95,7 +95,7 @@ DAP_SOURCES := $(DAP_DIR)/daplink_main.c \
                $(SRC)/Peripheral/src/ch32v20x_misc.c
 DAP_LDFLAGS := -march=rv32imac -mabi=ilp32 -nostartfiles -TLink.ld -Wl,--gc-sections --specs=nano.specs --specs=nosys.specs
 
-.PHONY: all check check-sdk check-ble-sdk clean daplink usb-hid-probe usb-hsi-probe usb-dap-isolation usb-dap-native usb-dap-native-runtime usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c usb-dap-debug-d usb-dap-debug-e usb-dap-debug-f usb-dap-debug-g usb-dap-debug-h usb-dap-debug-i usb-dap-debug-j usb-dap-debug-k usb-dap-debug-l usb-dap-debug-n swd-selftest swd-selftest-reimu test-moepcb-link ble-link-selftest usb-dap-native-runtime-ble-peripheral usb-dap-native-runtime-ble-central
+.PHONY: all check check-sdk check-ble-sdk clean daplink usb-hid-probe usb-hsi-probe usb-dap-isolation usb-dap-native usb-dap-native-runtime usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c usb-dap-debug-d usb-dap-debug-e usb-dap-debug-f usb-dap-debug-g usb-dap-debug-h usb-dap-debug-i usb-dap-debug-j usb-dap-debug-k usb-dap-debug-l usb-dap-debug-n swd-selftest swd-selftest-reimu test-moepcb-link test-moepcb-ble-profile ble-link-selftest usb-dap-native-runtime-ble-peripheral usb-dap-native-runtime-ble-central
 all: $(TARGET).hex $(TARGET).bin
 
 daplink: $(DAP_TARGET).hex $(DAP_TARGET).bin
@@ -157,7 +157,7 @@ MOEPCB_LINK_HOST_TEST := $(BUILD)/moepcb_link_protocol_host_test
 MOEPCB_LINK_HOST_CC ?= cc
 MOEPCB_LINK_HOST_CFLAGS ?= -std=c99 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer
 
-.PHONY: test-moepcb-link
+.PHONY: test-moepcb-link test-moepcb-ble-profile
 test-moepcb-link: $(MOEPCB_LINK_HOST_TEST)
 	PYTHONPATH=.. python3 -m unittest -v firmware.tools.test_moepcb_link_protocol
 	python3 -m py_compile tools/moepcb_link_reference.py tools/test_moepcb_link_protocol.py
@@ -166,8 +166,16 @@ test-moepcb-link: $(MOEPCB_LINK_HOST_TEST)
 $(MOEPCB_LINK_HOST_TEST): $(DAP_DIR)/moepcb_link_protocol.c $(DAP_DIR)/moepcb_link_protocol.h tools/test_moepcb_link_protocol.c | $(BUILD)
 	$(MOEPCB_LINK_HOST_CC) $(MOEPCB_LINK_HOST_CFLAGS) -I$(DAP_DIR) $(DAP_DIR)/moepcb_link_protocol.c tools/test_moepcb_link_protocol.c -o $@
 
+MOEPCB_BLE_PROFILE_HOST_TEST := $(BUILD)/moepcb_ble_profile_host_test
+
+test-moepcb-ble-profile: $(MOEPCB_BLE_PROFILE_HOST_TEST)
+	$<
+
+$(MOEPCB_BLE_PROFILE_HOST_TEST): $(DAP_DIR)/moepcb_ble_profile.c $(DAP_DIR)/moepcb_ble_transport.c $(DAP_DIR)/moepcb_ble_profile.h $(DAP_DIR)/moepcb_ble_transport.h $(DAP_DIR)/moepcb_ble_config.h tools/test_moepcb_ble_profile.c | $(BUILD)
+	$(MOEPCB_LINK_HOST_CC) $(MOEPCB_LINK_HOST_CFLAGS) -I$(DAP_DIR) $(DAP_DIR)/moepcb_ble_profile.c $(DAP_DIR)/moepcb_ble_transport.c tools/test_moepcb_ble_profile.c -o $@
+
 clean:
-	rm -f $(BUILD)/cirno_gpio_test.* $(BUILD)/cirno_h1_pinmap.* $(BUILD)/cirno_dap.* $(BUILD)/cirno_usb_hid_probe.* $(BUILD)/cirno_usb_dap_isolation.* $(BUILD)/cirno_usb_dap_native.* $(BUILD)/cirno_usb_dap_native_runtime*.* $(BUILD)/cirno_usb_dap_debug_*.* $(BUILD)/cirno_swd_selftest*.* $(MOEPCB_LINK_HOST_TEST)
+	rm -f $(BUILD)/cirno_gpio_test.* $(BUILD)/cirno_h1_pinmap.* $(BUILD)/cirno_dap.* $(BUILD)/cirno_usb_hid_probe.* $(BUILD)/cirno_usb_dap_isolation.* $(BUILD)/cirno_usb_dap_native.* $(BUILD)/cirno_usb_dap_native_runtime*.* $(BUILD)/cirno_usb_dap_debug_*.* $(BUILD)/cirno_swd_selftest*.* $(MOEPCB_LINK_HOST_TEST) $(MOEPCB_BLE_PROFILE_HOST_TEST)
 check-sdk:
 	@test -f "$(SDK_DIR)/.git/HEAD" && test "$$(git -C "$(SDK_DIR)" rev-parse HEAD)" = "$(SDK_REVISION)" || \
 	 test -f "$(SDK_DIR)/SDK_REVISION" && test "$$(cat "$(SDK_DIR)/SDK_REVISION")" = "$(SDK_REVISION)" || true

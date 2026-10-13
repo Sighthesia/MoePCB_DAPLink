@@ -95,12 +95,24 @@ int MoEPCB_BleProfileBuildScanRespData(const char *device_name,
 
 /*
  * Project-owned disconnect hook: transport queues are reset by the
- * transport layer; this records the event for diagnostics.  Re-enabling
- * advertising with bounded retry delay is SDK-bound (see config
- * MOEPCB_BLE_ADV_RETRY_DELAY_CALLS) and stays unimplemented until the
- * package contract is reviewed.
+ * transport layer; this records the event for diagnostics and arms the
+ * re-advertising retry gate below.
  */
 void MoEPCB_BleProfileOnDisconnect(void);
 uint32_t MoEPCB_BleProfileDisconnectCount(void);
+
+/*
+ * Bounded re-advertising retry gate (consumes
+ * MOEPCB_BLE_ADV_RETRY_DELAY_CALLS).  This is a project-owned countdown
+ * only: it never touches the radio.  The future SDK binding arms the gate
+ * on disconnect (OnDisconnect does this), calls Tick once per cooperative
+ * main-loop pass, and attempts the SDK advertising restart only when
+ * Ready reports nonzero.  Initial state after boot is ready (no delay),
+ * so the first advertising start is never gated.
+ */
+void MoEPCB_BleProfileAdvRetryArm(void);
+void MoEPCB_BleProfileAdvRetryTick(void);
+uint8_t MoEPCB_BleProfileAdvRetryReady(void);
+uint32_t MoEPCB_BleProfileAdvRetryRemaining(void);
 
 #endif /* MOEPCB_BLE_PROFILE_H */
