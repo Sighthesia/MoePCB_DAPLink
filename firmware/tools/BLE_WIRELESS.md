@@ -267,3 +267,89 @@ stalls, MTU/CCCD ordering to READY, TX + completion flow, RX notify
 via budgeted Service drain, Start-while-READY no-op, disconnect
 reset + bounded rescan, cross-link queue reset, discovery/CCCD
 failure ERROR + recovery, ERROR-with-link Start guard.
+
+## Task 6 boundary (wireless link over BLE UART; radio BLOCKED)
+
+Task 6 adds only project-owned frame routing between the Task 2 codec
+and the Task 4/5 transport. No WCH APIs are declared or called, and no
+linkable image is claimed: all three BLE targets still fail closed at
+`check-ble-sdk` (no package, no `Link_ble.ld`).
+
+### Link module (project-owned queues + request/response only)
+
+`firmware/dap/moepcb_wireless_link.h/.c` provides the brief's required
+`MoEPCB_WirelessLinkInit / Service / Send / Stats` interface:
+
+- Frame types are project-owned: `PING (0x01, idempotent request)`,
+  `PONG (0x02)`, `COMMAND (0x10, non-idempotent request)`,
+  `COMMAND_RESPONSE (0x11)`, `EVENT (0x20, one-way)`, `ERROR (0x7F)`.
+  Flag bits: `RESPONSE_REQUESTED (0x01)`, `ERROR (0x02)`,
+  `DUPLICATE (0x04)`; `0x80` stays the Task 2 connection-reset flag.
+- RX/TX queues hold complete frames in static storage sized by the new
+  `MOEPCB_LINK_TX/RX_QUEUE_DEPTH` config knobs (default 4 each); a full
+  queue drops the newest frame and increments `tx/rx_dropped`.
+- Transport RX fragments drain through `MoEPCB_LinkParserFeedConsumed()`
+  with `data + consumed` until the fragment is exhausted, so back-to-back
+  frames in one ATT chunk all dispatch; only CRC-valid complete frames
+  reach the dispatcher. Unknown types get an `ERROR/UNKNOWN_TYPE` reply
+  reusing the request sequence and never reach the command handler.
+- Stop-and-wait requests: `RESPONSE_REQUESTED` on PING/COMMAND records
+  one pending request (`MOEPCB_LINK_MAX_RETRIES`, default 3;
+  `MOEPCB_LINK_RESPONSE_TIMEOUT_CALLS` in Service passes, default 1000).
+  Retransmission requeues the identical bytes, keeping the original
+  sequence; exhaustion counts `tx_timeouts`. A second outstanding
+  request returns BUSY.
+- Duplicates: idempotent (PING) duplicates replay the cached response
+  verbatim; non-idempotent (COMMAND) duplicates get an
+  `ERROR/DUPLICATE` reply without rerunning the handler; stale
+  sequences and stray responses are dropped and counted.
+- The head TX frame streams across Service passes using the free-slot
+  allowance (`depth - pending` chunks times the payload limit), so a
+  202-byte frame at the default 20-byte limit is never truncated on the
+  air even though it needs more chunks than the transport queue holds.
+- Disconnect edges (polled from the transport) flush link queues, reset
+  the parser/sequence window, and drop the pending request; the next
+  link-up arms the `0x80` flag on the first outgoing frame. CENTRAL
+  builds additionally require `MoEPCB_BleCentralConnected()` (READY)
+  before any send, not mere transport link-up.
+- The link is the single transport RX consumer in link builds: the
+  Central RX callback stays detached so `CentralService`'s drain is a
+  no-op and frames are never split between two consumers.
+
+### Runtime integration (BLE-only `#ifdef MOEPCB_BLE_RUNTIME` blocks)
+
+`usb_dap_native_runtime_main.c` gains only guarded wiring:
+`MoEPCB_WirelessLinkInit()` after the clock/`BleWchInit`, then per-loop
+`BleWchService` -> `BleCentralService` (CENTRAL role) or
+`BleProfileAdvRetryTick` (otherwise) -> `WirelessLinkService`, all with
+`MOEPCB_BLE_SERVICE_BUDGET`. `Touch_Input_Service`,
+`LED_Animation_Service`, `DAP_Vendor_Fill_Service`, and
+`UART_Bridge_Service` keep their existing non-BLE paths untouched, and
+ordinary/VCP dry-runs show zero BLE tokens.
+
+`moepcb_ble_transport.c` needed no change: the link consumes only the
+existing `DrainRx / Send / PayloadLimit / Connected /
+TxPendingCount` surface, which already provides the required
+budget-bounded, non-reentrant semantics.
+
+### Callback discipline (brief Step 5)
+
+The fragment entry and command/response handlers run in the cooperative
+main loop (inside `WirelessLinkService`), never in IRQ/stack context,
+and are still non-blocking by contract: no delay loops, strip sends,
+USB endpoint uploads, DAP core calls, or ADC conversions. The new
+`make -C firmware check-ble-link` target greps the six BLE-context
+sources for those call sites (open-paren patterns, so design comments
+may name the functions) and fails the build if any appear. Static
+BSS cost of the link is about 2 KB (queues + response cache + pending
+slot); Task 8 must confirm it against the reviewed BLE memory map.
+
+Covered by `make -C firmware test-moepcb-wireless-link` (same strict
+host flags; also passes with `-DMOEPCB_BLE_ROLE=1/2`, where the
+CENTRAL run additionally asserts sends stay BLOCKED until READY):
+offline BLOCKED, connect-edge `0x80` flag, TX-full newest-drop,
+multi-frame chunk drain, fragmented reassembly, unknown-type error
+without handler execution, idempotent cached replay, non-idempotent
+duplicate nack without rerun, stale drop, CRC accounting, same-seq
+retry, reply matching, retry exhaustion, large-frame streaming, and
+disconnect flush + re-flag.

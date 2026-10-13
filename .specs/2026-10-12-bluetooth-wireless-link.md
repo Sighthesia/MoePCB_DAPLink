@@ -47,6 +47,11 @@ animation service.
 - [x] Locate public WCH BLE library and role/API reference implementations
 - [ ] Pin the WCH BLE library revision and distribution/license boundary
 - [x] Task 1 build gate implemented (`make check-ble-sdk`, `BLE_SDK_DIR`, `firmware/tools/BLE_SDK_LAYOUT.md`); package itself still unsupplied, AC-01/AC-02 remain unchecked
+- [x] Task 2 frame codec + consumed-count parser + sequence window, host-tested (Python 18 vectors + C harness)
+- [x] Task 3 WCH adapter/event-queue boundary (`MOEPCB_BLE_WCH_INIT_BLOCKED`, fail-closed BLE targets); exact init BLOCKED
+- [x] Task 4 Peripheral profile/transport scaffolding + `test-moepcb-ble-profile`; radio binding BLOCKED
+- [x] Task 5 Central peer/discovery scaffolding + `test-moepcb-ble-central`; radio binding BLOCKED
+- [x] Task 6 wireless link (`moepcb_wireless_link`, bounded queues, consumed-drain, request/response/duplicate, `test-moepcb-wireless-link` incl. CENTRAL READY gate, `check-ble-link` callback gate, BLE-only runtime wiring); linkable/radio image BLOCKED
 - [ ] Write BLE driver and build/linker integration
 - [ ] Implement and test MoEPCB wireless framing
 - [ ] Build firmware and run host-side parser tests

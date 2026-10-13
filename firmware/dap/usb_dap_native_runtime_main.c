@@ -22,6 +22,9 @@
 #endif
 #ifdef MOEPCB_BLE_RUNTIME
 #include "moepcb_ble_wch.h"
+#include "moepcb_ble_profile.h"
+#include "moepcb_ble_central.h"
+#include "moepcb_wireless_link.h"
 #endif
 #include "DAP_config.h"
 #include "DAP.h"
@@ -85,8 +88,13 @@ int main(void)
 
     SystemCoreClockUpdate();
 #ifdef MOEPCB_BLE_RUNTIME
-    /* BLE is a BLE-only build concern; ordinary runtime images do not see it. */
+    /* BLE is a BLE-only build concern; ordinary runtime images do not see it.
+     * The wireless link owns the single transport RX consumer, so the
+     * Central RX callback stays detached in link builds (see
+     * moepcb_wireless_link.h): CentralService's drain is then a no-op and
+     * frames are never split between two consumers. */
     (void)MoEPCB_BleWchInit();
+    (void)MoEPCB_WirelessLinkInit();
 #endif
     USBFS_RCC_Init();
     USBFS_Device_Init(ENABLE);
@@ -119,8 +127,19 @@ int main(void)
     while (1)
     {
 #ifdef MOEPCB_BLE_RUNTIME
-        /* Fixed event budget; callbacks run here, never from BLE IRQ context. */
+        /* Fixed event budget; callbacks run here, never from BLE IRQ context.
+         * Role service first (Central scan-retry gate / Peripheral
+         * re-advertise countdown), then the wireless link (transport RX
+         * drain through the frame parser, bounded dispatch, TX streaming).
+         * Touch/LED/DAP-fill/UART-bridge keep their existing non-BLE paths
+         * below and are never called from any BLE callback. */
         MoEPCB_BleWchService((uint16_t)MOEPCB_BLE_SERVICE_BUDGET);
+#if (MOEPCB_BLE_ROLE == MOEPCB_BLE_ROLE_CENTRAL)
+        MoEPCB_BleCentralService((uint16_t)MOEPCB_BLE_SERVICE_BUDGET);
+#else
+        MoEPCB_BleProfileAdvRetryTick();
+#endif
+        MoEPCB_WirelessLinkService((uint16_t)MOEPCB_BLE_SERVICE_BUDGET);
 #endif
 #if !defined(REIMU_RT_NO_DAP)
         /* Same level as the animation service and never in an interrupt: an

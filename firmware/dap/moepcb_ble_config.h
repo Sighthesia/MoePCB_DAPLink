@@ -129,6 +129,43 @@
 #endif
 
 /*
+ * MoEPCB wireless link bounds (Task 6, project-owned only).  The link layer
+ * queues complete protocol frames (never heap allocations); a full queue
+ * drops the newest frame and increments an exposed statistic.  Retry and
+ * timeout behavior is stop-and-wait with a single outstanding request:
+ * TIMEOUT_CALLS counts cooperative WirelessLinkService passes before a
+ * retransmission (which keeps the original sequence), MAX_RETRIES bounds
+ * those retransmissions before the request times out.
+ */
+#ifndef MOEPCB_LINK_TX_QUEUE_DEPTH
+#define MOEPCB_LINK_TX_QUEUE_DEPTH 4U
+#endif
+
+#ifndef MOEPCB_LINK_RX_QUEUE_DEPTH
+#define MOEPCB_LINK_RX_QUEUE_DEPTH 4U
+#endif
+
+#ifndef MOEPCB_LINK_MAX_RETRIES
+#define MOEPCB_LINK_MAX_RETRIES 3U
+#endif
+
+#ifndef MOEPCB_LINK_RESPONSE_TIMEOUT_CALLS
+#define MOEPCB_LINK_RESPONSE_TIMEOUT_CALLS 1000U
+#endif
+
+#if (MOEPCB_LINK_TX_QUEUE_DEPTH == 0U)
+#error "MOEPCB_LINK_TX_QUEUE_DEPTH must be non-zero"
+#endif
+
+#if (MOEPCB_LINK_RX_QUEUE_DEPTH == 0U)
+#error "MOEPCB_LINK_RX_QUEUE_DEPTH must be non-zero"
+#endif
+
+#if (MOEPCB_LINK_RESPONSE_TIMEOUT_CALLS == 0U)
+#error "MOEPCB_LINK_RESPONSE_TIMEOUT_CALLS must be non-zero"
+#endif
+
+/*
  * No BLE heap size, reserved Flash range, RTC source or IRQ number is defined
  * here.  Those values are SDK/package facts, not safe project defaults.
  */
