@@ -62,6 +62,12 @@ endif
 USB_DAP_NATIVE_RUNTIME_TARGET := $(BUILD)/cirno_usb_dap_native_runtime$(SWDPIN_SUFFIX)
 DAP_DIR := dap
 CMSIS_DIR := cmsis_dap
+BLE_LINKER_SCRIPT := Link_ble.ld
+BLE_SCHEDULER_SOURCE := $(BLE_SDK_DIR)/ble_task_scheduler.S
+BLE_SDK_CPPFLAGS := -I$(BLE_SDK_DIR)
+BLE_SDK_LDFLAGS := -L$(BLE_SDK_DIR) -lwchble
+BLE_ADAPTER_SOURCES := $(DAP_DIR)/moepcb_ble_wch.c
+BLE_ADAPTER_HEADERS := $(DAP_DIR)/moepcb_ble_config.h $(DAP_DIR)/moepcb_ble_wch.h
 CPPFLAGS := -DCH32V20x_D8W -I. -I$(DAP_DIR) -I$(CMSIS_DIR) -I$(DEBUG) -I$(SRC)/Peripheral/inc -I$(SRC)/Core -I$(EXAMPLE)
 CFLAGS := -march=rv32imac -mabi=ilp32 -std=gnu99 -Os -g3 -ffreestanding -fno-common -ffunction-sections -fdata-sections -Wall -Wextra -Werror
 DAP_CFLAGS := $(filter-out -Werror,$(CFLAGS)) -Wno-unused-parameter -Wno-attributes
@@ -86,7 +92,7 @@ DAP_SOURCES := $(DAP_DIR)/daplink_main.c \
                $(SRC)/Peripheral/src/ch32v20x_misc.c
 DAP_LDFLAGS := -march=rv32imac -mabi=ilp32 -nostartfiles -TLink.ld -Wl,--gc-sections --specs=nano.specs --specs=nosys.specs
 
-.PHONY: all check check-sdk clean daplink usb-hid-probe usb-hsi-probe usb-dap-isolation usb-dap-native usb-dap-native-runtime usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c usb-dap-debug-d usb-dap-debug-e usb-dap-debug-f usb-dap-debug-g usb-dap-debug-h usb-dap-debug-i usb-dap-debug-j usb-dap-debug-k usb-dap-debug-l usb-dap-debug-n swd-selftest swd-selftest-reimu test-moepcb-link
+.PHONY: all check check-sdk check-ble-sdk clean daplink usb-hid-probe usb-hsi-probe usb-dap-isolation usb-dap-native usb-dap-native-runtime usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c usb-dap-debug-d usb-dap-debug-e usb-dap-debug-f usb-dap-debug-g usb-dap-debug-h usb-dap-debug-i usb-dap-debug-j usb-dap-debug-k usb-dap-debug-l usb-dap-debug-n swd-selftest swd-selftest-reimu test-moepcb-link ble-link-selftest usb-dap-native-runtime-ble-peripheral usb-dap-native-runtime-ble-central
 all: $(TARGET).hex $(TARGET).bin
 
 daplink: $(DAP_TARGET).hex $(DAP_TARGET).bin
@@ -407,6 +413,72 @@ $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).e
 	$(OBJCOPY) -O ihex $< $@
 
 $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
+# BLE build boundary.  These variables deliberately describe the future link
+# command without making ordinary targets depend on the absent WCH package.
+# Link_ble.ld and the scheduler are not created until Task 1 confirms the
+# package's actual memory/assembly contract.  The public targets therefore fail
+# closed with a clear BLOCKED message instead of producing a fake BLE image.
+BLE_LINK_SELFTEST_TARGET := $(BUILD)/cirno_ble_link_selftest
+BLE_RUNTIME_BLE_PERIPHERAL_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_ble_peripheral
+BLE_RUNTIME_BLE_CENTRAL_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_ble_central
+BLE_SELFTEST_SOURCES := $(DAP_DIR)/moepcb_ble_link_selftest_main.c \
+                        $(BLE_ADAPTER_SOURCES) \
+                        $(EXAMPLE)/system_ch32v20x.c \
+                        $(SRC)/Peripheral/src/ch32v20x_rcc.c
+BLE_RUNTIME_BLE_SOURCES := $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(BLE_ADAPTER_SOURCES)
+BLE_RUNTIME_BLE_HEADERS := $(USB_DAP_NATIVE_RUNTIME_HEADERS) $(BLE_ADAPTER_HEADERS)
+
+define BLE_BLOCKED_TARGET
+$1: check-ble-sdk
+	@if test ! -f "$(BLE_LINKER_SCRIPT)"; then \
+		echo "BLOCKED: $(BLE_LINKER_SCRIPT) is not present; Task 1 did not confirm the BLE memory map."; \
+		echo "No BLE firmware image was linked."; \
+		exit 2; \
+	fi
+	@echo "BLOCKED: WCH BLE API initialization is not implemented without the supplied, reviewed SDK contract."
+	@echo "Planned SDK flags: $(BLE_SDK_CPPFLAGS) $(BLE_SDK_LDFLAGS)"
+	@echo "Planned scheduler source: $(BLE_SCHEDULER_SOURCE)"
+	@echo "No BLE firmware image was linked."
+	@exit 2
+endef
+
+$(eval $(call BLE_BLOCKED_TARGET,ble-link-selftest))
+$(eval $(call BLE_BLOCKED_TARGET,usb-dap-native-runtime-ble-peripheral))
+$(eval $(call BLE_BLOCKED_TARGET,usb-dap-native-runtime-ble-central))
+
+# These concrete rules are intentionally dormant until the guards above can
+# pass.  They document the exact BLE-only ownership boundary and keep all WCH
+# flags out of ordinary runtime/VCP rules.
+$(BLE_LINK_SELFTEST_TARGET).elf: $(BLE_SELFTEST_SOURCES) $(BLE_SCHEDULER_SOURCE) $(BLE_LINKER_SCRIPT) $(BLE_ADAPTER_HEADERS) Makefile | $(BUILD) check-ble-sdk
+	$(CC) $(CPPFLAGS) $(BLE_SDK_CPPFLAGS) $(CFLAGS) $(BLE_SELFTEST_SOURCES) $(BLE_SCHEDULER_SOURCE) $(STARTUP) -T$(BLE_LINKER_SCRIPT) $(BLE_SDK_LDFLAGS) -Wl,--gc-sections,-Map=$(BLE_LINK_SELFTEST_TARGET).map -o $@
+	$(SIZE) $@
+
+$(BLE_LINK_SELFTEST_TARGET).hex: $(BLE_LINK_SELFTEST_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(BLE_LINK_SELFTEST_TARGET).bin: $(BLE_LINK_SELFTEST_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
+$(BLE_RUNTIME_BLE_PERIPHERAL_TARGET).elf: $(BLE_RUNTIME_BLE_SOURCES) $(STARTUP) $(BLE_RUNTIME_BLE_HEADERS) $(BLE_SCHEDULER_SOURCE) $(BLE_LINKER_SCRIPT) Makefile | $(BUILD) check-ble-sdk
+	$(CC) $(CPPFLAGS) $(BLE_SDK_CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DMOEPCB_BLE_RUNTIME -DMOEPCB_BLE_ROLE=MOEPCB_BLE_ROLE_PERIPHERAL $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) $(BLE_RUNTIME_BLE_SOURCES) $(BLE_SCHEDULER_SOURCE) $(STARTUP) -T$(BLE_LINKER_SCRIPT) $(BLE_SDK_LDFLAGS) -Wl,--gc-sections,-Map=$(BLE_RUNTIME_BLE_PERIPHERAL_TARGET).map -o $@
+	$(SIZE) $@
+
+$(BLE_RUNTIME_BLE_CENTRAL_TARGET).elf: $(BLE_RUNTIME_BLE_SOURCES) $(STARTUP) $(BLE_RUNTIME_BLE_HEADERS) $(BLE_SCHEDULER_SOURCE) $(BLE_LINKER_SCRIPT) Makefile | $(BUILD) check-ble-sdk
+	$(CC) $(CPPFLAGS) $(BLE_SDK_CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DMOEPCB_BLE_RUNTIME -DMOEPCB_BLE_ROLE=MOEPCB_BLE_ROLE_CENTRAL $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) $(BLE_RUNTIME_BLE_SOURCES) $(BLE_SCHEDULER_SOURCE) $(STARTUP) -T$(BLE_LINKER_SCRIPT) $(BLE_SDK_LDFLAGS) -Wl,--gc-sections,-Map=$(BLE_RUNTIME_BLE_CENTRAL_TARGET).map -o $@
+	$(SIZE) $@
+
+$(BLE_RUNTIME_BLE_PERIPHERAL_TARGET).hex: $(BLE_RUNTIME_BLE_PERIPHERAL_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(BLE_RUNTIME_BLE_PERIPHERAL_TARGET).bin: $(BLE_RUNTIME_BLE_PERIPHERAL_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
+$(BLE_RUNTIME_BLE_CENTRAL_TARGET).hex: $(BLE_RUNTIME_BLE_CENTRAL_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(BLE_RUNTIME_BLE_CENTRAL_TARGET).bin: $(BLE_RUNTIME_BLE_CENTRAL_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
 $(USB_DAP_DEBUG_A_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk

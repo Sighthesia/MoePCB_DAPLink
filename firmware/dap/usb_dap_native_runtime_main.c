@@ -20,6 +20,9 @@
 #include "usb_cdc_acm.h"
 #include "uart_bridge.h"
 #endif
+#ifdef MOEPCB_BLE_RUNTIME
+#include "moepcb_ble_wch.h"
+#endif
 #include "DAP_config.h"
 #include "DAP.h"
 #include "led_animation.h"
@@ -81,6 +84,10 @@ int main(void)
     uint8_t dap_started = 0;
 
     SystemCoreClockUpdate();
+#ifdef MOEPCB_BLE_RUNTIME
+    /* BLE is a BLE-only build concern; ordinary runtime images do not see it. */
+    (void)MoEPCB_BleWchInit();
+#endif
     USBFS_RCC_Init();
     USBFS_Device_Init(ENABLE);
 
@@ -111,6 +118,10 @@ int main(void)
 
     while (1)
     {
+#ifdef MOEPCB_BLE_RUNTIME
+        /* Fixed event budget; callbacks run here, never from BLE IRQ context. */
+        MoEPCB_BleWchService((uint16_t)MOEPCB_BLE_SERVICE_BUDGET);
+#endif
 #if !defined(REIMU_RT_NO_DAP)
         /* Same level as the animation service and never in an interrupt: an
          * ADC conversion is blocking, and a blocking conversion in an ISR
