@@ -449,3 +449,32 @@ RSSI, and the user may still override with `--connect ADDRESS`.
 * A missing bleak install or a missing/unusable adapter is reported as a
   skipped hardware test, never as a pass.
 * No hardware claims are recorded in `docs/BENCH_LOG.md` from this task.
+
+## Task 8 host/static verification (2026-10-14, no radio)
+
+Host/static evidence only; brief Steps 2/3/4 (Peripheral, Central,
+coexistence hardware) and the Step 1 cross-toolchain baseline were not
+runnable here and are left open. Full command/output record is in
+`docs/BENCH_LOG.md` ("2026-10-14 Task 8" entry).
+
+Proven and re-verified in this environment:
+
+* `test-moepcb-link`, `test-moepcb-ble-profile`,
+  `test-moepcb-ble-central`, `test-moepcb-wireless-link` all PASS
+  (wireless-link touch-rebuilt; same strict host flags).
+* `python3 -m unittest discover -s firmware/tools -p 'test_*.py'`:
+  36 tests, OK (1 skip = optional real-backend test).
+* `moepcb_ble_console.py` mock flows: `--scan` (2 mock peers),
+  `--best --send-type 0x01 --no-subscribe` (connect/write/disconnect),
+  `--decode-hex` (COMMAND frame verdict NEW).
+* Real-backend honesty: `--backend auto|bleak --scan` with no adapter
+  prints "No matching advertisements found" and exits 1 (no silent pass).
+* `check-ble-link` PASS; `check-ble-sdk` and all three BLE targets
+  fail closed (exit 2, no image); no guessed WCH symbols in project
+  sources; ordinary/VCP dry-runs carry zero BLE tokens.
+
+Still BLOCKED (unchanged): WCH package (`../vendor/wchble` absent),
+pinned CH32 SDK + cross toolchain (`riscv-none-embed-gcc` absent),
+`Link_ble.ld`, linkable BLE images, `.elf`-based descriptor checks,
+two-board link, RSSI/MTU/recovery measurements. AC-01 through AC-07
+and AC-09 remain unchecked.

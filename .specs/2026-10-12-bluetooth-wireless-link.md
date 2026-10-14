@@ -53,6 +53,7 @@ animation service.
 - [x] Task 5 Central peer/discovery scaffolding + `test-moepcb-ble-central`; radio binding BLOCKED
 - [x] Task 6 wireless link (`moepcb_wireless_link`, bounded queues, consumed-drain, request/response/duplicate, `test-moepcb-wireless-link` incl. CENTRAL READY gate, `check-ble-link` callback gate, BLE-only runtime wiring); linkable/radio image BLOCKED
 - [x] Task 7 host protocol tests, `moepcb_ble_console.py` (mock default, optional bleak explicit), `test_ble_reconnect.py` (36 tests, 1 skipped real-backend; no hardware PASS claims)
+- [x] Task 8 host/static verification only (2026-10-14, BENCH_LOG entry): 4 C host tests PASS, 36 Python tests OK (1 skip), console mock flows + real-backend exit-1 honesty, check-ble-link PASS, BLE targets fail-closed, ordinary/VCP dry-run zero BLE tokens, no WCH symbols. No radio/build ACs claimed; brief Steps 1(partial)/2/3/4 and AC-01..07/AC-09 left open
 - [ ] Write BLE driver and build/linker integration
 - [ ] Implement and test MoEPCB wireless framing
 - [ ] Build firmware and run host-side parser tests

@@ -80,3 +80,68 @@ Note: the skipped test is the optional real-backend test
 (test_real_backend_missing_adapter_is_skipped); it is skipped unless
 MOEPCB_BLE_REAL=1 and a usable adapter is present.  No hardware, WCH SDK,
 or BLE radio verification is claimed.
+
+## 2026-10-14 Task 8 host/static verification (no radio, no WCH SDK, no cross toolchain)
+
+Scope: host protocol/profile/central/wireless/reconnect tests, static
+gates, ordinary/VCP dry-run isolation, BLE fail-closed checks,
+descriptor/map availability. No flash performed, no hardware touched,
+no radio results fabricated. Brief Steps 2/3/4 (Peripheral, Central,
+coexistence hardware) left open.
+
+Pre-check: `ps -eo pid,comm,args | grep -Ei "openocd|pyocd" | grep -v grep`
+returned empty (no residual probe processes).
+
+Host C tests (native gcc, strict `-std=c99 -Wall -Wextra -Werror
+-pedantic -fsanitize=address,undefined`; wireless-link target
+touch-rebuilt to prove no stale binary):
+
+    make -C firmware test-moepcb-link           # moepcb_link_protocol C host tests: PASS
+    make -C firmware test-moepcb-ble-profile    # moepcb_ble_profile/transport host boundary tests: PASS
+    make -C firmware test-moepcb-ble-central    # moepcb_ble_central/peer host boundary tests: PASS
+    make -C firmware test-moepcb-wireless-link  # moepcb_wireless_link host tests: PASS
+
+Python host tests:
+
+    python3 -m unittest discover -s firmware/tools -p 'test_*.py' -v
+    # Ran 36 tests in 0.125s / OK (skipped=1)
+    # The skip is test_real_backend_missing_adapter_is_skipped
+    # (requires MOEPCB_BLE_REAL=1 plus a usable adapter).
+
+Console (mock backend, no hardware):
+
+    python3 firmware/tools/moepcb_ble_console.py --help                                    # exit 0
+    python3 firmware/tools/moepcb_ble_console.py --backend mock --scan                    # 2 mock MoEPCB adverts, exit 0
+    python3 firmware/tools/moepcb_ble_console.py --backend mock --best \
+        --send-type 0x01 --no-subscribe                                                   # connect, write 10 bytes, disconnect, exit 0
+    python3 firmware/tools/moepcb_ble_console.py --decode-hex 4d500110010502004142729c    # COMMAND seq=5 len=2, NEW, exit 0
+
+Real-backend honesty (bleak installed, no adapter, no MOEPCB_BLE_MOCK):
+
+    python3 firmware/tools/moepcb_ble_console.py --backend auto --scan   # "No matching advertisements found", exit 1
+    python3 firmware/tools/moepcb_ble_console.py --backend bleak --scan  # same, exit 1 (no silent pass)
+
+Static/fail-closed gates:
+
+    make -C firmware check-ble-link                       # PASS: no forbidden BLE-callback calls
+    make -C firmware check-ble-sdk                        # FAIL (exit 2): SDK directory not found: ../vendor/wchble
+    make -C firmware ble-link-selftest                    # exit 2, stops at check-ble-sdk, no image linked
+    make -C firmware usb-dap-native-runtime-ble-peripheral  # exit 2, same
+    make -C firmware usb-dap-native-runtime-ble-central     # exit 2, same
+    rg WCH symbols (GAPRole_Central|GATT_InitClient|PERIPHERAL_MAX_CONNECTION|CENTRAL_MAX_CONNECTION|bleConfig_t|TMOS_|tmos_|GAPROLE_|gattAttribute_t) over firmware/dap/moepcb_ble_* + moepcb_wireless_link.*  # no matches (rg exit 1)
+
+Ordinary/VCP isolation (dry-run token scan):
+
+    make -n -C firmware usb-dap-native-runtime | grep -cE 'MOEPCB_BLE|wchble|BLE_SDK|ble_task'      # 0
+    make -n -C firmware usb-dap-native-runtime-vcp | grep -cE 'MOEPCB_BLE|wchble|BLE_SDK|ble_task'  # 0
+
+Not runnable in this environment (left open, not claimed):
+
+- Brief Step 1 baseline: `make -C firmware check` fails with
+  `riscv-none-embed-gcc: not found` (exit 127 path, make exit 2), and
+  full dry-run link stops at missing `../vendor/ch32v20x`
+  (`system_ch32v20x.c` has no rule). No baseline hash recorded.
+- `check_cfg_desc.py` needs a built `.elf`; `firmware/build/` holds only
+  the 4 host-test binaries, no `.elf`/`.map`. No `Link_ble.ld` by design.
+- No `/dev/ttyACM*` present; nRF Connect / two-board / coexistence steps
+  not executed. AC-01 through AC-07 and AC-09 remain unchecked.
