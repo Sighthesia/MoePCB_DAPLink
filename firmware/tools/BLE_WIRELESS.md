@@ -353,3 +353,99 @@ without handler execution, idempotent cached replay, non-idempotent
 duplicate nack without rerun, stale drop, CRC accounting, same-seq
 retry, reply matching, retry exhaustion, large-frame streaming, and
 disconnect flush + re-flag.
+
+## Task 7 host diagnostics
+
+### Hardware prerequisites (recorded, not yet verified)
+
+* Integrated CH32V208 2.4 GHz radio; follow the WCH CH32V208 data sheet and
+  reference design for the RF/antenna layout.  Board-level items that still
+  need measurement during bring-up: antenna keep-out/no-copper region under the
+  radiator, 50 ohm RF trace geometry, matching-network footprint values, and
+  placement of the high-frequency crystal next to the MCU.  Do not copy these
+  from `qiogn` or any other repository without checking the board's own
+  netlist and antenna variant.
+* The WCH BLE package remains **BLOCKED / not supplied**; `Link_ble.ld`,
+  scheduler integration, and linkable BLE images are still absent.
+* Flash inputs (once the package is supplied and reviewed):
+  `firmware/build/cirno_usb_dap_native_runtime_ble_peripheral.bin` or
+  `firmware/build/cirno_usb_dap_native_runtime_ble_central.bin`, via
+  `wchisp flash <image>` after forcing the chip into `4348:55e0`.
+* Two-board role assignment:
+  * Board A: `MOEPCB_BLE_ROLE=MOEPCB_BLE_ROLE_PERIPHERAL` (advertiser, NUS server).
+  * Board B: `MOEPCB_BLE_ROLE=MOEPCB_BLE_ROLE_CENTRAL` (scanner, NUS client).
+  Never short the two boards' SWD lines; run one probe at a time.
+* Expected service/characteristic UUIDs (lower-case equivalent accepted):
+  * Service: `6E400001-B5A3-F393-E0A9-E50E24DCCA9E`
+  * RX (host/central writes): `6E400002-B5A3-F393-E0A9-E50E24DCCA9E`
+  * TX (peripheral notifies): `6E400003-B5A3-F393-E0A9-E50E24DCCA9E`
+* BLE device name: `MoEPCB-XXXX` from the last two UID bytes in scan responses;
+  advertising data carries the shortened `MoEPCB` name, therefore scanners must
+  filter on the **service UUID first**, never on the name alone.
+* ATT MTU starts at 23 (default 20-byte payload) and may be negotiated up to
+  247 (244-byte payload).  The MoEPCB frame limit is 202 bytes, so a link can
+  carry one complete frame per ATT chunk at the maximum payload and a
+  multi-chunk stream at the default payload.
+* `USB VCP` (USART1, PA9/PA10, physical) and `BLE UART` (GATT NUS over the
+  on-chip radio) are independent.  BLE builds do not bring in USART1;
+  `usb-dap-native-runtime` and `usb-dap-native-runtime-vcp` stay unchanged.
+
+### Host build and test commands
+
+    make -C firmware check
+    make -C firmware check-ble-sdk BLE_SDK_DIR=/path/to/wchble
+    make -C firmware test-moepcb-ble-profile
+    make -C firmware test-moepcb-ble-central
+    make -C firmware test-moepcb-wireless-link
+    python3 -m unittest discover -s firmware/tools -p 'test_*.py' -v
+    python3 firmware/tools/moepcb_ble_console.py --help
+
+Optional dependency: `bleak` (for the optional real backend).  It is never
+installed implicitly.  With `--backend auto`, a missing adapter yields a
+runtime error, never a silent pass.  CI should use `--backend mock` or
+`MOEPCB_BLE_MOCK=1`.
+
+### Host tooling usage (mock mode, no hardware)
+
+    # scan (built-in mock advertisements include two MoEPCB peers)
+    python3 firmware/tools/moepcb_ble_console.py --backend mock --scan
+
+    # select by service UUID, then by highest RSSI, send a ping frame
+    python3 firmware/tools/moepcb_ble_console.py --backend mock --best \
+        --send-type 0x01 --no-subscribe
+
+    # decode a frame and print CRC / sequence verdict
+    python3 firmware/tools/moepcb_ble_console.py --decode-hex 4d500110010502004142729c
+
+The console never hard-codes a device address: it scans by service UUID,
+optionally refines by the `MoEPCB-` prefix, prints the chosen address and
+RSSI, and the user may still override with `--connect ADDRESS`.
+
+### nRF Connect procedure (hardware step, not yet executed)
+
+1. Flash the Peripheral image on board A and reset.
+2. On the phone, scan with the service UUID filter above, observe
+   `MoEPCB-XXXX`, RSSI, and interval.
+3. Connect; discover the service and the RX/TX characteristics.
+4. Write a valid MoEPCB frame to RX; expect a Notify frame on TX.
+5. Inject malformed frames (bad CRC, oversized length, wrong version) and
+   confirm the device ignores them and keeps advertising.
+6. Disconnect; confirm re-advertising within the configured retry delay.
+7. Repeat from board B running the Central image; verify two-board
+   request/response over a real link.
+
+### Distinction between USB VCP and BLE UART
+
+* USB VCP is a physical USART1 bridge on PA9/PA10 (H1.2/H1.4) and is the
+  subject of `firmware/tools/VCP_SERIAL.md`.
+* BLE UART is a GATT service over the on-chip radio; it does not use
+  USART1, does not create a `/dev/ttyACM*` node, and is independent of the
+  VCP baud-rate switch.  Do not conflate a VCP loopback pass with a BLE link
+  pass.
+
+### Real-backend policy
+
+* `MOEPCB_BLE_REAL=1` enables the optional real-backend test.
+* A missing bleak install or a missing/unusable adapter is reported as a
+  skipped hardware test, never as a pass.
+* No hardware claims are recorded in `docs/BENCH_LOG.md` from this task.

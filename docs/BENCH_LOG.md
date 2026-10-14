@@ -57,3 +57,26 @@
 - pyocd list 照常识别（UID 变为端口推导值，每次现取）；`readdp=0x6ba02477`，`read32 0x5C001000=0x20036450`。
 - OpenOCD：`adapter serial 0123456789` 已失效（找不到设备），改 `cmsis_dap_vid_pid 0x1a86 0x8019` 后 DPIDR 通过。
 - VCP 回环 2/2 通过，改名无回归。中间 No ACK 插曲经断电恢复，系目标状态问题。
+
+
+## 2026-10-14 Task 7 host diagnostics
+
+Command:
+
+    python3 -m unittest discover -s firmware/tools -p 'test_*.py' -v
+
+Result:
+
+    Ran 36 tests in 0.112s
+    OK (skipped=1)
+
+Command:
+
+    python3 firmware/tools/moepcb_ble_console.py --help
+
+Result: exit 0 (usage printed).
+
+Note: the skipped test is the optional real-backend test
+(test_real_backend_missing_adapter_is_skipped); it is skipped unless
+MOEPCB_BLE_REAL=1 and a usable adapter is present.  No hardware, WCH SDK,
+or BLE radio verification is claimed.

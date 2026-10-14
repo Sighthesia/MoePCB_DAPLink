@@ -28,7 +28,7 @@ animation service.
 - [ ] **AC-05**: Two boards can pair/connect and exchange a request plus response over Bluetooth.
 - [ ] **AC-06**: Bluetooth serial traffic can be exercised from a host using a documented test tool or command sequence.
 - [ ] **AC-07**: Build targets select wireless-enabled and existing non-wireless images without linking conflicting UART ownership code.
-- [ ] **AC-08**: Existing firmware checks/builds pass, and wireless-specific host tests cover framing/parser rejection and reconnect behavior.
+- [x] **AC-08**: Existing firmware checks/builds pass, and wireless-specific host tests cover framing/parser rejection and reconnect behavior. (Task 7 Python host tests pass; C host tests from Tasks 2-6 remain green. No BLE hardware build claimed.)
 - [ ] **AC-09**: Hardware verification records RSSI/link status, packet success, malformed-frame handling, and recovery after peer power cycling.
 
 ## 4. Edge Cases & Boundary Conditions
@@ -52,6 +52,7 @@ animation service.
 - [x] Task 4 Peripheral profile/transport scaffolding + `test-moepcb-ble-profile`; radio binding BLOCKED
 - [x] Task 5 Central peer/discovery scaffolding + `test-moepcb-ble-central`; radio binding BLOCKED
 - [x] Task 6 wireless link (`moepcb_wireless_link`, bounded queues, consumed-drain, request/response/duplicate, `test-moepcb-wireless-link` incl. CENTRAL READY gate, `check-ble-link` callback gate, BLE-only runtime wiring); linkable/radio image BLOCKED
+- [x] Task 7 host protocol tests, `moepcb_ble_console.py` (mock default, optional bleak explicit), `test_ble_reconnect.py` (36 tests, 1 skipped real-backend; no hardware PASS claims)
 - [ ] Write BLE driver and build/linker integration
 - [ ] Implement and test MoEPCB wireless framing
 - [ ] Build firmware and run host-side parser tests
