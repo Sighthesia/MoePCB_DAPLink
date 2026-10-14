@@ -6,6 +6,7 @@ SDK_DIR ?= ../vendor/ch32v20x
 # see firmware/tools/BLE_SDK_LAYOUT.md. Only new BLE targets may read it --
 # ordinary (non-BLE) targets never depend on check-ble-sdk.
 BLE_SDK_DIR ?= ../vendor/wchble
+BLE_SYMBOL_CONTRACT ?= $(CURDIR)/tools/ble_symbol_contract.txt
 CROSS_COMPILE ?= riscv-none-embed-
 CC := $(CROSS_COMPILE)gcc
 OBJCOPY := $(CROSS_COMPILE)objcopy
@@ -219,7 +220,7 @@ check-sdk:
 # package absent. Add it only to new BLE targets.
 .PHONY: check-ble-sdk
 check-ble-sdk:
-	python3 tools/check_ble_sdk.py "$(BLE_SDK_DIR)"
+	BLE_SYMBOL_CONTRACT="$(BLE_SYMBOL_CONTRACT)" python3 tools/check_ble_sdk.py "$(BLE_SDK_DIR)"
 
 $(BUILD):
 	mkdir -p "$@"

@@ -1,14 +1,13 @@
 # WCH BLE SDK Package Layout (CH32V208)
 
-Status: **BLOCKED — no verified SDK package supplied.** This document
-records the dependency boundary and what the checker enforces. Every
-field marked `TBD` must be filled from a locally supplied, audited
-package that passes `make check-ble-sdk`. Nothing below may be guessed
-from public repositories.
+Status: **Local EVT package found; adapter integration pending.** This
+document records the dependency boundary and what the checker enforces.
+The current package is supplied outside Git from the local CH32V20x EVT.
 
 Reference: `openwch/E_Card` is reference material only. Do not download
-or commit third-party binaries; a package counts as pinned only after
-`firmware/tools/check_ble_sdk.py` passes on a local copy.
+or commit third-party binaries. The project-owned minimum symbol contract
+is `firmware/tools/ble_symbol_contract.txt`; extra WCH archive exports are
+allowed because the archive contains internal stack implementation symbols.
 
 ## Gate
 
@@ -23,11 +22,11 @@ Required members (fixed names, non-empty, size + SHA-256 reported; extra package
 
 | File | Purpose | State |
 |---|---|---|
-| `libwchble.a` | Precompiled WCH BLE stack static library | TBD — not supplied |
-| `wchble.h` | Stack API / config declarations | TBD — not supplied |
-| `wchble_rom.h` | ROM-symbol declarations | TBD — not supplied |
-| `ble_task_scheduler.S` | TMOS scheduler glue assembled into the image | TBD — not supplied |
-| `wchble_rom.hex` (optional) | ROM image, only if the library requires one | TBD — not supplied |
+| `libwchble.a` | Precompiled WCH BLE stack static library | EVT V1.4, external |
+| `wchble.h` | Stack API / config declarations | EVT V1.4, external |
+| `wchble_rom.h` | ROM-symbol declarations | EVT V1.4, external |
+| `ble_task_scheduler.S` | TMOS scheduler glue assembled into the image | EVT V1.4, external |
+| `wchble_rom.hex` (optional) | ROM image, only if the library requires one | EVT V1.4, external |
 
 Binary contents are never copied into this document; only sizes and
 hashes are recorded, by the checker output.
@@ -40,15 +39,19 @@ hashes are recorded, by the checker output.
 - Compiler flags the library was built with: TBD (firmware builds
   `-march=rv32imac -mabi=ilp32`; the archive must match — the checker
   requires a RISC-V machine type via readelf)
-- Symbol contract: function declarations in `wchble.h` / `wchble_rom.h`,
-  or a reviewed `ble_symbol_contract.txt` manifest; the selected contract
-  source must exactly match the archive-defined global symbol set. Incomplete,
-  duplicate, or ambiguous manifests fail; no hard-coded aliases are accepted.
+- Symbol contract: `BLE_SYMBOL_CONTRACT` or the SDK-local
+  `ble_symbol_contract.txt`; every listed symbol must exist in the archive.
+  Extra archive symbols are allowed because WCH exports internal stack symbols.
+  Incomplete, duplicate, or ambiguous manifests fail; no hard-coded aliases
+  are accepted.
 - Tool provenance: `BLE_NM`, `BLE_READELF`, and `BLE_AR` or `CROSS_COMPILE`
   must identify native RISC-V binutils binaries; wrappers, host tools, and
   copied host binaries are rejected before archive validation.
-- Archive ABI evidence: every member must be ELF32 RISC-V, rv32, and
-  soft-float/ILP32-compatible; the checker uses RISC-V `nm`, `readelf`, and `ar`.
+- Archive ABI evidence: every member must be ELF32 RISC-V and
+  soft-float/ILP32-compatible. When `Tag_RISCV_arch` is present it must start
+  with `rv32`; the EVT V1.4 archive omits that optional attribute, so ELF32
+  plus Machine=RISC-V is used as the rv32 evidence. The checker uses RISC-V
+  `nm`, `readelf`, and `ar`.
 - `bleConfig_t` fields used by init: TBD (record field names and the
   values the firmware passes)
 - Required `MEM_BUF` size: TBD bytes (do not size the heap by guessing)

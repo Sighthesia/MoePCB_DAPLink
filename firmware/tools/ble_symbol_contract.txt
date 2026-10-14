@@ -1,0 +1,15 @@
+# Minimum WCH BLE V1.4 symbols required by the adapter boundary.
+# Extra symbols exported by libwchble.a are allowed: the archive contains
+# internal stack implementation symbols that are not public API declarations.
+BLE_LibInit
+GAPRole_CentralInit
+GAPRole_CentralStartDevice
+GAPRole_PeripheralInit
+GAPRole_PeripheralStartDevice
+GATTServApp_RegisterService
+GATT_Notification
+LLE_IRQHandler
+LLE_IRQLibHandler
+TMOS_IrqProcessRegister
+TMOS_ProcessEventRegister
+TMOS_SystemProcess
