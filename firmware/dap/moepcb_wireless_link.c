@@ -17,6 +17,12 @@ typedef struct {
     uint8_t data[MOEPCB_LINK_MAX_FRAME];
     uint16_t len;
     uint16_t sent;
+    /* Queue identity for retransmission entries only: a matching (stale)
+     * response invalidates all entries whose generation differs from the
+     * active pending request's generation, so queued retransmission bytes
+     * can never be sent after the answer has arrived. */
+    uint8_t is_retry;
+    uint32_t generation;
 } link_tx_entry_t;
 
 static moepcb_link_parser_t g_parser;
@@ -46,6 +52,7 @@ static uint8_t g_pending_data[MOEPCB_LINK_MAX_FRAME];
 static uint16_t g_pending_len;
 static uint32_t g_pending_deadline;
 static uint32_t g_pending_retries;
+static uint32_t g_pending_generation;
 
 static moepcb_link_stats_t g_stats;
 static moepcb_link_command_handler_t g_cmd_handler;
@@ -101,8 +108,11 @@ static uint8_t is_idempotent(uint8_t type)
     return (uint8_t)(type == MOEPCB_LINK_TYPE_PING);
 }
 
-/* Queue raw encoded bytes; full queue drops the newest frame. */
-static int tx_enqueue_raw(const uint8_t *data, uint16_t len)
+/* Queue raw encoded bytes; full queue drops the newest frame.  A successful
+ * enqueue is the moment the connection-reset flag (if pending) is actually
+ * applied: it is stamped onto the queued slot and cleared.  If the queue is
+ * full nothing is stamped and the flag stays pending for the next attempt. */
+static int tx_enqueue_raw_ex(const uint8_t *data, uint16_t len, uint8_t is_retry)
 {
     link_tx_entry_t *slot;
     uint16_t i;
@@ -119,8 +129,26 @@ static int tx_enqueue_raw(const uint8_t *data, uint16_t len)
     }
     slot->len = len;
     slot->sent = 0U;
+    slot->is_retry = is_retry;
+    slot->generation = is_retry ? g_pending_generation : 0U;
+    if (g_need_reset && len >= 5U)
+    {
+        /* The flags field is the fifth frame byte (index 4).  Reflect the
+         * stamped bit into the caller-owned buffer as well so cached or
+         * pending templates carry the same flag and remain byte-identical
+         * on retransmission; only the successfully queued slot cleared
+         * the pending state. */
+        slot->data[4] |= MOEPCB_LINK_FLAG_CONNECTION_RESET;
+        ((uint8_t *)(uintptr_t)data)[4] |= MOEPCB_LINK_FLAG_CONNECTION_RESET;
+        g_need_reset = 0U;
+    }
     g_tx_count++;
     return MOEPCB_WIRELESS_LINK_OK;
+}
+
+static int tx_enqueue_raw(const uint8_t *data, uint16_t len)
+{
+    return tx_enqueue_raw_ex(data, len, 0U);
 }
 
 static int tx_enqueue_frame(uint8_t type, uint8_t flags, uint8_t seq,
@@ -250,12 +278,37 @@ static void dispatch_frame(const moepcb_link_frame_t *frame)
     {
         if (g_pending_active && frame->seq == g_pending_seq)
         {
-            g_pending_active = 0U;
-            g_stats.responses++;
-            if (g_resp_handler != 0)
+            /* Response types are pinned to the request that produced them:
+             * PING -> PONG, COMMAND -> COMMAND_RESPONSE.  An ERROR or a
+             * mismatched success reply does not complete the pending
+             * request; it is counted as a stray response so the
+             * stop-and-wait layer keeps retransmitting. */
+            uint8_t expected = 0U;
+
+            if (g_pending_type == MOEPCB_LINK_TYPE_PING)
             {
-                g_resp_handler(frame->type, frame->seq, frame->payload,
-                               frame->payload_len);
+                expected = MOEPCB_LINK_TYPE_PONG;
+            }
+            else if (g_pending_type == MOEPCB_LINK_TYPE_COMMAND)
+            {
+                expected = MOEPCB_LINK_TYPE_COMMAND_RESPONSE;
+            }
+
+            if (expected != 0U && frame->type == expected)
+            {
+                g_pending_active = 0U;
+                /* Invalidate any queued retransmission bytes. */
+                g_pending_generation++;
+                g_stats.responses++;
+                if (g_resp_handler != 0)
+                {
+                    g_resp_handler(frame->type, frame->seq, frame->payload,
+                                   frame->payload_len);
+                }
+            }
+            else
+            {
+                g_stats.duplicates++;
             }
         }
         else
@@ -351,10 +404,13 @@ static void dispatch_frame(const moepcb_link_frame_t *frame)
             if (MoEPCB_LinkEncode(&resp, encoded, sizeof(encoded),
                                   &encoded_len) == 0)
             {
-                if (tx_enqueue_raw(encoded, encoded_len) == 0 &&
-                    is_idempotent(frame->type))
+                /* Cache idempotent replies regardless of the queue outcome:
+                 * the template survives transient transport pressure, and
+                 * duplicate requests replay it (each replay re-attempts the
+                 * enqueue through tx_enqueue_raw).  The reset flag, when
+                 * pending, is applied at actual enqueue time. */
+                if (is_idempotent(frame->type))
                 {
-                    /* Cache the idempotent reply for duplicate replays. */
                     for (i = 0U; i < encoded_len; i++)
                     {
                         g_resp_cache[i] = encoded[i];
@@ -364,6 +420,7 @@ static void dispatch_frame(const moepcb_link_frame_t *frame)
                     g_resp_cache_seq = frame->seq;
                     g_resp_cache_type = frame->type;
                 }
+                (void)tx_enqueue_raw(encoded, encoded_len);
             }
         }
         else if (rc == 1)
@@ -396,11 +453,13 @@ static void handle_connection_edge(uint8_t now)
         MoEPCB_LinkSequenceReset(&g_rx_seq);
         g_pending_active = 0U;
         g_resp_cache_valid = 0U;
+        g_pending_generation++;
     }
     if (!g_connected && now)
     {
         /* First outgoing frame of the new generation is flagged. */
         g_need_reset = 1U;
+        g_pending_generation++;
     }
     g_connected = now;
 }
@@ -425,6 +484,7 @@ int MoEPCB_WirelessLinkInit(void)
     g_pending_len = 0U;
     g_pending_deadline = 0U;
     g_pending_retries = 0U;
+    g_pending_generation = 0U;
     g_stats.rx_frames = 0U;
     g_stats.rx_dropped = 0U;
     g_stats.tx_frames = 0U;
@@ -486,6 +546,18 @@ void MoEPCB_WirelessLinkService(uint16_t budget)
             uint16_t take;
             int rc;
 
+            if (head->is_retry && (!g_pending_active ||
+                                   head->generation != g_pending_generation))
+            {
+                /* Retransmission bytes whose pending request has already been
+                 * answered (or otherwise invalidated) must never go on the
+                 * air: drop the queued entry without sending. */
+                g_tx_head = (uint16_t)((g_tx_head + 1U) %
+                                       MOEPCB_LINK_TX_QUEUE_DEPTH);
+                g_tx_count--;
+                tx_iter++;
+                continue;
+            }
             if (head->sent >= head->len)
             {
                 g_tx_head = (uint16_t)((g_tx_head + 1U) %
@@ -525,15 +597,28 @@ void MoEPCB_WirelessLinkService(uint16_t budget)
     {
         if (g_pending_retries > 0U)
         {
-            g_pending_retries--;
-            g_stats.tx_retries++;
-            (void)tx_enqueue_raw(g_pending_data, g_pending_len);
-            g_pending_deadline =
-                g_ticks + (uint32_t)MOEPCB_LINK_RESPONSE_TIMEOUT_CALLS;
+            /* Retry count and the timeout deadline are consumed only when
+             * the retransmission is actually queued; a full link TX queue
+             * must not burn a retry or falsely advance the deadline. */
+            int rc = tx_enqueue_raw_ex(g_pending_data, g_pending_len, 1U);
+
+            if (rc == MOEPCB_WIRELESS_LINK_OK)
+            {
+                g_pending_retries--;
+                g_stats.tx_retries++;
+                g_pending_deadline =
+                    g_ticks + (uint32_t)MOEPCB_LINK_RESPONSE_TIMEOUT_CALLS;
+            }
+            else
+            {
+                /* Enqueue blocked: try again on the next Service pass. */
+                g_pending_deadline = g_ticks + 1U;
+            }
         }
         else
         {
             g_pending_active = 0U;
+            g_pending_generation++;
             g_stats.tx_timeouts++;
         }
     }
@@ -562,6 +647,7 @@ int MoEPCB_WirelessLinkSend(uint8_t type, uint8_t flags,
     {
         return MOEPCB_WIRELESS_LINK_ERR_ARG;
     }
+    handle_connection_edge(link_connected());
     if (!link_connected())
     {
         return MOEPCB_WIRELESS_LINK_BLOCKED;
@@ -575,11 +661,9 @@ int MoEPCB_WirelessLinkSend(uint8_t type, uint8_t flags,
     frame.version = MOEPCB_LINK_VERSION;
     frame.type = type;
     frame.flags = flags;
-    if (g_need_reset)
-    {
-        frame.flags |= MOEPCB_LINK_FLAG_CONNECTION_RESET;
-        g_need_reset = 0U;
-    }
+    /* The connection-reset bit is applied to the first actually queued
+     * byte stream by tx_enqueue_raw, so it survives a blocked enqueue
+     * and covers responses as well as Send calls. */
     frame.seq = g_next_seq;
     frame.payload_len = len;
     for (i = 0U; i < len; i++)
@@ -599,6 +683,7 @@ int MoEPCB_WirelessLinkSend(uint8_t type, uint8_t flags,
         is_request_type(type))
     {
         g_pending_active = 1U;
+        g_pending_generation++;
         g_pending_seq = g_next_seq;
         g_pending_type = type;
         for (i = 0U; i < encoded_len; i++)
@@ -649,5 +734,6 @@ void MoEPCB_WirelessLinkTestSimulateReconnect(void)
     MoEPCB_LinkSequenceReset(&g_rx_seq);
     g_pending_active = 0U;
     g_resp_cache_valid = 0U;
+    g_pending_generation++;
     g_need_reset = 1U;
 }

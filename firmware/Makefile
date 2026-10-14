@@ -66,7 +66,8 @@ BLE_LINKER_SCRIPT := Link_ble.ld
 BLE_SCHEDULER_SOURCE := $(BLE_SDK_DIR)/ble_task_scheduler.S
 BLE_SDK_CPPFLAGS := -I$(BLE_SDK_DIR)
 BLE_SDK_LDFLAGS := -L$(BLE_SDK_DIR) -lwchble
-BLE_ADAPTER_SOURCES := $(DAP_DIR)/moepcb_ble_wch.c \
+BLE_ADAPTER_SOURCES := $(DAP_DIR)/moepcb_link_protocol.c \
+                         $(DAP_DIR)/moepcb_ble_wch.c \
                          $(DAP_DIR)/moepcb_ble_profile.c \
                          $(DAP_DIR)/moepcb_ble_transport.c \
                          $(DAP_DIR)/moepcb_ble_peer.c \
