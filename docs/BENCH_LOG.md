@@ -193,3 +193,78 @@ bss=19336`；Link_ble.ld Flash/RAM 断言通过。Central target 也可链接
 
 状态：Peripheral runtime **build/link PASS only**；不得解释为 BLE 广播、手机
 连接、NUS Notify 或双板通信 PASS。硬件验收仍待执行。
+
+## 2026-10-14 WCH Peripheral runtime 烧录与上机检查
+
+条件：worktree `/tmp/opencode/moepcb-ble-wireless`，分支 `feat/moepcb-ble-wireless`
+@ `553c66f`（工作区干净）。本机 CH32V208WBU6 处于 USB ISP bootloader（`4348:55e0`）。
+无手机 nRF Connect、无第二块板；未接触示波器（无 `AUTO`/`RUN`/`WFSU`）。
+
+### 烧录前核对（全部实测）
+
+- **重建一致性**：用上一节记录的 SDK/工具链命令重建，产出的 `.bin/.hex` 与既有产物
+  **逐字节相同**（bin sha256 `64847f2de46e5f3fcda60a2b1e89c739f55024071e484cc2a9d64dcd12b31ae6`），
+  `text=178116 data=300 bss=19336`。即有产物对应当前 HEAD。
+- **边界**：`.fini` 止于 `0x2b7c4`，`_data_lma = 0x2b7c4`（4 字节对齐断言通过），bin
+  178416 B（末地址 `0x2b8f0`），全部落在 `Link_ble.ld` 的 app Flash
+  `0x00000000..0x0003ffff` 内；`0x00040000..`（BLE ROM 区）无任何内容。`nm` 无符号落在
+  `0x00040000..0x0007ffff`。
+- **ROM 合并要求（判定：本镜像不需要）**：本镜像与 WCH 官方非 OTA 例程
+  `EVT/EXAM/BLE/Peripheral` 同属 **LIB 模式** —— 源码 `#include "wchble.h"`、构建无
+  `-DWCHBLE_ROM`、`-lwchble` 把协议栈链接进 app（`GATT_Init/GAP_Init/LL_Init/
+  TMOS_SystemProcess/LLE_IRQHandler` 都在 app 自己的 `.text` 内）；只有
+  `OnlyUpdateApp_IAP` / `OnlyUpdateApp_Peripheral`（OTA 方式二 DFU）定义 `WCHBLE_ROM=1`
+  并使用 0x00040000 处的独立 192K LIB 镜像。另实测 `libwchble.a` 全部 69 个目标文件与
+  最终镜像中，`auipc`/`jalr` 取址均不在 `0x00040000..0x0006ffff`；该区间只出现
+  `lui ...,0x40|0x50|0x60` 形式的**数值/位掩码常量**（如 `or`/`andi` 掩 0x40000、计数上限
+  0x50000/0x60000），不是取址。因此 `wchble_rom.hex`（实测覆盖
+  `0x00040000..0x0006ED20`，191744 B）**不参与本镜像烧录，无需合并**。
+- **芯片实测**（`wchisp info`）：CH32V208WBU6[0x8019]，UID `3D-F9-1C-7A-4E-E0-A7-53`，
+  BTVER 02.60，Code Flash protected: false，RDPR 未保护，SRAM_CODE_MODE 0b00
+  （128K FLASH + 64K SRAM）。wchisp 报「Code Flash: 128KiB」与数据手册一致：表 2-1 注 1
+  说明该 128K 是**零等待运行区 R0WAIT**，非零等待区为 `480K - R0WAIT`，CodeFlash 物理上限 480K
+  （本镜像 174K 因此有一段落进非零等待区）。
+
+### 工具/链路实测问题（wchisp Linux）
+
+`wchisp 0.3.0`：首次命令成功，其后所有命令 `Error: Operation timed out`（含 `info`/`probe`/
+`verify`，设备仍在 `lsusb` 中）；静置 210 s 不恢复。与上游 `ch32-rs/wchisp#22` 描述一致，
+上游给出的对策是重新插拔。本次改用 **libusb 端口复位**（`dev.reset()`，不写 flash）恢复：
+复位后设备重新枚举，连续 3 次请求均正常应答，随后 `wchisp` 单进程内多命令全部成功。
+恢复脚本 `/tmp/opencode/wch-isp-recover.py`。
+
+### 烧录（真实命令与输出）
+
+    python3 /tmp/opencode/wch-isp-recover.py \
+      wchisp -v flash firmware/build/cirno_usb_dap_native_runtime_ble_peripheral.bin
+
+    [INFO] Chip: CH32V208WBU6[0x8019] ...
+    [INFO] Verify OK
+    [INFO] Now reset device and skip any communication errors
+    [INFO] Device reset
+
+（wchisp 默认流程 = 擦除 code flash → 写入 179200 B → 读回校验 → 复位；校验阶段读地址一直
+推进到 `0x2b8xx`。判据取 `Verify OK` + `Device reset`。**旧 flash 内容未备份**：先前 `verify`
+曾报 mismatch，说明板上原内容并非本镜像，而 wchisp 无 dump 子命令。）
+
+### 后验证（最小、只读）
+
+- ✅ USB 枚举：`4348:55e0` 消失，新枚举 `1a86:8019 QinHeng Electronics **Cirno CMSIS-DAP**`
+  （bcdDevice 1.00，Mfr `wch.cn`，2 接口：If0 = HID class 3，If1 = vendor 0xFF，即
+  CMSIS-DAP v1 + v2），新增 `/dev/hidraw6`（`hid-generic ... [wch.cn Cirno CMSIS-DAP]`）。
+- ✅ 探针可见性：`pyocd list` → `wch.cn Cirno CMSIS-DAP  24TYZB4KGDC4ALHXZQFQQCLXGIVD2267`。
+- ❌ **BLE 广播未观察到**：主机自带 BLE 控制器（Realtek `0bda:4853`，hci0 已上电）
+  20 s 被动扫描共发现 7 个 LE 广播（0x004c/小米等），**没有** `MoEPCB-*` 名称、也没有
+  NUS 服务 UUID（`6e400001-…`）的广播。**只记录「本次未观察到」，原因未定位，不得当结论。**
+- **未验证**：手机 nRF Connect 连接、NUS RX 写 / TX Notify、双板 Central/Peripheral 通信、
+  RSSI/MTU/断连重广播；SWD 侧未接 target（DAP 只验证到枚举与 pyocd 可见，未读 DPIDR）。
+
+### 状态
+
+- **烧录 PASS**：由 `Verify OK` + `Device reset` + 复位后以 `Cirno CMSIS-DAP` 重新枚举 +
+  pyocd 列出该探针支持。
+- **BLE 无线功能 BLOCKED / 未验证**：无手机与第二块板；一轮被动扫描未观察到广播。**不得据此
+  声称 BLE 广播、连接、Notify 或双板通信 PASS。**
+- 遗留风险：旧 code flash 内容未备份；目标固件若无法启动，重新进 ISP 本次只验证了端口复位路径，
+  物理手段（PB22/上电时序）未验证；`BLE_SDK_LAYOUT.md` 中 "ROM image requirement / Flash
+  reservation: TBD" 与本节判定的 LIB 模式结论需要人工确认后再改文档。
