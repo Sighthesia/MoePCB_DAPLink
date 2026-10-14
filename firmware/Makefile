@@ -66,8 +66,19 @@ CMSIS_DIR := cmsis_dap
 BLE_LINKER_SCRIPT := Link_ble.ld
 BLE_SCHEDULER_SOURCE := $(BLE_SDK_DIR)/ble_task_scheduler.S
 BLE_SDK_CPPFLAGS := -I$(BLE_SDK_DIR)
-BLE_SDK_LDFLAGS := -L$(BLE_SDK_DIR) -lwchble
+BLE_SDK_LDFLAGS := -L$(BLE_SDK_DIR) -lwchble -lgcc
+BLE_SELFTEST_SYMBOL_FLAGS := \
+    -Wl,--undefined=BLE_LibInit \
+    -Wl,--undefined=TMOS_SystemProcess \
+    -Wl,--undefined=TMOS_ProcessEventRegister \
+    -Wl,--undefined=TMOS_IrqProcessRegister \
+    -Wl,--undefined=GAPRole_PeripheralInit \
+    -Wl,--undefined=GAPRole_CentralInit \
+    -Wl,--undefined=GATTServApp_RegisterService \
+    -Wl,--undefined=GATT_Notification \
+    -Wl,--undefined=LLE_IRQLibHandler
 BLE_ADAPTER_SOURCES := $(DAP_DIR)/moepcb_link_protocol.c \
+                         $(DAP_DIR)/moepcb_ble_freestanding.c \
                          $(DAP_DIR)/moepcb_ble_wch.c \
                          $(DAP_DIR)/moepcb_ble_profile.c \
                          $(DAP_DIR)/moepcb_ble_transport.c \
@@ -461,11 +472,8 @@ $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).e
 $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
-# BLE build boundary.  These variables deliberately describe the future link
-# command without making ordinary targets depend on the absent WCH package.
-# Link_ble.ld and the scheduler are not created until Task 1 confirms the
-# package's actual memory/assembly contract.  The public targets therefore fail
-# closed with a clear BLOCKED message instead of producing a fake BLE image.
+# BLE build boundary. These variables are read only by BLE targets; ordinary
+# images never depend on the external WCH package or BLE linker script.
 BLE_LINK_SELFTEST_TARGET := $(BUILD)/cirno_ble_link_selftest
 BLE_RUNTIME_BLE_PERIPHERAL_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_ble_peripheral
 BLE_RUNTIME_BLE_CENTRAL_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_ble_central
@@ -476,29 +484,24 @@ BLE_SELFTEST_SOURCES := $(DAP_DIR)/moepcb_ble_link_selftest_main.c \
 BLE_RUNTIME_BLE_SOURCES := $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(BLE_ADAPTER_SOURCES)
 BLE_RUNTIME_BLE_HEADERS := $(USB_DAP_NATIVE_RUNTIME_HEADERS) $(BLE_ADAPTER_HEADERS)
 
-define BLE_BLOCKED_TARGET
+.PHONY: ble-link-selftest
+ble-link-selftest: $(BLE_LINK_SELFTEST_TARGET).elf
+
+define BLE_BLOCKED_RUNTIME_TARGET
 $1: check-ble-sdk
-	@if test ! -f "$(BLE_LINKER_SCRIPT)"; then \
-		echo "BLOCKED: $(BLE_LINKER_SCRIPT) is not present; Task 1 did not confirm the BLE memory map."; \
-		echo "No BLE firmware image was linked."; \
-		exit 2; \
-	fi
-	@echo "BLOCKED: WCH BLE API initialization is not implemented without the supplied, reviewed SDK contract."
-	@echo "Planned SDK flags: $(BLE_SDK_CPPFLAGS) $(BLE_SDK_LDFLAGS)"
-	@echo "Planned scheduler source: $(BLE_SCHEDULER_SOURCE)"
+	@echo "BLOCKED: WCH BLE runtime adapter binding is not implemented yet."
 	@echo "No BLE firmware image was linked."
 	@exit 2
 endef
 
-$(eval $(call BLE_BLOCKED_TARGET,ble-link-selftest))
-$(eval $(call BLE_BLOCKED_TARGET,usb-dap-native-runtime-ble-peripheral))
-$(eval $(call BLE_BLOCKED_TARGET,usb-dap-native-runtime-ble-central))
+$(eval $(call BLE_BLOCKED_RUNTIME_TARGET,usb-dap-native-runtime-ble-peripheral))
+$(eval $(call BLE_BLOCKED_RUNTIME_TARGET,usb-dap-native-runtime-ble-central))
 
 # These concrete rules are intentionally dormant until the guards above can
 # pass.  They document the exact BLE-only ownership boundary and keep all WCH
 # flags out of ordinary runtime/VCP rules.
 $(BLE_LINK_SELFTEST_TARGET).elf: $(BLE_SELFTEST_SOURCES) $(BLE_SCHEDULER_SOURCE) $(BLE_LINKER_SCRIPT) $(BLE_ADAPTER_HEADERS) Makefile | $(BUILD) check-ble-sdk
-	$(CC) $(CPPFLAGS) $(BLE_SDK_CPPFLAGS) $(CFLAGS) $(BLE_SELFTEST_SOURCES) $(BLE_SCHEDULER_SOURCE) $(STARTUP) -T$(BLE_LINKER_SCRIPT) $(BLE_SDK_LDFLAGS) -Wl,--gc-sections,-Map=$(BLE_LINK_SELFTEST_TARGET).map -o $@
+	$(CC) $(CPPFLAGS) $(BLE_SDK_CPPFLAGS) $(CFLAGS) $(BLE_SELFTEST_SOURCES) $(BLE_SCHEDULER_SOURCE) $(STARTUP) -nostdlib -T$(BLE_LINKER_SCRIPT) $(BLE_SDK_LDFLAGS) $(BLE_SELFTEST_SYMBOL_FLAGS) -Wl,--gc-sections,-Map=$(BLE_LINK_SELFTEST_TARGET).map -o $@
 	$(SIZE) $@
 
 $(BLE_LINK_SELFTEST_TARGET).hex: $(BLE_LINK_SELFTEST_TARGET).elf

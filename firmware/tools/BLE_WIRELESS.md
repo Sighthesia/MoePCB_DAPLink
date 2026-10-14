@@ -2,11 +2,10 @@
 
 ## Current status
 
-Task 3 adds the project-owned BLE configuration and scheduling boundary, but
-the WCH BLE package is still **BLOCKED / not supplied**.  This repository does
-not contain `../vendor/wchble`, a verified `bleConfig_t` contract, the required
-memory reservations, or the package-owned scheduler assembly.  No WCH API calls
-are guessed and no linkable BLE firmware image is claimed.
+Task 3 adds the project-owned BLE configuration and scheduling boundary. The
+local CH32V20x EVT contains the audited WCH BLE V1.4 package outside Git; its
+minimum symbol contract and ELF/ABI checks pass. The runtime adapter is still
+fail-closed, so no working BLE radio image is claimed yet.
 
 The package gate is:
 
@@ -39,7 +38,7 @@ USB DAP/LED loop.
 
 ## BLE-only build guards
 
-The following target names exist as fail-closed boundaries:
+The following target names exist as BLE-only boundaries:
 
 ```text
 ble-link-selftest
@@ -47,16 +46,19 @@ usb-dap-native-runtime-ble-peripheral
 usb-dap-native-runtime-ble-central
 ```
 
-They first run `check-ble-sdk`. They then require the uncreated
-`firmware/Link_ble.ld` boundary and report BLOCKED because Task 1 did not
-confirm the WCH memory map or exact initialization API. The dormant Makefile
-rules record the intended BLE-only flags (`-I$(BLE_SDK_DIR)`,
+They first run `check-ble-sdk`. `ble-link-selftest` then links the project
+boundary against the supplied WCH V1.4 archive and `Link_ble.ld`, while the
+Peripheral/Central runtime targets still report BLOCKED because the WCH
+adapter and GATT role bindings are not implemented. The Makefile keeps all
+BLE-only flags (`-I$(BLE_SDK_DIR)`,
 `-L$(BLE_SDK_DIR)`, `-lwchble`, the package scheduler source, and the BLE linker
-script) without exposing them to ordinary runtime or VCP targets.
+script) out of ordinary runtime or VCP targets.
 
-Do not create `Link_ble.ld`, copy a scheduler, or add WCH initialization calls
-until the supplied package documents the required Flash/SRAM reservations,
-stack/heap bounds, clock source, MAC primitive, CRC/IRQ symbols, and ABI.
+The current self-test linker boundary reserves application Flash below
+`0x00040000` and application RAM at `0x20004000`, leaving the WCH V1.4 ROM
+regions at `0x00040000` and `0x20000000..0x20003FFF` untouched. This is a
+link-time boundary check, not proof that the final runtime heap and clock
+configuration are correct.
 
 ## Next unblock
 
@@ -65,9 +67,8 @@ stack/heap bounds, clock source, MAC primitive, CRC/IRQ symbols, and ABI.
 3. Record exact headers, symbols, scheduler ownership, memory layout, and
    license facts in `BLE_SDK_LAYOUT.md`.
 4. Implement and review the guarded WCH adapter before enabling any BLE image.
-5. Create `Link_ble.ld` only after the measured map is confirmed, then inspect
-   the self-test map for `.data` alignment, BLE heap bounds, stack bounds, and
-   total Flash/RAM usage.
+5. Inspect the self-test map for `.data` alignment, BLE heap bounds, stack
+   bounds, and total Flash/RAM usage before implementing runtime initialization.
 
 Ordinary `usb-dap-native-runtime` and
 `usb-dap-native-runtime-vcp` targets remain independent of this boundary;
@@ -158,24 +159,19 @@ payload-limit setter, notify backend, drop/error counters):
 ### Smoke target (brief Step 4, BLOCKED)
 
 The Peripheral-only smoke target is the existing fail-closed
-`usb-dap-native-runtime-ble-peripheral`, which now picks up the new
-sources through `BLE_ADAPTER_SOURCES` but still stops at `check-ble-sdk`
-(no package) before any link step. The nRF Connect sequence (discovery,
-service discovery, RX write, TX Notify, disconnect, re-advertisement)
-is documented here as the acceptance procedure and must run where the
-SDK and hardware exist; it was not executed in this environment.
+`usb-dap-native-runtime-ble-peripheral`, which picks up the new sources
+through `BLE_ADAPTER_SOURCES` but still stops after the SDK gate because the
+runtime WCH binding is not implemented. The nRF Connect sequence (discovery,
+service discovery, RX write, TX Notify, disconnect, re-advertisement) is
+documented here as the acceptance procedure and was not executed.
 
 ## Task 5 boundary (Central peer/discovery scaffolding; radio BLOCKED)
 
-Task 5 adds only project-owned Central peer-filter and discovery
-progress state. No WCH Central/GATT APIs (`GAPRole_Central`,
-`GATT_InitClient`, `PERIPHERAL_MAX_CONNECTION` /
-`CENTRAL_MAX_CONNECTION`, or any scan/connect/discover/MTU/CCCD call)
-are declared or called, and no linkable Central image is claimed: the
-`usb-dap-native-runtime-ble-central` target still fails closed at
-`check-ble-sdk` (no package, no `Link_ble.ld`) before any link step,
-so the brief Step 5 map grep has no `.map` to run against. Source grep
-confirms none of those symbols appear in the new files.
+Task 5 remains project-owned Central peer-filter and discovery progress
+state. WCH Central/GATT APIs are not yet bound to the state machine, and no
+linkable Central runtime image is claimed: the target passes the SDK gate but
+then remains blocked by the runtime adapter guard. The link self-test map is
+not a Central runtime map.
 
 ### Peer filter (brief Step 2, project-owned logic only)
 
@@ -270,10 +266,10 @@ failure ERROR + recovery, ERROR-with-link Start guard.
 
 ## Task 6 boundary (wireless link over BLE UART; radio BLOCKED)
 
-Task 6 adds only project-owned frame routing between the Task 2 codec
-and the Task 4/5 transport. No WCH APIs are declared or called, and no
-linkable image is claimed: all three BLE targets still fail closed at
-`check-ble-sdk` (no package, no `Link_ble.ld`).
+Task 6 adds project-owned frame routing between the Task 2 codec and the
+Task 4/5 transport. Runtime WCH APIs are still not declared or called by the
+link module. The BLE SDK gate and generic link self-test pass; the two role
+runtime targets remain blocked by the adapter guard.
 
 ### Link module (project-owned queues + request/response only)
 
@@ -365,8 +361,9 @@ disconnect flush + re-flag.
   placement of the high-frequency crystal next to the MCU.  Do not copy these
   from `qiogn` or any other repository without checking the board's own
   netlist and antenna variant.
-* The WCH BLE package remains **BLOCKED / not supplied**; `Link_ble.ld`,
-  scheduler integration, and linkable BLE images are still absent.
+* The local WCH V1.4 package gate and `ble-link-selftest` pass; the runtime
+  adapter, scheduler initialization, and linkable Peripheral/Central images
+  remain blocked.
 * Flash inputs (once the package is supplied and reviewed):
   `firmware/build/cirno_usb_dap_native_runtime_ble_peripheral.bin` or
   `firmware/build/cirno_usb_dap_native_runtime_ble_central.bin`, via
@@ -473,8 +470,8 @@ Proven and re-verified in this environment:
   fail closed (exit 2, no image); no guessed WCH symbols in project
   sources; ordinary/VCP dry-runs carry zero BLE tokens.
 
-Still BLOCKED (unchanged): WCH package (`../vendor/wchble` absent),
-pinned CH32 SDK + cross toolchain (`riscv-none-embed-gcc` absent),
-`Link_ble.ld`, linkable BLE images, `.elf`-based descriptor checks,
-two-board link, RSSI/MTU/recovery measurements. AC-01 through AC-07
-and AC-09 remain unchecked.
+Still BLOCKED: WCH runtime adapter initialization, Peripheral/Central BLE
+images, `.elf`-based descriptor checks, two-board link, RSSI/MTU/recovery
+measurements. The external EVT package and local RISC-V toolchain are present;
+the BLE linker self-test is proven, but AC-01 through AC-07 and AC-09 remain
+unchecked until radio behavior is implemented and measured.

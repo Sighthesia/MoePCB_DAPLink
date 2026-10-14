@@ -46,15 +46,16 @@ animation service.
 - [x] Confirm target is the CH32V208WBU6 integrated BLE controller
 - [x] Locate public WCH BLE library and role/API reference implementations
 - [ ] Pin the WCH BLE library revision and distribution/license boundary
-- [x] Task 1 build gate implemented (`make check-ble-sdk`, `BLE_SDK_DIR`, `firmware/tools/BLE_SDK_LAYOUT.md`); package itself still unsupplied, AC-01/AC-02 remain unchecked
+- [x] Task 1 build gate implemented and validated against local EVT WCH BLE V1.4 (`make check-ble-sdk`, `BLE_SDK_DIR`, `firmware/tools/BLE_SDK_LAYOUT.md`); runtime license/API acceptance remains open
 - [x] Task 2 frame codec + consumed-count parser + sequence window, host-tested (Python 18 vectors + C harness)
-- [x] Task 3 WCH adapter/event-queue boundary (`MOEPCB_BLE_WCH_INIT_BLOCKED`, fail-closed BLE targets); exact init BLOCKED
+- [x] Task 3 WCH adapter/event-queue boundary (`MOEPCB_BLE_WCH_INIT_BLOCKED`, fail-closed runtime targets); exact runtime init remains BLOCKED
 - [x] Task 4 Peripheral profile/transport scaffolding + `test-moepcb-ble-profile`; radio binding BLOCKED
 - [x] Task 5 Central peer/discovery scaffolding + `test-moepcb-ble-central`; radio binding BLOCKED
 - [x] Task 6 wireless link (`moepcb_wireless_link`, bounded queues, consumed-drain, request/response/duplicate, `test-moepcb-wireless-link` incl. CENTRAL READY gate, `check-ble-link` callback gate, BLE-only runtime wiring); linkable/radio image BLOCKED
 - [x] Task 7 host protocol tests, `moepcb_ble_console.py` (mock default, optional bleak explicit), `test_ble_reconnect.py` (36 tests, 1 skipped real-backend; no hardware PASS claims)
-- [x] Task 8 host/static verification only (2026-10-14, BENCH_LOG entry): 4 C host tests PASS, 36 Python tests OK (1 skip), console mock flows + real-backend exit-1 honesty, check-ble-link PASS, BLE targets fail-closed, ordinary/VCP dry-run zero BLE tokens, no WCH symbols. No radio/build ACs claimed; brief Steps 1(partial)/2/3/4 and AC-01..07/AC-09 left open
-- [ ] Write BLE driver and build/linker integration
+- [x] Task 8 host/static verification only (2026-10-14, BENCH_LOG entry): host tests and mock flows PASS; local WCH package gate and `ble-link-selftest` now PASS; runtime/radio ACs remain open
+- [x] BLE linker/self-test boundary: `Link_ble.ld`, scheduler, startup, full WCH symbol pulls, map assertions, and freestanding `memcpy` link successfully; no runtime/radio claim
+- [ ] Write BLE runtime driver and role/GATT integration
 - [ ] Implement and test MoEPCB wireless framing
 - [ ] Build firmware and run host-side parser tests
 - [ ] Perform two-board hardware verification

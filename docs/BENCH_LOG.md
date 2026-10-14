@@ -145,3 +145,31 @@ Not runnable in this environment (left open, not claimed):
   the 4 host-test binaries, no `.elf`/`.map`. No `Link_ble.ld` by design.
 - No `/dev/ttyACM*` present; nRF Connect / two-board / coexistence steps
   not executed. AC-01 through AC-07 and AC-09 remain unchecked.
+
+## 2026-10-14 BLE SDK gate and linker self-test
+
+条件：本地 CH32V20x EVT `CH32V20x_BLE_LIB_V1.4`，SDK 位于仓库外；
+PlatformIO `riscv32-esp-elf` 工具链，CH32V208 D8W linker boundary。未烧录，
+未连接射频硬件，未声称 Peripheral/Central runtime 或无线 PASS。
+
+    CROSS_COMPILE=/home/Sighthesia/.platformio/packages/toolchain-riscv32-esp/bin/riscv32-esp-elf- \
+    BLE_SDK_DIR=/home/Sighthesia/0_Files/Producing/Hardware/MCU/CH32V/CH32V208/CH32V20xEVT/EVT/EXAM/BLE/LIB \
+    make -C firmware check-ble-sdk
+
+结果：✅ `PASS: BLE SDK package boundary verified`；69 个归档成员均为
+ELF32/RISC-V/RVC/soft-float，项目最小 symbol contract 通过。EVT 归档缺少
+可选 `Tag_RISCV_arch`，检查器按 ELF32 + Machine=RISC-V 记录 rv32 证据。
+
+    SDK_DIR=/home/Sighthesia/0_Files/Producing/Hardware/MCU/CH32V/CH32V208/vendor/ch32v20x \
+    CROSS_COMPILE=/home/Sighthesia/.platformio/packages/toolchain-riscv32-esp/bin/riscv32-esp-elf- \
+    BLE_SDK_DIR=/home/Sighthesia/0_Files/Producing/Hardware/MCU/CH32V/CH32V208/CH32V20xEVT/EVT/EXAM/BLE/LIB \
+    make -C firmware ble-link-selftest
+
+结果：✅ ELF 链接成功，`text=158496 data=136 bss=4192`。map 确认应用
+Flash 在 `0x00040000` 以下；应用 RAM 从 `0x20004000` 开始，栈位于
+`0x2000F800`，Linker 三项断言通过。ELF 实际包含 `BLE_LibInit`、TMOS、
+GAP Peripheral/Central、GATT Register/Notification、`LLE_IRQLibHandler`；
+BLE-only freestanding `memcpy` 提供 WCH 归档所需 libc 边界。
+
+状态：SDK gate 与 generic linker self-test ✅；WCH runtime adapter、NUS
+GATT 注册、Peripheral/Central 镜像、手机/双板/射频验收仍 BLOCKED。

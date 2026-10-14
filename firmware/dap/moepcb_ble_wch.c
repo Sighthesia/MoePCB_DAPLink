@@ -1,14 +1,10 @@
 #include "moepcb_ble_wch.h"
 
-#include <string.h>
-
 /*
- * Task 3 boundary only: the WCH package is absent, so no WCH symbols are
- * guessed or referenced here.  Once a local package passes check-ble-sdk and
- * its exact API/memory contract is reviewed, the SDK-specific adapter belongs
- * in the guarded initialization section below.  The queue and lifecycle
- * behavior is usable without that package and is intentionally testable on a
- * host compiler.
+ * The WCH package is now present outside Git and passes check-ble-sdk. The
+ * runtime API binding is still intentionally fail-closed in this module until
+ * its clock, MAC, heap, IRQ, and GATT lifecycle are implemented and reviewed.
+ * The queue and lifecycle behavior remains host-testable.
  */
 
 static volatile moepcb_ble_state_t g_state = MOEPCB_BLE_OFFLINE;
@@ -21,6 +17,21 @@ static volatile uint16_t g_queue_tail;
 static uint16_t g_retry_calls;
 static moepcb_ble_wch_event_callback_t g_event_callback;
 static moepcb_ble_wch_event_t g_event_queue[MOEPCB_BLE_EVENT_QUEUE_DEPTH];
+
+static void copy_event(moepcb_ble_wch_event_t *destination,
+                       const moepcb_ble_wch_event_t *source)
+{
+    uint16_t index;
+
+    destination->type = source->type;
+    destination->status = source->status;
+    destination->connection_handle = source->connection_handle;
+    destination->data_len = source->data_len;
+    for (index = 0U; index < MOEPCB_BLE_EVENT_PAYLOAD_MAX; index++)
+    {
+        destination->data[index] = source->data[index];
+    }
+}
 
 static uint16_t queue_next(uint16_t index)
 {
@@ -54,8 +65,8 @@ int MoEPCB_BleWchInit(void)
 
     /*
      * BLOCKED: do not add RTC/LSI, BLE clock, MAC, MEM_BUF, IRQ or library
-     * calls until the supplied WCH headers and memory contract are available.
-     * Returning is deliberate: USB DAP/LED code must remain serviceable.
+     * calls until the runtime adapter is implemented and reviewed. Returning
+     * is deliberate: USB DAP/LED code must remain serviceable.
      */
     return fail_initialization();
 }
@@ -84,7 +95,7 @@ int MoEPCB_BleWchQueueEventFromIsr(const moepcb_ble_wch_event_t *event)
     }
 
     /* Single producer (IRQ) / single consumer (main loop) queue boundary. */
-    g_event_queue[g_queue_head] = *event;
+    copy_event(&g_event_queue[g_queue_head], event);
     g_queue_head = next;
     return 0;
 }
@@ -152,8 +163,9 @@ void MoEPCB_BleWchService(uint16_t budget)
 
     while ((processed < budget) && (g_queue_tail != g_queue_head))
     {
-        moepcb_ble_wch_event_t event = g_event_queue[g_queue_tail];
+        moepcb_ble_wch_event_t event;
 
+        copy_event(&event, &g_event_queue[g_queue_tail]);
         g_queue_tail = queue_next(g_queue_tail);
         apply_event_state(&event);
         if (g_event_callback != 0)
