@@ -1,0 +1,463 @@
+#include "ch32v20x.h"
+#include "ch32v20x_flash.h"
+#include "ch32v20x_pwr.h"
+#include "ch32v20x_rtc.h"
+#include "wchble.h"
+
+#include "moepcb_ble_central.h"
+#include "moepcb_ble_profile.h"
+#include "moepcb_ble_transport.h"
+#include "moepcb_ble_wch.h"
+
+/* WCH V1.4 runtime binding. This file is compiled only by BLE runtime
+ * targets; host tests and ordinary/VCP images never include the SDK header. */
+
+#define BLE_MEMHEAP_SIZE (1024U * 7U)
+#define BLE_BUFF_MAX_LEN 27U
+#define BLE_BUFF_NUM 5U
+#define BLE_TX_NUM_EVENT 1U
+#define BLE_TX_POWER LL_TX_POWEER_0_DBM
+#define BLE_PERIPHERAL_MAX_CONNECTION 1U
+#define BLE_CENTRAL_MAX_CONNECTION 1U
+#define BLE_CLOCK_FREQUENCY (CAB_LSIFQ / 2U)
+#define BLE_CLOCK_ACCURACY 1000U
+#define BLE_START_DEVICE_EVENT 0x0001U
+#define BLE_ADV_INTERVAL 160U
+
+static uint32_t g_ble_mem_buf[BLE_MEMHEAP_SIZE / 4U]
+    __attribute__((aligned(4)));
+uint32_t g_LLE_IRQLibHandlerLocation;
+static tmosTaskID g_ble_task_id = INVALID_TASK_ID;
+static uint16_t g_peripheral_conn_handle;
+
+static uint8_t g_att_device_name[MOEPCB_BLE_DEVICE_NAME_LEN];
+static uint8_t g_adv_data[MOEPCB_BLE_ADV_MAX_BYTES];
+static uint8_t g_scan_rsp_data[MOEPCB_BLE_ADV_MAX_BYTES];
+static uint8_t g_adv_data_len;
+static uint8_t g_scan_rsp_data_len;
+static char g_device_name[MOEPCB_BLE_DEVICE_NAME_LEN];
+static uint8_t g_att_rx_value[MOEPCB_BLE_ATT_MAX_PAYLOAD];
+static uint8_t g_att_tx_value[MOEPCB_BLE_ATT_MAX_PAYLOAD];
+static gattCharCfg_t g_att_tx_cccd[1];
+
+static const uint8_t g_nus_service_uuid[ATT_UUID_SIZE] = {
+    0x9EU, 0xCAU, 0xDCU, 0x24U, 0x0EU, 0xE5U, 0xA9U, 0xE0U,
+    0x93U, 0xF3U, 0xA3U, 0xB5U, 0x01U, 0x00U, 0x40U, 0x6EU,
+};
+static const uint8_t g_nus_rx_uuid[ATT_UUID_SIZE] = {
+    0x9EU, 0xCAU, 0xDCU, 0x24U, 0x0EU, 0xE5U, 0xA9U, 0xE0U,
+    0x93U, 0xF3U, 0xA3U, 0xB5U, 0x02U, 0x00U, 0x40U, 0x6EU,
+};
+static const uint8_t g_nus_tx_uuid[ATT_UUID_SIZE] = {
+    0x9EU, 0xCAU, 0xDCU, 0x24U, 0x0EU, 0xE5U, 0xA9U, 0xE0U,
+    0x93U, 0xF3U, 0xA3U, 0xB5U, 0x03U, 0x00U, 0x40U, 0x6EU,
+};
+
+static const gattAttrType_t g_nus_service = {ATT_UUID_SIZE, g_nus_service_uuid};
+static uint8_t g_nus_rx_props = GATT_PROP_WRITE_NO_RSP | GATT_PROP_WRITE;
+static uint8_t g_nus_tx_props = GATT_PROP_NOTIFY;
+
+static gapBondCBs_t g_bond_callbacks = {NULL, NULL, NULL};
+static gapRolesCBs_t g_peripheral_callbacks;
+
+enum {
+    NUS_SERVICE_IDX,
+    NUS_RX_DECL_IDX,
+    NUS_RX_VALUE_IDX,
+    NUS_TX_DECL_IDX,
+    NUS_TX_VALUE_IDX,
+    NUS_TX_CCCD_IDX,
+    NUS_ATTR_COUNT,
+};
+
+static bStatus_t nus_read_attr(uint16_t conn_handle, gattAttribute_t *attr,
+                               uint8_t *value, uint16_t *len, uint16_t offset,
+                               uint16_t max_len, uint8_t method);
+static bStatus_t nus_write_attr(uint16_t conn_handle, gattAttribute_t *attr,
+                                uint8_t *value, uint16_t len, uint16_t offset,
+                                uint8_t method);
+
+static gattServiceCBs_t g_nus_callbacks = {
+    nus_read_attr,
+    nus_write_attr,
+    NULL,
+};
+
+static gattAttribute_t g_nus_attrs[NUS_ATTR_COUNT] = {
+    {{ATT_UUID_SIZE, primaryServiceUUID}, GATT_PERMIT_READ, 0,
+     (uint8_t *)&g_nus_service},
+    {{ATT_BT_UUID_SIZE, characterUUID}, GATT_PERMIT_READ, 0,
+     &g_nus_rx_props},
+    {{ATT_UUID_SIZE, g_nus_rx_uuid}, GATT_PERMIT_WRITE, 0, g_att_rx_value},
+    {{ATT_BT_UUID_SIZE, characterUUID}, GATT_PERMIT_READ, 0,
+     &g_nus_tx_props},
+    {{ATT_UUID_SIZE, g_nus_tx_uuid}, GATT_PERMIT_READ, 0, g_att_tx_value},
+    {{ATT_BT_UUID_SIZE, clientCharCfgUUID}, GATT_PERMIT_READ | GATT_PERMIT_WRITE,
+     0, (uint8_t *)g_att_tx_cccd},
+};
+
+static void queue_event(uint8_t type, uint8_t status, uint16_t handle,
+                        const uint8_t *data, uint16_t len)
+{
+    moepcb_ble_wch_event_t event;
+    uint16_t index;
+
+    event.type = type;
+    event.status = status;
+    event.connection_handle = handle;
+    event.data_len = len > MOEPCB_BLE_EVENT_PAYLOAD_MAX
+                         ? MOEPCB_BLE_EVENT_PAYLOAD_MAX
+                         : len;
+    for (index = 0U; index < event.data_len; index++)
+    {
+        event.data[index] = data[index];
+    }
+    for (; index < MOEPCB_BLE_EVENT_PAYLOAD_MAX; index++)
+    {
+        event.data[index] = 0U;
+    }
+    (void)MoEPCB_BleWchQueueEventFromIsr(&event);
+}
+
+static void ble_state_changed(gapRole_States_t state, gapRoleEvent_t *event)
+{
+    uint8_t adv_state = (uint8_t)(state & GAPROLE_STATE_ADV_MASK);
+
+    if ((event != NULL) && (event->gap.opcode == GAP_LINK_ESTABLISHED_EVENT) &&
+        (event->gap.hdr.status == SUCCESS))
+    {
+        g_peripheral_conn_handle = event->linkCmpl.connectionHandle;
+        MoEPCB_BleTransportOnConnect(g_peripheral_conn_handle);
+        queue_event(MOEPCB_BLE_EVENT_CONNECTED, SUCCESS,
+                    g_peripheral_conn_handle, NULL, 0U);
+    }
+    else if ((event != NULL) &&
+             (event->gap.opcode == GAP_LINK_TERMINATED_EVENT))
+    {
+        uint16_t handle = event->linkTerminate.connectionHandle;
+        MoEPCB_BleTransportOnDisconnect(handle);
+        g_peripheral_conn_handle = 0U;
+        MoEPCB_BleProfileOnDisconnect();
+        queue_event(MOEPCB_BLE_EVENT_DISCONNECTED, event->gap.hdr.status,
+                    handle, NULL, 0U);
+    }
+    else if (adv_state == GAPROLE_ADVERTISING)
+    {
+        queue_event(MOEPCB_BLE_EVENT_ADVERTISING, SUCCESS, 0U, NULL, 0U);
+    }
+}
+
+static void ble_rssi_read(uint16_t conn_handle, int8_t rssi)
+{
+    (void)conn_handle;
+    (void)rssi;
+}
+
+static void ble_param_update(uint16_t conn_handle, uint16_t interval,
+                             uint16_t latency, uint16_t timeout)
+{
+    (void)conn_handle;
+    (void)interval;
+    (void)latency;
+    (void)timeout;
+}
+
+static uint32_t ble_rtc_clock(void)
+{
+    return RTC_GetCounter();
+}
+
+static int ble_time_init(void)
+{
+    bleClockConfig_t clock = {0};
+
+    RCC_APB1PeriphClockCmd(RCC_APB1Periph_PWR | RCC_APB1Periph_BKP, ENABLE);
+    PWR_BackupAccessCmd(ENABLE);
+    RCC_LSICmd(ENABLE);
+    RCC_LSEConfig(RCC_LSE_OFF);
+    RCC_RTCCLKConfig(RCC_RTCCLKSource_LSI);
+    RCC_RTCCLKCmd(ENABLE);
+    RTC_WaitForLastTask();
+    RTC_SetPrescaler(1U);
+    RTC_WaitForLastTask();
+    RTC_SetCounter(0U);
+    RTC_WaitForLastTask();
+    clock.ClockAccuracy = BLE_CLOCK_ACCURACY;
+    clock.ClockFrequency = BLE_CLOCK_FREQUENCY;
+    clock.ClockMaxCount = 0xFFFFFFFFUL;
+    clock.getClockValue = ble_rtc_clock;
+    return TMOS_TimerInit(&clock) == SUCCESS ? 0 : -1;
+}
+
+static void ble_peripheral_task(void)
+{
+    uint8_t *message;
+
+    if (g_ble_task_id == INVALID_TASK_ID)
+    {
+        return;
+    }
+    while ((message = tmos_msg_receive(g_ble_task_id)) != NULL)
+    {
+        tmos_event_hdr_t *header = (tmos_event_hdr_t *)message;
+        if (header->event == GAP_MSG_EVENT)
+        {
+            gapRoleEvent_t *gap = (gapRoleEvent_t *)message;
+            /* GAP role callbacks already update the project transport. Keep
+             * this branch for diagnostics and future RSSI/event handling. */
+            (void)gap;
+        }
+        else if (header->event == GATT_MSG_EVENT)
+        {
+            gattMsgEvent_t *gatt = (gattMsgEvent_t *)message;
+            if (gatt->method == ATT_MTU_UPDATED_EVENT)
+            {
+                uint16_t mtu = gatt->msg.mtuEvt.MTU;
+                MoEPCB_BleTransportSetPayloadLimit(mtu > 3U ? mtu - 3U : 1U);
+            }
+        }
+        tmos_msg_deallocate(message);
+    }
+}
+
+static uint16_t ble_task(uint8_t task_id, uint16_t events)
+{
+    if ((events & BLE_START_DEVICE_EVENT) != 0U)
+    {
+        (void)GAPRole_PeripheralStartDevice(g_ble_task_id, &g_bond_callbacks,
+                                            &g_peripheral_callbacks);
+        events ^= BLE_START_DEVICE_EVENT;
+    }
+    if ((events & SYS_EVENT_MSG) != 0U)
+    {
+        ble_peripheral_task();
+        events ^= SYS_EVENT_MSG;
+    }
+    return events;
+}
+
+static int ble_notify_backend(uint16_t handle, const uint8_t *data, uint16_t len)
+{
+    attHandleValueNoti_t notification;
+    uint8_t *allocated;
+    uint16_t copy_len = len;
+    uint16_t mtu = ATT_GetMTU(handle);
+
+    if ((handle != g_peripheral_conn_handle) || (data == NULL) || (len == 0U) ||
+        (len > MOEPCB_BLE_ATT_MAX_PAYLOAD) ||
+        (GATTServApp_ReadCharCfg(handle, g_att_tx_cccd) != GATT_CLIENT_CFG_NOTIFY))
+    {
+        return -1;
+    }
+    if ((mtu > 3U) && (copy_len > (uint16_t)(mtu - 3U)))
+    {
+        return -1;
+    }
+    allocated = (uint8_t *)GATT_bm_alloc(handle, ATT_HANDLE_VALUE_NOTI,
+                                         copy_len, NULL, 0U);
+    if (allocated == NULL)
+    {
+        return -1;
+    }
+    for (uint16_t index = 0U; index < copy_len; index++)
+    {
+        allocated[index] = data[index];
+    }
+    notification.handle = g_nus_attrs[NUS_TX_VALUE_IDX].handle;
+    notification.len = copy_len;
+    notification.pValue = allocated;
+    if (GATT_Notification(handle, &notification, FALSE) != SUCCESS)
+    {
+        GATT_bm_free((gattMsg_t *)&notification, ATT_HANDLE_VALUE_NOTI);
+        return -1;
+    }
+    /* V1.4 reports notification acceptance synchronously; the transport
+     * completion seam is advanced here, while future async variants can use
+     * the same callback path. */
+    MoEPCB_BleTransportOnNotifyComplete(handle, SUCCESS);
+    return 0;
+}
+
+static bStatus_t nus_read_attr(uint16_t conn_handle, gattAttribute_t *attr,
+                               uint8_t *value, uint16_t *len, uint16_t offset,
+                               uint16_t max_len, uint8_t method)
+{
+    uint16_t available;
+    (void)conn_handle;
+    (void)method;
+    if ((attr == NULL) || (value == NULL) || (len == NULL) ||
+        (offset > MOEPCB_BLE_ATT_MAX_PAYLOAD))
+    {
+        return ATT_ERR_INVALID_OFFSET;
+    }
+    available = (uint16_t)(MOEPCB_BLE_ATT_MAX_PAYLOAD - offset);
+    if (available > max_len)
+    {
+        available = max_len;
+    }
+    for (uint16_t index = 0U; index < available; index++)
+    {
+        value[index] = attr->pValue[offset + index];
+    }
+    *len = available;
+    return SUCCESS;
+}
+
+static bStatus_t nus_write_attr(uint16_t conn_handle, gattAttribute_t *attr,
+                                uint8_t *value, uint16_t len, uint16_t offset,
+                                uint8_t method)
+{
+    bStatus_t status;
+
+    if ((attr == NULL) || (value == NULL) || (offset != 0U))
+    {
+        return ATT_ERR_INVALID_OFFSET;
+    }
+    if (attr->handle == g_nus_attrs[NUS_TX_CCCD_IDX].handle)
+    {
+        status = GATTServApp_ProcessCCCWriteReq(conn_handle, attr, value, len,
+                                                offset, GATT_CLIENT_CFG_NOTIFY);
+        return status;
+    }
+    if (attr->handle != g_nus_attrs[NUS_RX_VALUE_IDX].handle)
+    {
+        return ATT_ERR_WRITE_NOT_PERMITTED;
+    }
+    if (len > MOEPCB_BLE_ATT_MAX_PAYLOAD)
+    {
+        return ATT_ERR_INVALID_VALUE_SIZE;
+    }
+    (void)method;
+    (void)MoEPCB_BleTransportOnRxWrite(conn_handle, value, len);
+    queue_event(MOEPCB_BLE_EVENT_RX_DATA, SUCCESS, conn_handle, value, len);
+    return SUCCESS;
+}
+
+static int ble_register_nus(void)
+{
+    if (GGS_AddService(GATT_ALL_SERVICES) != SUCCESS)
+    {
+        return -1;
+    }
+    if (GATTServApp_AddService(GATT_ALL_SERVICES) != SUCCESS)
+    {
+        return -1;
+    }
+    GATTServApp_InitCharCfg(INVALID_CONNHANDLE, g_att_tx_cccd);
+    return GATTServApp_RegisterService(g_nus_attrs, NUS_ATTR_COUNT,
+                                       GATT_MAX_ENCRYPT_KEY_SIZE,
+                                       &g_nus_callbacks) == SUCCESS ? 0 : -1;
+}
+
+int MoEPCB_BleWchRuntimeInit(void)
+{
+    bleConfig_t config;
+    uint8_t mac[6];
+    uint8_t index;
+
+    g_LLE_IRQLibHandlerLocation = (uint32_t)LLE_IRQLibHandler;
+    for (index = 0U; index < sizeof(mac); index++)
+    {
+        mac[index] = 0U;
+    }
+    FLASH_GetMACAddress(mac);
+    tmos_memset(&config, 0, sizeof(config));
+    config.MEMAddr = (uint32_t)g_ble_mem_buf;
+    config.MEMLen = BLE_MEMHEAP_SIZE;
+    config.BufMaxLen = BLE_BUFF_MAX_LEN;
+    config.BufNumber = BLE_BUFF_NUM;
+    config.TxNumEvent = BLE_TX_NUM_EVENT;
+    config.TxPower = BLE_TX_POWER;
+    config.ClockFrequency = BLE_CLOCK_FREQUENCY;
+    config.ClockAccuracy = BLE_CLOCK_ACCURACY;
+    config.ConnectNumber = (BLE_PERIPHERAL_MAX_CONNECTION & 3U) |
+                           ((BLE_CENTRAL_MAX_CONNECTION & 3U) << 2U);
+    for (index = 0U; index < sizeof(mac); index++)
+    {
+        config.MacAddr[index] = mac[index];
+    }
+    OSC->HSE_CAL_CTRL &= ~(0x07UL << 28U);
+    OSC->HSE_CAL_CTRL |= (0x03UL << 28U) | (3UL << 24U);
+    if (BLE_LibInit(&config) != SUCCESS)
+    {
+        return -1;
+    }
+    RCC_AHBPeriphClockCmd(RCC_AHBPeriph_CRC, ENABLE);
+    NVIC_EnableIRQ(BB_IRQn);
+    NVIC_EnableIRQ(LLE_IRQn);
+    g_ble_task_id = TMOS_ProcessEventRegister(ble_task);
+    if (ble_time_init() != 0)
+    {
+        return -1;
+    }
+    MoEPCB_BleTransportSetNotifyBackend(ble_notify_backend);
+    if (MOEPCB_BLE_ROLE == MOEPCB_BLE_ROLE_PERIPHERAL)
+    {
+        g_peripheral_callbacks.pfnStateChange = ble_state_changed;
+        g_peripheral_callbacks.pfnRssiRead = ble_rssi_read;
+        g_peripheral_callbacks.pfnParamUpdate = ble_param_update;
+        if (GAPRole_PeripheralInit() != SUCCESS)
+        {
+            return -1;
+        }
+        (void)MoEPCB_BleProfileDeviceName(mac, sizeof(mac), g_device_name,
+                                          sizeof(g_device_name));
+        g_att_device_name[0] = (uint8_t)g_device_name[0];
+        g_att_device_name[1] = (uint8_t)g_device_name[1];
+        g_att_device_name[2] = (uint8_t)g_device_name[2];
+        g_att_device_name[3] = (uint8_t)g_device_name[3];
+        g_att_device_name[4] = (uint8_t)g_device_name[4];
+        g_att_device_name[5] = (uint8_t)g_device_name[5];
+        g_att_device_name[6] = (uint8_t)g_device_name[6];
+        g_att_device_name[7] = (uint8_t)g_device_name[7];
+        g_att_device_name[8] = (uint8_t)g_device_name[8];
+        g_att_device_name[9] = (uint8_t)g_device_name[9];
+        g_att_device_name[10] = (uint8_t)g_device_name[10];
+        g_att_device_name[11] = 0U;
+        (void)MoEPCB_BleProfileBuildAdvData(g_adv_data, sizeof(g_adv_data),
+                                             &g_adv_data_len);
+        (void)MoEPCB_BleProfileBuildScanRespData(g_device_name,
+                                                 g_scan_rsp_data,
+                                                 sizeof(g_scan_rsp_data),
+                                                 &g_scan_rsp_data_len);
+        {
+            uint8_t advertising = TRUE;
+            uint16_t min_interval = 8U;
+            uint16_t max_interval = 20U;
+            (void)GAPRole_SetParameter(GAPROLE_ADVERT_ENABLED,
+                                       sizeof(advertising), &advertising);
+            (void)GAPRole_SetParameter(GAPROLE_ADVERT_DATA, g_adv_data_len,
+                                       g_adv_data);
+            (void)GAPRole_SetParameter(GAPROLE_SCAN_RSP_DATA,
+                                       g_scan_rsp_data_len, g_scan_rsp_data);
+            (void)GAPRole_SetParameter(GAPROLE_MIN_CONN_INTERVAL,
+                                       sizeof(min_interval), &min_interval);
+            (void)GAPRole_SetParameter(GAPROLE_MAX_CONN_INTERVAL,
+                                       sizeof(max_interval), &max_interval);
+            (void)GAP_SetParamValue(TGAP_DISC_ADV_INT_MIN, BLE_ADV_INTERVAL);
+            (void)GAP_SetParamValue(TGAP_DISC_ADV_INT_MAX, BLE_ADV_INTERVAL);
+        }
+        if (ble_register_nus() != 0)
+        {
+            return -1;
+        }
+        if (GGS_SetParameter(GGS_DEVICE_NAME_ATT,
+                             (uint8_t)sizeof(g_att_device_name),
+                             g_att_device_name) != SUCCESS)
+        {
+            return -1;
+        }
+        (void)tmos_set_event(g_ble_task_id, BLE_START_DEVICE_EVENT);
+        return g_ble_task_id == INVALID_TASK_ID ? -1 : 0;
+    }
+    if (GAPRole_CentralInit() != SUCCESS)
+    {
+        return -1;
+    }
+    return g_ble_task_id == INVALID_TASK_ID ? -1 : 0;
+}
+
+void MoEPCB_BleWchRuntimeService(void)
+{
+    TMOS_SystemProcess();
+}

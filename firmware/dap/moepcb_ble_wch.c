@@ -63,6 +63,15 @@ int MoEPCB_BleWchInit(void)
     g_last_error = 0;
     g_retry_calls = 0U;
 
+#ifdef MOEPCB_BLE_RUNTIME
+    if (MoEPCB_BleWchRuntimeInit() == 0)
+    {
+        g_state = (MOEPCB_BLE_ROLE == MOEPCB_BLE_ROLE_PERIPHERAL)
+                      ? MOEPCB_BLE_ADVERTISING
+                      : MOEPCB_BLE_SCANNING;
+        return 0;
+    }
+#endif
     /*
      * BLOCKED: do not add RTC/LSI, BLE clock, MAC, MEM_BUF, IRQ or library
      * calls until the runtime adapter is implemented and reviewed. Returning
@@ -148,6 +157,10 @@ static void apply_event_state(const moepcb_ble_wch_event_t *event)
 void MoEPCB_BleWchService(uint16_t budget)
 {
     uint16_t processed = 0U;
+
+#ifdef MOEPCB_BLE_RUNTIME
+    MoEPCB_BleWchRuntimeService();
+#endif
 
     if (g_state == MOEPCB_BLE_ERROR)
     {

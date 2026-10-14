@@ -4,10 +4,9 @@
 /*
  * Project-owned BLE configuration boundary.
  *
- * This header deliberately contains no WCH SDK declarations.  The WCH package
- * is not supplied in this repository, so stack-specific clock, heap, IRQ and
- * role fields remain outside this configuration until the package contract is
- * reviewed and recorded in firmware/tools/BLE_SDK_LAYOUT.md.
+ * This header deliberately contains no WCH SDK declarations. The WCH V1.4
+ * package is supplied outside Git; stack-specific runtime binding lives in
+ * moepcb_ble_wch_runtime.c and remains isolated from project-owned settings.
  */
 
 #include <stdint.h>

@@ -15,9 +15,9 @@
  * a documented 128-bit custom UUID and the design/spec must be updated
  * before coding -- no silent substitution.
  *
- * This file contains no WCH stack declarations.  GATT registration,
- * advertising start/stop and the radio notify path belong to the guarded
- * SDK binding (still BLOCKED: no verified package).  Everything here is
+ * This file contains no WCH stack declarations. GATT registration,
+ * advertising start/stop and the radio notify path belong to the BLE-only
+ * SDK binding. Everything here is
  * pure project-owned data and helpers, host-compilable (stdint only).
  */
 

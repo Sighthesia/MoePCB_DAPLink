@@ -16,10 +16,10 @@
  * discovery outstanding, frames not yet allowed); READY means "usable
  * UART link".
  *
- * This file contains no WCH stack declarations.  Scan initiation,
+ * This file contains no WCH stack declarations. Scan initiation,
  * connection initiation, service/characteristic/descriptor discovery,
- * MTU exchange and CCCD writes belong to the guarded SDK binding (still
- * BLOCKED: no verified package).  Everything here is project-owned
+ * MTU exchange and CCCD writes belong to the guarded SDK binding. Everything
+ * here is project-owned
  * intent/progress/filter state plus documented seams the future binding
  * drives; host-compilable (stdint only).
  *

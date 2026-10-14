@@ -48,6 +48,10 @@ typedef void (*moepcb_ble_wch_event_callback_t)(
 
 int MoEPCB_BleWchInit(void);
 void MoEPCB_BleWchService(uint16_t budget);
+
+/* BLE-only WCH V1.4 binding, implemented outside the host-test boundary. */
+int MoEPCB_BleWchRuntimeInit(void);
+void MoEPCB_BleWchRuntimeService(void);
 moepcb_ble_state_t MoEPCB_BleWchState(void);
 uint32_t MoEPCB_BleWchErrorCount(void);
 uint32_t MoEPCB_BleWchConnectionGeneration(void);

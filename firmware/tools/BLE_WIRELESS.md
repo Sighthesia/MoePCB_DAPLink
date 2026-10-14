@@ -76,11 +76,10 @@ USART1/PA9/PA10 ownership is unchanged.
 
 ## Task 4 boundary (Peripheral GATT UART scaffolding; radio BLOCKED)
 
-Task 4 adds only project-owned Peripheral profile/transport configuration.
-No WCH GATT APIs are declared or called, and no linkable Peripheral image
-is claimed: GATT registration, advertising start/stop, and the radio
-notify path stay in the guarded SDK section until the package contract is
-reviewed.
+Task 4 keeps the profile/transport API project-owned while the BLE-only WCH
+runtime binding performs GATT registration, advertising start/stop, and the
+radio notify handoff. The Peripheral image links; radio behavior is not yet
+hardware-verified.
 
 ### UUID decision (brief Step 1)
 

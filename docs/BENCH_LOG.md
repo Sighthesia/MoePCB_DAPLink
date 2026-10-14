@@ -173,3 +173,23 @@ BLE-only freestanding `memcpy` 提供 WCH 归档所需 libc 边界。
 
 状态：SDK gate 与 generic linker self-test ✅；WCH runtime adapter、NUS
 GATT 注册、Peripheral/Central 镜像、手机/双板/射频验收仍 BLOCKED。
+
+## 2026-10-14 WCH Peripheral runtime link
+
+条件：同上，本地 EVT V1.4 package、PlatformIO RISC-V toolchain；无板卡烧录、
+无手机/射频操作。新增 BLE-only WCH binding：BLE heap、RTC/TMOS timer、GAP
+Peripheral、GGS/GATT 基础服务、NUS-compatible RX/Notify attributes、GAP
+connection callbacks 和 bounded transport notify backend。
+
+    SDK_DIR=/home/Sighthesia/0_Files/Producing/Hardware/MCU/CH32V/CH32V208/vendor/ch32v20x \
+    BLE_SDK_DIR=/home/Sighthesia/0_Files/Producing/Hardware/MCU/CH32V/CH32V208/CH32V20xEVT/EVT/EXAM/BLE/LIB \
+    CROSS_COMPILE=/home/Sighthesia/.platformio/packages/toolchain-riscv32-esp/bin/riscv32-esp-elf- \
+    make -C firmware usb-dap-native-runtime-ble-peripheral
+
+结果：✅ Peripheral `.elf/.hex/.bin` 链接成功，`text=178116 data=300
+bss=19336`；Link_ble.ld Flash/RAM 断言通过。Central target 也可链接
+共享 runtime boundary，但 Central scan/GATT discovery/CCCD binding 仍未实现，
+其 public target 保持 BLOCKED。
+
+状态：Peripheral runtime **build/link PASS only**；不得解释为 BLE 广播、手机
+连接、NUS Notify 或双板通信 PASS。硬件验收仍待执行。

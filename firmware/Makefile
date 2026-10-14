@@ -79,6 +79,7 @@ BLE_SELFTEST_SYMBOL_FLAGS := \
     -Wl,--undefined=LLE_IRQLibHandler
 BLE_ADAPTER_SOURCES := $(DAP_DIR)/moepcb_link_protocol.c \
                          $(DAP_DIR)/moepcb_ble_freestanding.c \
+                         $(DAP_DIR)/moepcb_ble_wch_runtime.c \
                          $(DAP_DIR)/moepcb_ble_wch.c \
                          $(DAP_DIR)/moepcb_ble_profile.c \
                          $(DAP_DIR)/moepcb_ble_transport.c \
@@ -482,10 +483,18 @@ BLE_SELFTEST_SOURCES := $(DAP_DIR)/moepcb_ble_link_selftest_main.c \
                         $(EXAMPLE)/system_ch32v20x.c \
                         $(SRC)/Peripheral/src/ch32v20x_rcc.c
 BLE_RUNTIME_BLE_SOURCES := $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(BLE_ADAPTER_SOURCES)
+BLE_RUNTIME_BLE_HARDWARE_SOURCES := $(SRC)/Peripheral/src/ch32v20x_flash.c \
+                                    $(SRC)/Peripheral/src/ch32v20x_rtc.c \
+                                    $(SRC)/Peripheral/src/ch32v20x_pwr.c \
+                                    $(SRC)/Peripheral/src/ch32v20x_bkp.c
 BLE_RUNTIME_BLE_HEADERS := $(USB_DAP_NATIVE_RUNTIME_HEADERS) $(BLE_ADAPTER_HEADERS)
 
 .PHONY: ble-link-selftest
 ble-link-selftest: $(BLE_LINK_SELFTEST_TARGET).elf
+
+.PHONY: usb-dap-native-runtime-ble-peripheral
+usb-dap-native-runtime-ble-peripheral: $(BLE_RUNTIME_BLE_PERIPHERAL_TARGET).hex \
+                                       $(BLE_RUNTIME_BLE_PERIPHERAL_TARGET).bin
 
 define BLE_BLOCKED_RUNTIME_TARGET
 $1: check-ble-sdk
@@ -494,7 +503,6 @@ $1: check-ble-sdk
 	@exit 2
 endef
 
-$(eval $(call BLE_BLOCKED_RUNTIME_TARGET,usb-dap-native-runtime-ble-peripheral))
 $(eval $(call BLE_BLOCKED_RUNTIME_TARGET,usb-dap-native-runtime-ble-central))
 
 # These concrete rules are intentionally dormant until the guards above can
@@ -510,12 +518,12 @@ $(BLE_LINK_SELFTEST_TARGET).hex: $(BLE_LINK_SELFTEST_TARGET).elf
 $(BLE_LINK_SELFTEST_TARGET).bin: $(BLE_LINK_SELFTEST_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
-$(BLE_RUNTIME_BLE_PERIPHERAL_TARGET).elf: $(BLE_RUNTIME_BLE_SOURCES) $(STARTUP) $(BLE_RUNTIME_BLE_HEADERS) $(BLE_SCHEDULER_SOURCE) $(BLE_LINKER_SCRIPT) Makefile | $(BUILD) check-ble-sdk
-	$(CC) $(CPPFLAGS) $(BLE_SDK_CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DMOEPCB_BLE_RUNTIME -DMOEPCB_BLE_ROLE=MOEPCB_BLE_ROLE_PERIPHERAL $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) $(BLE_RUNTIME_BLE_SOURCES) $(BLE_SCHEDULER_SOURCE) $(STARTUP) -T$(BLE_LINKER_SCRIPT) $(BLE_SDK_LDFLAGS) -Wl,--gc-sections,-Map=$(BLE_RUNTIME_BLE_PERIPHERAL_TARGET).map -o $@
+$(BLE_RUNTIME_BLE_PERIPHERAL_TARGET).elf: $(BLE_RUNTIME_BLE_SOURCES) $(BLE_RUNTIME_BLE_HARDWARE_SOURCES) $(STARTUP) $(BLE_RUNTIME_BLE_HEADERS) $(BLE_SCHEDULER_SOURCE) $(BLE_LINKER_SCRIPT) Makefile | $(BUILD) check-ble-sdk
+	$(CC) $(CPPFLAGS) $(BLE_SDK_CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DMOEPCB_BLE_RUNTIME -DMOEPCB_BLE_ROLE=MOEPCB_BLE_ROLE_PERIPHERAL $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) $(BLE_RUNTIME_BLE_SOURCES) $(BLE_RUNTIME_BLE_HARDWARE_SOURCES) $(BLE_SCHEDULER_SOURCE) $(STARTUP) -nostdlib -T$(BLE_LINKER_SCRIPT) $(BLE_SDK_LDFLAGS) -Wl,--gc-sections,-Map=$(BLE_RUNTIME_BLE_PERIPHERAL_TARGET).map -o $@
 	$(SIZE) $@
 
-$(BLE_RUNTIME_BLE_CENTRAL_TARGET).elf: $(BLE_RUNTIME_BLE_SOURCES) $(STARTUP) $(BLE_RUNTIME_BLE_HEADERS) $(BLE_SCHEDULER_SOURCE) $(BLE_LINKER_SCRIPT) Makefile | $(BUILD) check-ble-sdk
-	$(CC) $(CPPFLAGS) $(BLE_SDK_CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DMOEPCB_BLE_RUNTIME -DMOEPCB_BLE_ROLE=MOEPCB_BLE_ROLE_CENTRAL $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) $(BLE_RUNTIME_BLE_SOURCES) $(BLE_SCHEDULER_SOURCE) $(STARTUP) -T$(BLE_LINKER_SCRIPT) $(BLE_SDK_LDFLAGS) -Wl,--gc-sections,-Map=$(BLE_RUNTIME_BLE_CENTRAL_TARGET).map -o $@
+$(BLE_RUNTIME_BLE_CENTRAL_TARGET).elf: $(BLE_RUNTIME_BLE_SOURCES) $(BLE_RUNTIME_BLE_HARDWARE_SOURCES) $(STARTUP) $(BLE_RUNTIME_BLE_HEADERS) $(BLE_SCHEDULER_SOURCE) $(BLE_LINKER_SCRIPT) Makefile | $(BUILD) check-ble-sdk
+	$(CC) $(CPPFLAGS) $(BLE_SDK_CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DMOEPCB_BLE_RUNTIME -DMOEPCB_BLE_ROLE=MOEPCB_BLE_ROLE_CENTRAL $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) $(BLE_RUNTIME_BLE_SOURCES) $(BLE_RUNTIME_BLE_HARDWARE_SOURCES) $(BLE_SCHEDULER_SOURCE) $(STARTUP) -nostdlib -T$(BLE_LINKER_SCRIPT) $(BLE_SDK_LDFLAGS) -Wl,--gc-sections,-Map=$(BLE_RUNTIME_BLE_CENTRAL_TARGET).map -o $@
 	$(SIZE) $@
 
 $(BLE_RUNTIME_BLE_PERIPHERAL_TARGET).hex: $(BLE_RUNTIME_BLE_PERIPHERAL_TARGET).elf

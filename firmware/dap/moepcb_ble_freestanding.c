@@ -15,3 +15,15 @@ void *memcpy(void *destination, const void *source, size_t length)
     }
     return destination;
 }
+
+void *memset(void *destination, int value, size_t length)
+{
+    unsigned char *dst = (unsigned char *)destination;
+    size_t index;
+
+    for (index = 0U; index < length; index++)
+    {
+        dst[index] = (unsigned char)value;
+    }
+    return destination;
+}
