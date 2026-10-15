@@ -1,7 +1,9 @@
 #include "ch32v20x.h"
 #include "ch32v20x_flash.h"
+#include "ch32v20x_gpio.h"
 #include "ch32v20x_pwr.h"
 #include "ch32v20x_rtc.h"
+#include "ch32v20x_rcc.h"
 #include "wchble.h"
 
 #include "moepcb_ble_central.h"
@@ -59,6 +61,10 @@ static uint8_t g_nus_tx_props = GATT_PROP_NOTIFY;
 
 static gapBondCBs_t g_bond_callbacks = {NULL, NULL, NULL};
 static gapRolesCBs_t g_peripheral_callbacks;
+
+#ifdef MOEPCB_BLE_EXTERNAL_PA
+static blePaControlConfig_t g_pa_lna_control;
+#endif
 
 enum {
     NUS_SERVICE_IDX,
@@ -354,6 +360,42 @@ static int ble_register_nus(void)
                                        &g_nus_callbacks) == SUCCESS ? 0 : -1;
 }
 
+#ifdef MOEPCB_BLE_EXTERNAL_PA
+static void ble_external_pa_init(void)
+{
+    GPIO_InitTypeDef gpio = {0};
+
+    /*
+     * Cirno's AT2401C is wired as an external RF front end. Its TXEN/RXEN
+     * controls are on PA12/PA11 respectively; those pins are intentionally
+     * available only in the BLE-only diagnostic image because they are also
+     * USB D+/D- in the normal runtime images.
+     *
+     * Reference: WCH BLE V1.4 PA control API and BLE_UART example family,
+     * https://github.com/openwch/ch32v20x
+     */
+    RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA, ENABLE);
+    gpio.GPIO_Pin = GPIO_Pin_11 | GPIO_Pin_12;
+    gpio.GPIO_Speed = GPIO_Speed_50MHz;
+    gpio.GPIO_Mode = GPIO_Mode_Out_PP;
+    GPIO_Init(GPIOA, &gpio);
+
+    /* Start with both external front-end paths disabled. */
+    GPIOA->BCR = GPIO_Pin_11 | GPIO_Pin_12;
+
+    g_pa_lna_control.txEnableGPIO = (uint32_t)&GPIOA->BSHR;
+    g_pa_lna_control.txDisableGPIO = (uint32_t)&GPIOA->BCR;
+    g_pa_lna_control.tx_pin = GPIO_Pin_12;
+    g_pa_lna_control.rxEnableGPIO = (uint32_t)&GPIOA->BSHR;
+    g_pa_lna_control.rxDisableGPIO = (uint32_t)&GPIOA->BCR;
+    g_pa_lna_control.rx_pin = GPIO_Pin_11;
+    BLE_PAControlInit(&g_pa_lna_control);
+
+    /* Calibrate RF registers after the role and PA control path exist. */
+    BLE_RegInit();
+}
+#endif
+
 int MoEPCB_BleWchRuntimeInit(void)
 {
     bleConfig_t config;
@@ -405,6 +447,9 @@ int MoEPCB_BleWchRuntimeInit(void)
         {
             return -1;
         }
+#ifdef MOEPCB_BLE_EXTERNAL_PA
+        ble_external_pa_init();
+#endif
         (void)MoEPCB_BleProfileDeviceName(mac, sizeof(mac), g_device_name,
                                           sizeof(g_device_name));
         g_att_device_name[0] = (uint8_t)g_device_name[0];
