@@ -268,3 +268,22 @@ bss=19336`；Link_ble.ld Flash/RAM 断言通过。Central target 也可链接
 - 遗留风险：旧 code flash 内容未备份；目标固件若无法启动，重新进 ISP 本次只验证了端口复位路径，
   物理手段（PB22/上电时序）未验证；`BLE_SDK_LAYOUT.md` 中 "ROM image requirement / Flash
   reservation: TBD" 与本节判定的 LIB 模式结论需要人工确认后再改文档。
+
+## 2026-10-15 Peripheral reflash and BLE rescan
+
+条件：同一 CH32V208WBU6，最新 worktree commit `cf20312`，使用与上一节相同的
+Peripheral binary；未接触示波器。构建产物 SHA-256 仍为
+`64847f2de46e5f3fcda60a2b1e89c739f55024071e484cc2a9d64dcd12b31ae6`。
+
+    wchisp -v flash firmware/build/cirno_usb_dap_native_runtime_ble_peripheral.bin
+    # Verify OK
+    # Device reset
+
+烧录后 USB ISP `4348:55e0` 消失，重新枚举为 `1a86:8019 QinHeng Electronics
+Cirno CMSIS-DAP`；`pyocd list` 可见探针。主机 Realtek `hci0` 使用
+`bluetoothctl --timeout 30 scan on` 进行真实被动扫描，发现多个其他 LE 设备，
+但没有 `MoEPCB-*`，也没有 NUS Service UUID `6e400001-b5a3-f393-e0a9-e50e24dcca9e`。
+
+结果：烧录/校验/复位/USB 枚举 ✅；BLE 广播本轮仍未观察到，原因未定位，不构成 BLE
+广播失败根因结论。手机连接、NUS RX/TX、Notify、Central 双板、RSSI/MTU 和断连恢复仍未验证。
+`btmgmt find` 因当前会话权限不足退出，未作为 BLE 结果使用。
