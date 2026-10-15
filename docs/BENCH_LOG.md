@@ -431,3 +431,23 @@ max `0 V`，无跳变；C3 的约 188 mV PKPK 为底噪。示波器在同一会�
 证明 PA 控制链硬件损坏，仍需区分 BLE 栈未进入 RF 事件、GPIO/PA 初始化未生效、
 AT2401C 钳位或探头接触问题。下一步应加入一次受控 GPIO 翻转/静态电平对照，或
 用已知 GPIO 输出镜像验证 C3/C4 探头接触，再决定是否继续 RF 仪器测试。
+
+## 2026-10-15 PA GPIO probe image oscilloscope verification
+
+烧录 GPIO-only 对照镜像 `cirno_ble_pa_gpio_test.bin` 后，子代理独占示波器验证
+`C3=PA11`、`C4=PA12`。原始产物位于 `/tmp/opencode/`：
+`ble-pa-gpio-c3-c4-screen.png`、`ble-pa-gpio-c3-c4-screen-fixed.png`、
+`ble-pa-gpio-c3-c4-C3.csv`、`ble-pa-gpio-c3-c4-C4.csv`。
+
+结果：C3 为约 `1.00 kHz`、C4 为约 `497 Hz`，两路均约 0 至 `3.32 V`、50% 占空，
+两路频率严格 2:1；上升时间约 9.3 ns，只有边沿振铃。结论：PA11/PA12、C3/C4
+通道及探头链路 ✅，此前 PA 控制线静态低电平不是探头接触造成的假象。
+
+发现测试镜像的时间参数错误：`100 us` tick 配合 5/10 tick 半周期实际产生
+1 kHz/500 Hz，而不是注释目标 10 kHz/5 kHz。已在提交
+`0e8af5f fix(bluetooth): correct PA GPIO probe rates` 中改为 `10 us` tick。
+修正镜像 SHA-256：
+`656968d98af4906aa4213f4e005fa3bdfa492e3a882b6eafee24fedac1fda830`。
+
+当前修正镜像尚未重新烧录：板子仍运行 GPIO-only 镜像，USB 和 ISP 均未枚举，
+`wchisp` 当前找不到 `4348:55e0`。因此 10 kHz/5 kHz 的第二轮实测仍待重新进入 ISP。
