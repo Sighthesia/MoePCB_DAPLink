@@ -353,3 +353,27 @@ WCH HAL 初始化、时钟/RTC 生命周期和 BLE 芯片配置。手机连接�
 电平，也尚未验证 AT2401C 的实际装配/焊接。它解释了为什么“BLE 栈已链接、USB
 正常、无线完全不可见”仍可能同时成立。下一轮应先做 BLE-only + 外部 PA 控制
 验证，或明确进行硬件改线；不能在现有 USB+BLE 镜像上盲目加入 PA 控制。
+
+## 2026-10-15 BLE-only external PA diagnostic image
+
+按方案 A 新增独立 target `ble-peripheral-pa-test`，不编译 USB DAP 源码，释放
+PA11/PA12 给 Cirno 的 AT2401C `RXEN/TXEN`；在 `GAPRole_PeripheralInit()` 后调用
+WCH `BLE_PAControlInit()`，并调用 `BLE_RegInit()` 做 RF 寄存器校准。普通
+`usb-dap-native-runtime` 与 `usb-dap-native-runtime-vcp` 的 source list 未改变。
+
+代码提交：`b8169cf test(bluetooth): add external PA diagnostic image`。
+
+    make -C firmware ble-peripheral-pa-test
+    # PASS: BLE PA test BB_IRQHandler is a strong definition
+    # text=155552 data=276 bss=14000
+
+诊断镜像：`firmware/build/cirno_ble_peripheral_pa_test.bin`，SHA-256：
+`10f76d9183f43c7c995ea5de8abbfa920323791bf6e19b96c76bb3d8c783abf3`。
+`make check`、普通 runtime 和 VCP runtime 均通过。ELF 符号包含
+`BLE_PAControlInit`、`BLE_RegInit` 和强 `BB_IRQHandler`，不含 USB DAP
+初始化路径。
+
+本轮未烧录：芯片仍处于运行态 `1a86:8019 Cirno CMSIS-DAP`，`wchisp info`
+返回无 `4348:55e0` ISP 设备。因此尚未取得 PA 控制版本的广播结果；进入 ISP
+后应先烧录该诊断镜像，再用 Bleak/nRF Connect 扫描 60 秒，并用示波器观察
+PA11/PA12 的 TXEN/RXEN 电平变化。
