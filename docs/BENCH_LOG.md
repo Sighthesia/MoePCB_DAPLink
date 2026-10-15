@@ -404,3 +404,30 @@ PA11/PA12 的 TXEN/RXEN 电平变化。
 的路由经 `Mihomo` 表 `2022`，ICMP 也无响应；因此没有发送时基、延迟、SINGLE
 或波形导出命令，也没有得到 PA11/PA12 的平线或活动结论。待示波器 TCP 链路恢复
 后，必须按“时基 → 延迟 → SINGLE → 回读 → 先截图后 CSV”顺序观察两根 PA 控制线。
+
+## 2026-10-15 PA11/PA12 oscilloscope capture
+
+子代理独占 SDS824X HD 完成只读检查，用户确认通道归属为 `C3=PA11/RXEN`、
+`C4=PA12/TXEN`。仪器：SDS08A0Q909185，固件 `4.8.12.1.1.6.5`；C3/C4
+均 DC1M、10x 探头、5 V/div、offset 0。配置和回读按时基、延迟、NORM 武装顺序
+执行；NORM 期间未观察到触发，数据导出前未使用 WFSU。
+
+原始产物位于 `/tmp/opencode/`：
+
+- `ble-pa-c3-c4-armed.png`
+- `ble-pa-c3-c4-norm-60s.png`、`ble-pa-c3-c4-norm-60s-view.png`
+- `ble-pa-c3-c4-C3.csv`、`ble-pa-c3-c4-C4.csv`（NORM 无触发，0 点）
+- `ble-pa-c3-c4-auto-live.png`、`ble-pa-c3-c4-auto-live-view.png`
+- `ble-pa-c3-c4-C3-auto.csv`、`ble-pa-c3-c4-C4-auto.csv`
+- `ble-pa-c3-c4-100ms-live.png`、`ble-pa-c3-c4-100ms-live-view.png`
+- `ble-pa-c3-c4-C3-100ms.csv`、`ble-pa-c3-c4-C4-100ms.csv`
+
+观测：C4 以 1.67 V 上升沿在 NORM 模式等待超过 60 s 仍为 Ready；50 us/div
+实时窗口和 100 ms/div（约 1 s 窗口）中，C3/C4 均为约 0 V，min `-0.17 V`、
+max `0 V`，无跳变；C3 的约 188 mV PKPK 为底噪。示波器在同一会话中可正常
+采样和导出其他帧，不能把结果归因于仪器完全失效。
+
+结论：当前 BLE-only PA 镜像运行期间，PA11/PA12 未观察到控制活动；这不能单独
+证明 PA 控制链硬件损坏，仍需区分 BLE 栈未进入 RF 事件、GPIO/PA 初始化未生效、
+AT2401C 钳位或探头接触问题。下一步应加入一次受控 GPIO 翻转/静态电平对照，或
+用已知 GPIO 输出镜像验证 C3/C4 探头接触，再决定是否继续 RF 仪器测试。
