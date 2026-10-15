@@ -287,3 +287,27 @@ Cirno CMSIS-DAP`；`pyocd list` 可见探针。主机 Realtek `hci0` 使用
 结果：烧录/校验/复位/USB 枚举 ✅；BLE 广播本轮仍未观察到，原因未定位，不构成 BLE
 广播失败根因结论。手机连接、NUS RX/TX、Notify、Central 双板、RSSI/MTU 和断连恢复仍未验证。
 `btmgmt find` 因当前会话权限不足退出，未作为 BLE 结果使用。
+
+## 2026-10-15 LSI calibration firmware reflash and BLE scan
+
+本轮在上一轮 Peripheral 镜像基础上加入 WCH EVT 同款
+`Calibration_LSI(Level_64)`，在 `TMOS_TimerInit` 前校准内部 32 kHz 时钟。
+新镜像 SHA-256：
+`9a7b7e282eb8de040eb7dbf78dbcae33d047aa9b85e45c4cf3636fe8ecd17f4b`。
+
+    wchisp info
+    # CH32V208WBU6[0x8019], UID 3D-F9-1C-7A-4E-E0-A7-53,
+    # Code Flash protected: false
+    wchisp -v flash firmware/build/cirno_usb_dap_native_runtime_ble_peripheral.bin
+    # Verify OK
+    # Device reset
+
+烧录后重新枚举为 `1a86:8019 Cirno CMSIS-DAP`，`pyocd list` 可见探针。
+随后使用本机 Realtek `hci0`，Bleak 被动扫描 30 秒，共得到 56 个其他广播；
+没有 `MoEPCB-*`，没有 NUS service UUID
+`6e400001-b5a3-f393-e0a9-e50e24dcca9e`。`bluetoothctl` 同步扫描也未出现
+目标设备。
+
+结论：校准镜像烧录/校验/复位/USB 枚举 ✅；BLE 广播本轮仍未观察到。
+该结果排除了“镜像尚未烧录校准修复”这一状态差异，但不定位 BLE 广播未出现的根因。
+手机连接、NUS RX/TX、Notify、双板 Central/Peripheral、RSSI/MTU 和断连恢复仍未验证。
