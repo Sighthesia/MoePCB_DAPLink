@@ -182,6 +182,11 @@ static int ble_time_init(void)
     RTC_WaitForLastTask();
     RTC_SetCounter(0U);
     RTC_WaitForLastTask();
+    /* Match the WCH V1.4 EVT bring-up: calibrate the internal 32 kHz source
+     * before registering TMOS timers. Without this first calibration the BLE
+     * scheduler can run with a materially wrong time base and never reach a
+     * reliable advertising interval. */
+    Calibration_LSI(Level_64);
     clock.ClockAccuracy = BLE_CLOCK_ACCURACY;
     clock.ClockFrequency = BLE_CLOCK_FREQUENCY;
     clock.ClockMaxCount = 0xFFFFFFFFUL;
