@@ -311,3 +311,45 @@ Cirno CMSIS-DAP`；`pyocd list` 可见探针。主机 Realtek `hci0` 使用
 结论：校准镜像烧录/校验/复位/USB 枚举 ✅；BLE 广播本轮仍未观察到。
 该结果排除了“镜像尚未烧录校准修复”这一状态差异，但不定位 BLE 广播未出现的根因。
 手机连接、NUS RX/TX、Notify、双板 Central/Peripheral、RSSI/MTU 和断连恢复仍未验证。
+
+## 2026-10-15 BB IRQ bridge firmware reflash and BLE scan
+
+本轮验证提交 `718a5f0`：新增强定义 `BB_IRQHandler()`，转发至 WCH
+`BB_IRQLibHandler()`；BLE 链接检查确认该符号为强定义，避免 startup 弱处理函数死循环。
+新 Peripheral 镜像 SHA-256：
+`0d4855c6044d41ba4b46967b7f47b4cb931c05af33e0c6bc606404a63b46e6df`。
+
+    wchisp info
+    # CH32V208WBU6[0x8019], UID 3D-F9-1C-7A-4E-E0-A7-53,
+    # Code Flash protected: false
+    wchisp -v flash firmware/build/cirno_usb_dap_native_runtime_ble_peripheral.bin
+    # Verify OK
+    # Device reset
+
+烧录后重新枚举为 `1a86:8019 Cirno CMSIS-DAP`，`pyocd list` 可见探针。主机
+Realtek `hci0` 使用 Bleak 被动扫描 60 秒，共得到 69 个设备；没有 `MoEPCB-*`，
+没有 NUS service UUID `6e400001-b5a3-f393-e0a9-e50e24dcca9e`。
+`bluetoothctl` 同步扫描也未出现目标设备。
+
+结论：强 `BB_IRQHandler` 镜像烧录/校验/复位/USB 枚举 ✅；BLE 广播仍未观察到。
+因此“缺少 BB_IRQHandler 是唯一根因”已被本轮硬件复测否定；后续应继续核对完整
+WCH HAL 初始化、时钟/RTC 生命周期和 BLE 芯片配置。手机连接、NUS RX/TX、Notify、
+双板 Central/Peripheral、RSSI/MTU 和断连恢复仍未验证。
+
+## 2026-10-15 Cirno external PA/LNA pin conflict found
+
+根据 `PCB/reimu/Netlist_CirnoMoePCB_DAPLink_2026-09-27.txt`：
+
+- U3 是外部 2.4 GHz 前端 `AT2401C`；U2.51 经 R20 接 U3.4 的 RF TX/RX，U3.10
+  经 R22/C12 接 `ANT2`。
+- `PA12` 同时连接 U2.47 与 U3.5；`PA11` 同时连接 U2.46 与 U3.6。
+  AT2401C 的这两个脚是外部 PA 的 TXEN/RXEN 控制脚，方向与 WCH
+  `blePaControlConfig_t` 的两个控制输出相符。
+- `PA11/PA12` 也是 USB D-/D+。当前 BLE Peripheral runtime 启用 USB DAP，
+  但没有调用 WCH 的 `BLE_PAControlInit()`；因此不能直接把这两个脚配置为 PA
+  控制而继续声称 USB 与 BLE 可同时工作。
+
+判定边界：这是网表和芯片脚位对应得到的**设计事实**，尚未用示波器测 U3.5/U3.6
+电平，也尚未验证 AT2401C 的实际装配/焊接。它解释了为什么“BLE 栈已链接、USB
+正常、无线完全不可见”仍可能同时成立。下一轮应先做 BLE-only + 外部 PA 控制
+验证，或明确进行硬件改线；不能在现有 USB+BLE 镜像上盲目加入 PA 控制。
