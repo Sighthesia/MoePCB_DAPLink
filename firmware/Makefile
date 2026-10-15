@@ -114,7 +114,7 @@ DAP_SOURCES := $(DAP_DIR)/daplink_main.c \
                $(SRC)/Peripheral/src/ch32v20x_misc.c
 DAP_LDFLAGS := -march=rv32imac -mabi=ilp32 -nostartfiles -TLink.ld -Wl,--gc-sections --specs=nano.specs --specs=nosys.specs
 
-.PHONY: all check check-sdk check-ble-sdk clean daplink usb-hid-probe usb-hsi-probe usb-dap-isolation usb-dap-native usb-dap-native-runtime usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c usb-dap-debug-d usb-dap-debug-e usb-dap-debug-f usb-dap-debug-g usb-dap-debug-h usb-dap-debug-i usb-dap-debug-j usb-dap-debug-k usb-dap-debug-l usb-dap-debug-n swd-selftest swd-selftest-reimu test-moepcb-link test-moepcb-ble-profile ble-link-selftest usb-dap-native-runtime-ble-peripheral usb-dap-native-runtime-ble-central ble-peripheral-pa-test
+.PHONY: all check check-sdk check-ble-sdk clean daplink usb-hid-probe usb-hsi-probe usb-dap-isolation usb-dap-native usb-dap-native-runtime usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c usb-dap-debug-d usb-dap-debug-e usb-dap-debug-f usb-dap-debug-g usb-dap-debug-h usb-dap-debug-i usb-dap-debug-j usb-dap-debug-k usb-dap-debug-l usb-dap-debug-n swd-selftest swd-selftest-reimu test-moepcb-link test-moepcb-ble-profile ble-link-selftest usb-dap-native-runtime-ble-peripheral usb-dap-native-runtime-ble-central ble-peripheral-pa-test ble-pa-gpio-test
 all: $(TARGET).hex $(TARGET).bin
 
 daplink: $(DAP_TARGET).hex $(DAP_TARGET).bin
@@ -479,6 +479,7 @@ BLE_LINK_SELFTEST_TARGET := $(BUILD)/cirno_ble_link_selftest
 BLE_RUNTIME_BLE_PERIPHERAL_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_ble_peripheral
 BLE_RUNTIME_BLE_CENTRAL_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_ble_central
 BLE_PA_TEST_TARGET := $(BUILD)/cirno_ble_peripheral_pa_test
+BLE_PA_GPIO_TEST_TARGET := $(BUILD)/cirno_ble_pa_gpio_test
 BLE_SELFTEST_SOURCES := $(DAP_DIR)/moepcb_ble_link_selftest_main.c \
                         $(BLE_ADAPTER_SOURCES) \
                         $(EXAMPLE)/system_ch32v20x.c \
@@ -508,6 +509,9 @@ ble-link-selftest: $(BLE_LINK_SELFTEST_TARGET).elf
 
 .PHONY: ble-peripheral-pa-test
 ble-peripheral-pa-test: $(BLE_PA_TEST_TARGET).hex $(BLE_PA_TEST_TARGET).bin
+
+.PHONY: ble-pa-gpio-test
+ble-pa-gpio-test: $(BLE_PA_GPIO_TEST_TARGET).hex $(BLE_PA_GPIO_TEST_TARGET).bin
 
 .PHONY: usb-dap-native-runtime-ble-peripheral
 usb-dap-native-runtime-ble-peripheral: $(BLE_RUNTIME_BLE_PERIPHERAL_TARGET).hex \
@@ -559,6 +563,23 @@ $(BLE_PA_TEST_TARGET).hex: $(BLE_PA_TEST_TARGET).elf
 	$(OBJCOPY) -O ihex $< $@
 
 $(BLE_PA_TEST_TARGET).bin: $(BLE_PA_TEST_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
+BLE_PA_GPIO_TEST_SOURCES := $(DAP_DIR)/moepcb_ble_pa_gpio_test_main.c \
+                            $(DEBUG)/debug.c \
+                            $(EXAMPLE)/system_ch32v20x.c \
+                            $(SRC)/Peripheral/src/ch32v20x_gpio.c \
+                            $(SRC)/Peripheral/src/ch32v20x_rcc.c \
+                            $(SRC)/Peripheral/src/ch32v20x_misc.c
+
+$(BLE_PA_GPIO_TEST_TARGET).elf: $(BLE_PA_GPIO_TEST_SOURCES) $(STARTUP) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(BLE_PA_GPIO_TEST_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(BLE_PA_GPIO_TEST_TARGET).map -o $@
+	$(SIZE) $@
+
+$(BLE_PA_GPIO_TEST_TARGET).hex: $(BLE_PA_GPIO_TEST_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(BLE_PA_GPIO_TEST_TARGET).bin: $(BLE_PA_GPIO_TEST_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
 $(BLE_RUNTIME_BLE_CENTRAL_TARGET).elf: $(BLE_RUNTIME_BLE_SOURCES) $(BLE_RUNTIME_BLE_HARDWARE_SOURCES) $(STARTUP) $(BLE_RUNTIME_BLE_HEADERS) $(BLE_SCHEDULER_SOURCE) $(BLE_LINKER_SCRIPT) Makefile | $(BUILD) check-ble-sdk
