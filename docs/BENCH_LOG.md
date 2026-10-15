@@ -459,3 +459,44 @@ GPIO-only 修正镜像运行期间，实测频率为 **4.74 kHz 和 9.5 kHz**。
 的倒序：C3≈PA12，C4≈PA11。两路均有稳定方波，说明 GPIO 输出、示波器采集
 和探头接触均有分辨力；当前需要重新核对探头物理接点或 C3/C4 通道归属，不能
 继续把 C3 固定解释为 PA11、C4 固定解释为 PA12。
+## 2026-10-15 BLE-only PA runtime capture and scan
+
+子代理独占完成 BLE-only 外部 PA 镜像的烧录、示波器观察和 BLE 扫描。
+
+烧录镜像：`firmware/build/cirno_ble_peripheral_pa_test.bin`，SHA-256
+`10f76d9183f43c7c995ea5de8abbfa920323791bf6e19b96c76bb3d8c783abf3`。
+芯片为 CH32V208WBU6，UID `3D-F9-1C-7A-4E-E0-A7-53`；`wchisp` 返回
+`Verify OK` 和 `Device reset`。开始时 ISP 设备未枚举，约 9 分钟后出现并成功烧录。
+
+### 示波器
+
+仪器：SDS824X HD `SDS08A0Q909185`，固件 `4.8.12.1.1.6.5`；C3/C4 均为
+DC1M、10x、1 V/div。配置为 1 ms/div、100 MSa/s、trigger delay `-4 ms`，
+SINGLE/NORM 按顺序回读；先截图后 CSV，未发送 AUTO/RUN/WFSU。
+
+产物位于 `/tmp/opencode/moepcb-ble-wireless/`：
+
+- `ble-pa-runtime-c3-c4-trigger-c4.png`
+- `ble-pa-runtime-c3-c4-trigger-c4-c3.csv`
+- `ble-pa-runtime-c3-c4-trigger-c4-c4.csv`（0 点）
+- `ble_scan_result.json`、`ble_scan_log.txt`
+- `flash_log.txt`、`usb_watch.log`
+
+C3 静态测量约 mean `-2.2 mV`、PKPK `75 mV`、max `+33 mV`；C4 mean
+约 `-0.5 mV`、PKPK `92 mV`、max `+50 mV`，均接近地，没有有效 3.3 V CMOS
+控制电平。C4 以 1.5 V 触发的帧已 Stop；C3 触发帧只见约 26 us、约 +/-0.1 V
+的窄脉冲群，更像耦合/探头地环路拾取，不像 PA_EN 驱动。C3 以 50 mV 触发
+等待 60 s 未触发；C4 CSV 为空，受 SDS824X HD 当前 WAVEDESC/DAT2 导出
+兼容性限制，C4 只以截图和面板测量作辅助证据。
+
+### BLE 扫描
+
+Bleak 60 秒共发现 143 个其他设备；`MoEPCB-*` 匹配为 0，NUS UUID
+`6e400001-b5a3-f393-e0a9-e50e24dcca9e` 匹配为 0。
+
+结论：BLE-only 镜像烧录成功，但本轮仍未观察到广播，也未观察到有效 PA11/PA12
+控制电平。由于 BLE-only 镜像没有 USB 心跳，阴性结果仍不能区分“初始化后卡死/跑飞”
+与“PA 控制配置未生效”。另外，GPIO 对照虽证明两条物理测量链路有方波，但本轮
+不能仅凭 C3/C4 标签重新确认 PA11/PA12 的物理归属。下一步应制作带独立 1 Hz
+心跳 GPIO 的 BLE+PA 镜像，先证明主循环存活，再定位 PA 控制时序；同时用 GPIO
+对照固定同一物理探头位置的引脚归属。
