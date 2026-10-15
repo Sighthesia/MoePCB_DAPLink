@@ -377,3 +377,22 @@ WCH `BLE_PAControlInit()`，并调用 `BLE_RegInit()` 做 RF 寄存器校准。�
 返回无 `4348:55e0` ISP 设备。因此尚未取得 PA 控制版本的广播结果；进入 ISP
 后应先烧录该诊断镜像，再用 Bleak/nRF Connect 扫描 60 秒，并用示波器观察
 PA11/PA12 的 TXEN/RXEN 电平变化。
+
+## 2026-10-15 BLE-only external PA diagnostic flash and scan
+
+板子重新进入 ISP `4348:55e0` 后，烧录
+`firmware/build/cirno_ble_peripheral_pa_test.bin`：
+
+    wchisp -v flash firmware/build/cirno_ble_peripheral_pa_test.bin
+    # Verify OK
+    # Device reset
+
+复位后 `1a86:8019` 不再枚举，符合 BLE-only 镜像不包含 USB 的预期。
+本机 Realtek `hci0` 使用 Bleak 被动扫描 60 秒，共发现 66 个其他 BLE 设备，
+没有 `MoEPCB-*`，没有 NUS service UUID
+`6e400001-b5a3-f393-e0a9-e50e24dcca9e`；`bluetoothctl` 同步扫描也未发现目标。
+
+结论：BLE-only + `BLE_PAControlInit` + `BLE_RegInit` 镜像烧录/校验 ✅，USB
+消失符合设计；BLE 广播仍未观察到。该结果排除了“USB D+/D- 占用 PA 控制脚”作为
+唯一根因，但尚未证明 PA11/PA12 控制电平、RF 空口发射或天线链路正常。下一步应
+用示波器观察 PA11/PA12 的控制活动，并用 RF 仪器或官方最小广播镜像做正向对照。
