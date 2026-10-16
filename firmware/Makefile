@@ -5,7 +5,7 @@ SDK_DIR ?= ../vendor/ch32v20x
 # Not vendored: point BLE_SDK_DIR at a locally supplied, audited package;
 # see firmware/tools/BLE_SDK_LAYOUT.md. Only new BLE targets may read it --
 # ordinary (non-BLE) targets never depend on check-ble-sdk.
-BLE_SDK_DIR ?= ../vendor/wchble
+BLE_SDK_DIR ?= ../vendor/ch32v20x/EVT/EXAM/BLE/LIB
 BLE_SYMBOL_CONTRACT ?= $(CURDIR)/tools/ble_symbol_contract.txt
 CROSS_COMPILE ?= riscv-none-embed-
 CC := $(CROSS_COMPILE)gcc

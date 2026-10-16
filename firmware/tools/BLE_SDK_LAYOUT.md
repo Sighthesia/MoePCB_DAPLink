@@ -1,6 +1,6 @@
 # WCH BLE SDK Package Layout (CH32V208)
 
-Status: **Local EVT package found; adapter integration pending.** This
+Status: **Local EVT package found; Peripheral adapter integrated.** This
 document records the dependency boundary and what the checker enforces.
 The current package is supplied outside Git from the local CH32V20x EVT.
 
@@ -22,10 +22,10 @@ Required members (fixed names, non-empty, size + SHA-256 reported; extra package
 
 | File | Purpose | State |
 |---|---|---|
-| `libwchble.a` | Precompiled WCH BLE stack static library | EVT V1.4, external |
-| `wchble.h` | Stack API / config declarations | EVT V1.4, external |
-| `wchble_rom.h` | ROM-symbol declarations | EVT V1.4, external |
-| `ble_task_scheduler.S` | TMOS scheduler glue assembled into the image | EVT V1.4, external |
+| `libwchble.a` | Precompiled WCH BLE stack static library | `vendor/ch32v20x/EVT/EXAM/BLE/LIB`, EVT V1.4 |
+| `wchble.h` | Stack API / config declarations | `vendor/ch32v20x/EVT/EXAM/BLE/LIB`, EVT V1.4 |
+| `wchble_rom.h` | ROM-symbol declarations | `vendor/ch32v20x/EVT/EXAM/BLE/LIB`, EVT V1.4 |
+| `ble_task_scheduler.S` | TMOS scheduler glue assembled into the image | `vendor/ch32v20x/EVT/EXAM/BLE/LIB`, EVT V1.4 |
 | `wchble_rom.hex` (optional) | ROM image, only if the library requires one | EVT V1.4, external |
 
 Binary contents are never copied into this document; only sizes and
@@ -33,7 +33,7 @@ hashes are recorded, by the checker output.
 
 ## Facts to pin once a package passes the checker
 
-- Package revision / source URL: TBD
+- Package revision / source URL: `openwch/ch32v20x` at SDK revision `baef0054588f4826548429ff4e7a9257d752ef2f`
 - License statement and redistribution terms: TBD (must allow the way
   the firmware links and ships the library; record the exact text)
 - Compiler flags the library was built with: TBD (firmware builds
@@ -54,21 +54,21 @@ hashes are recorded, by the checker output.
   `nm`, `readelf`, and `ar`.
 - `bleConfig_t` fields used by init: TBD (record field names and the
   values the firmware passes)
-- Required `MEM_BUF` size: TBD bytes (do not size the heap by guessing)
-- Clock callback / RF clock requirements: TBD
-- IRQ vector names the library handles: `BB_IRQHandler`,
-  `LLE_IRQLibHandler` (confirm against the supplied headers; do not
-  wire vectors until the package proves the names)
-- ROM image requirement (`wchble_rom.hex` needed or not): TBD; if present,
-  it must be non-empty
-- Flash reservation: TBD bytes at TBD placement (no `Link.ld` change
-  until the package states it; fixed-address requirements must also
-  adjust startup and flash range, not the linker script alone)
-- SRAM reservation: TBD bytes at TBD placement (same rule; the
-  32 KB budget leaves no room for guessed regions)
-- Roles linking successfully: Peripheral TBD / Central TBD / both TBD
-  (each claimed only after its target links and its map file is
-  reviewed)
+- Required `MEM_BUF` size: 7 KiB in the current Peripheral adapter, with the
+  BLE linker boundary reserving application RAM at `0x20004000`.
+- Clock callback / RF clock requirements: TMOS RTC clock backed by the CH32V208
+  LSI, calibrated with `Calibration_LSI(Level_64)` before `TMOS_TimerInit`.
+- IRQ vector names: strong `BB_IRQHandler` forwards to `BB_IRQLibHandler`, and
+  strong `LLE_IRQHandler` forwards to `LLE_IRQLibHandler`.
+- ROM image requirement (`wchble_rom.hex` needed or not): the local archive
+  links against the package without a separate ROM image programming step;
+  this remains a package-flow fact to confirm on hardware.
+- Flash reservation: application flash starts at `0x00000000` and is bounded
+  below the WCH BLE ROM region at `0x00040000` by `Link_ble.ld`.
+- SRAM reservation: BLE application RAM starts at `0x20004000`, leaving the
+  WCH BLE ROM data region at `0x20000000..0x20003FFF` untouched.
+- Roles linking successfully: Peripheral target is implemented; Central
+  adapter code is present but requires separate radio discovery validation.
 
 ## Non-goals of this gate
 

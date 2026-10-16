@@ -2,10 +2,11 @@
 
 ## Current status
 
-Task 3 adds the project-owned BLE configuration and scheduling boundary. The
-local CH32V20x EVT contains the audited WCH BLE V1.4 package outside Git; its
-minimum symbol contract and ELF/ABI checks pass. The runtime adapter is still
-fail-closed, so no working BLE radio image is claimed yet.
+The project-owned BLE boundary is now paired with a WCH V1.4 Peripheral
+runtime adapter. The local CH32V20x EVT package passes the minimum symbol and
+ELF/ABI checks. The Peripheral image links BLE initialization, TMOS servicing,
+GATT registration, advertising setup, and the BB/LLE interrupt boundary;
+radio discovery remains a separate hardware acceptance step.
 
 The package gate is:
 
@@ -32,9 +33,9 @@ numbers, or WCH structure layout.
 - a cooperative service budget so callbacks run outside interrupt context;
 - non-blocking initialization failure with bounded retry attempts.
 
-Until the SDK is reviewed, `MoEPCB_BleWchInit()` returns
-`MOEPCB_BLE_WCH_INIT_BLOCKED`, enters `MOEPCB_BLE_ERROR`, and does not stall the
-USB DAP/LED loop.
+The BLE-only runtime calls the reviewed WCH V1.4 adapter. Initialization
+failure remains non-blocking: it enters `MOEPCB_BLE_ERROR` and leaves the USB
+DAP/LED loop serviceable.
 
 ## BLE-only build guards
 
@@ -46,10 +47,10 @@ usb-dap-native-runtime-ble-peripheral
 usb-dap-native-runtime-ble-central
 ```
 
-They first run `check-ble-sdk`. `ble-link-selftest` then links the project
-boundary against the supplied WCH V1.4 archive and `Link_ble.ld`, while the
-Peripheral/Central runtime targets still report BLOCKED because the WCH
-adapter and GATT role bindings are not implemented. The Makefile keeps all
+They first run `check-ble-sdk`. `ble-link-selftest` links the project boundary
+against the supplied WCH V1.4 archive and `Link_ble.ld`. The Peripheral target
+also links the USB+DAP runtime with the WCH adapter and GATT role binding;
+the Central target remains a separate discovery-validation path. The Makefile keeps all
 BLE-only flags (`-I$(BLE_SDK_DIR)`,
 `-L$(BLE_SDK_DIR)`, `-lwchble`, the package scheduler source, and the BLE linker
 script) out of ordinary runtime or VCP targets.
@@ -74,12 +75,13 @@ Ordinary `usb-dap-native-runtime` and
 `usb-dap-native-runtime-vcp` targets remain independent of this boundary;
 USART1/PA9/PA10 ownership is unchanged.
 
-## Task 4 boundary (Peripheral GATT UART scaffolding; radio BLOCKED)
+## Task 4 boundary (Peripheral GATT UART runtime; radio acceptance pending)
 
 Task 4 keeps the profile/transport API project-owned while the BLE-only WCH
 runtime binding performs GATT registration, advertising start/stop, and the
-radio notify handoff. The Peripheral image links; radio behavior is not yet
-hardware-verified.
+radio notify handoff. The Peripheral image links and contains the stable
+`MoEPCB-XXXX` identity plus the NUS-compatible service UUID; phone/computer
+discovery and connection are still hardware acceptance items.
 
 ### UUID decision (brief Step 1)
 
@@ -155,22 +157,21 @@ payload-limit setter, notify backend, drop/error counters):
   BLE-only images; ordinary runtime/VCP targets never compile these
   sources (verified: zero `MOEPCB_BLE`/SDK tokens in their dry-run).
 
-### Smoke target (brief Step 4, BLOCKED)
+### Smoke target (brief Step 4, hardware acceptance pending)
 
-The Peripheral-only smoke target is the existing fail-closed
-`usb-dap-native-runtime-ble-peripheral`, which picks up the new sources
-through `BLE_ADAPTER_SOURCES` but still stops after the SDK gate because the
-runtime WCH binding is not implemented. The nRF Connect sequence (discovery,
-service discovery, RX write, TX Notify, disconnect, re-advertisement) is
-documented here as the acceptance procedure and was not executed.
+The Peripheral smoke target is
+`usb-dap-native-runtime-ble-peripheral`, which picks up the BLE adapter through
+`BLE_ADAPTER_SOURCES` and links with the WCH stack. The nRF Connect sequence
+(discovery, service discovery, RX write, TX Notify, disconnect,
+re-advertisement) remains the acceptance procedure and has not yet been
+executed in this worktree.
 
-## Task 5 boundary (Central peer/discovery scaffolding; radio BLOCKED)
+## Task 5 boundary (Central peer/discovery scaffolding; separate validation)
 
 Task 5 remains project-owned Central peer-filter and discovery progress
-state. WCH Central/GATT APIs are not yet bound to the state machine, and no
-linkable Central runtime image is claimed: the target passes the SDK gate but
-then remains blocked by the runtime adapter guard. The link self-test map is
-not a Central runtime map.
+state. The project-owned Central state machine is present; its complete radio
+scan/connect/discovery behavior is not part of the first generic Peripheral
+discovery acceptance. The link self-test map is not a Central runtime map.
 
 ### Peer filter (brief Step 2, project-owned logic only)
 

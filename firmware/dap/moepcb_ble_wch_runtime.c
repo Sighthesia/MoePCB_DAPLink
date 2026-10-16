@@ -233,6 +233,8 @@ static void ble_peripheral_task(void)
 
 static uint16_t ble_task(uint8_t task_id, uint16_t events)
 {
+    (void)task_id;
+
     if ((events & BLE_START_DEVICE_EVENT) != 0U)
     {
         (void)GAPRole_PeripheralStartDevice(g_ble_task_id, &g_bond_callbacks,
