@@ -500,3 +500,31 @@ Bleak 60 秒共发现 143 个其他设备；`MoEPCB-*` 匹配为 0，NUS UUID
 不能仅凭 C3/C4 标签重新确认 PA11/PA12 的物理归属。下一步应制作带独立 1 Hz
 心跳 GPIO 的 BLE+PA 镜像，先证明主循环存活，再定位 PA 控制时序；同时用 GPIO
 对照固定同一物理探头位置的引脚归属。
+
+## 2026-10-16 Generic BLE Peripheral flash and host scan
+
+烧录镜像：`firmware/build/cirno_usb_dap_native_runtime_ble_peripheral.bin`，大小
+`180104` bytes，SHA-256：
+`0d4855c6044d41ba4b46967b7f47b4cb931c05af33e0c6bc606404a63b46e6df`。
+
+目标：CH32V208WBU6，UID `3D-F9-1C-7A-4E-E0-A7-53`，代码区未保护。
+
+    wchisp info
+    # CH32V208WBU6[0x8019], Code Flash protected: false
+    timeout -k 10 120 wchisp -v flash firmware/build/cirno_usb_dap_native_runtime_ble_peripheral.bin
+    # Verify OK
+    # Device reset
+
+烧录后 USB 复位验证通过：重新枚举为 `1a86:8019 Cirno CMSIS-DAP`，包含 2 个接口：
+HID class 3 和 vendor-specific CMSIS-DAP；`pyocd list` 可见
+`wch.cn Cirno CMSIS-DAP`。复位后 `wchisp info` 找不到 ISP 设备，符合应用镜像已运行
+的预期。
+
+主机 Realtek `hci0` 使用 Bleak 被动扫描 45 秒，共发现 102 个 BLE 设备；
+`MoEPCB-*` 匹配数为 0，NUS 服务 UUID
+`6e400001-b5a3-f393-e0a9-e50e24dcca9e` 匹配数为 0。
+
+结论：本轮 **烧录/校验/复位/USB 枚举通过**；BLE 空口发现 **未通过或原因未定位**。
+不能据此声称通用 BLE 广播成功，也不能仅凭 USB 正常推断 BLE 栈、外部 PA 或天线链路
+正常。下一步应制作带独立运行心跳和可观测 BLE 初始化状态的诊断镜像，再区分主循环
+卡死、WCH BLE 时钟/初始化、外部 PA 控制和 RF 天线问题。

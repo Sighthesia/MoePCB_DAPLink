@@ -27,7 +27,7 @@ Build a CH32V208 on-chip BLE Peripheral image that can be discovered by standard
 - [x] **AC-06**: Host-side profile, transport, frame, central-state, and wireless-link tests pass.
 - [x] **AC-07**: Existing `make check`, ordinary runtime, and VCP runtime build paths remain independent of BLE sources.
 - [x] **AC-08**: A BLE-only external-PA diagnostic image builds without USB sources and binds `BLE_PAControlInit`/`BLE_RegInit` only in that image.
-- [ ] **AC-09**: Hardware scan evidence from a phone or computer records the advertised name and/or service UUID; until then the radio result remains unverified.
+- [ ] **AC-09**: Hardware scan evidence from a phone or computer records the advertised name and/or service UUID; current 45-second host scan found neither and remains a failed/unresolved radio acceptance.
 
 ## 4. Edge Cases & Boundary Conditions
 
@@ -46,4 +46,5 @@ Build a CH32V208 on-chip BLE Peripheral image that can be discovered by standard
 - [x] Host tests completed
 - [x] Host tests and ordinary build checks pass
 - [x] BLE-only image build verified
-- [ ] Hardware scan evidence recorded or explicitly blocked by hardware access
+- [x] Hardware flash, verify, reset, USB enumeration, and negative BLE scan result recorded
+- [ ] Hardware BLE discovery evidence recorded
