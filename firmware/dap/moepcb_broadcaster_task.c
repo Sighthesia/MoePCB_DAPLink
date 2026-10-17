@@ -21,11 +21,8 @@ static uint8_t g_scan_rsp_data[] = {
 static uint8_t g_advert_data[] = {
     0x02U, GAP_ADTYPE_FLAGS,
     GAP_ADTYPE_FLAGS_GENERAL | GAP_ADTYPE_FLAGS_BREDR_NOT_SUPPORTED,
-    0x11U, GAP_ADTYPE_128BIT_MORE,
-    0x9EU, 0xCAU, 0xDCU, 0x24U, 0x0EU, 0xE5U, 0xA9U, 0xE0U,
-    0x93U, 0xF3U, 0xA3U, 0xB5U, 0x01U, 0x00U, 0x40U, 0x6EU,
-    0x07U, GAP_ADTYPE_LOCAL_NAME_SHORT,
-    'M', 'o', 'E', 'P', 'C', 'B',
+    0x0CU, GAP_ADTYPE_LOCAL_NAME_COMPLETE,
+    'M', 'o', 'E', 'P', 'C', 'B', '-', '4', 'E', 'E', '0',
 };
 
 static void process_tmos_message(tmos_event_hdr_t *message)
@@ -68,9 +65,9 @@ static uint16_t process_event(uint8_t task_id, uint16_t events)
 void MoEPCB_Broadcaster_Init(void)
 {
     uint8_t advertising = TRUE;
-    /* The full name is in scan response; this event type makes the payload
-     * scannable while keeping the diagnostic broadcaster non-connectable. */
-    uint8_t event_type = GAP_ADTYPE_ADV_SCAN_IND;
+    /* Keep the hardware-verified WCH Broadcaster event type. For this name
+     * visibility diagnostic the complete name is in the primary packet. */
+    uint8_t event_type = GAP_ADTYPE_ADV_NONCONN_IND;
     uint16_t advertising_interval = 160U;
 
     g_task_id = TMOS_ProcessEventRegister(process_event);
