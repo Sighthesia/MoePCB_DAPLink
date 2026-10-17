@@ -555,7 +555,11 @@ Broadcaster：
 `GAP_ADTYPE_ADV_NONCONN_IND`，扫描器实际报告的 Local Name 是广告包中的短名称
 `abc`。广告数据还包含厂商数据 `ble 04`，不是 GATT 服务。
 
-结论：WCH 官方 Broadcaster 已被手机/主机 BLE 扫描发现，证明当前芯片 BLE 栈、
-BLE 时序和板级 ANT 主路径具备可见广播能力。此前 `wch_ble_uart` 和 `MoEPCB-*`
-均不可见的问题应继续集中检查 Peripheral/GATT 初始化、外部 PA 控制和角色启动
-差异，而不是继续怀疑 BLE 扫描器本身。
+补充硬件条件：本轮测试已拆除 `AT2401C`，将 CH32V208WBU6 的 `ANT` 引脚直接
+连接天线。此条件下官方 Broadcaster 能被扫描发现。
+
+结论：这次结果证明当前芯片 BLE 栈、BLE 时序、BLE 中断、QFN68 `ANT` 引脚、
+直接天线主路径和扫描器均可工作；此前 `wch_ble_uart` 和 `MoEPCB-*` 不可见，
+不能再优先归因于通用 BLE 栈或手机扫描器。故障边界已收窄到 `AT2401C` 外部
+前端链路。当前尚不能仅凭本轮区分 AT2401C 供电、焊接/装配、匹配网络、
+TXEN/RXEN 电平时序或前端芯片损坏。
