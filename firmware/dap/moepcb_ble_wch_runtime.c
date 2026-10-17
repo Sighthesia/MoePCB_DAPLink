@@ -189,7 +189,13 @@ static gattServiceCBs_t g_nus_callbacks = {
 };
 
 static gattAttribute_t g_nus_attrs[NUS_ATTR_COUNT] = {
-    {{ATT_UUID_SIZE, primaryServiceUUID}, GATT_PERMIT_READ, 0,
+    /* The service declaration's type length must match primaryServiceUUID's
+     * own length (2): GATT_RegisterService compares the declaration against
+     * primaryServiceUUID/secondaryServiceUUID with ATT_CompareUUID(), which
+     * returns FALSE when the two lengths differ, and then rejects the whole
+     * service with INVALIDPARAMETER. Passing ATT_UUID_SIZE here is what made
+     * GATTServApp_RegisterService() fail and the role never advertise. */
+    {{ATT_BT_UUID_SIZE, primaryServiceUUID}, GATT_PERMIT_READ, 0,
      (uint8_t *)&g_nus_service},
     {{ATT_BT_UUID_SIZE, characterUUID}, GATT_PERMIT_READ, 0,
      &g_nus_rx_props},

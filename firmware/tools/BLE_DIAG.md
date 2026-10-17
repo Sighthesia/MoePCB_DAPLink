@@ -83,6 +83,15 @@ os.close(fd)"
 
 ## 判读
 
+- `0x0F NUS_SVC_FAIL` + `detail 0x02 INVALIDPARAMETER`（**2026-10-17 实际抓到的一次**）：
+  服务声明的属性类型长度与 UUID 的实际长度不一致。`GATTServApp_RegisterService()` 内部调
+  `GATT_RegisterService()`，后者拿服务声明去比对 `primaryServiceUUID` / `secondaryServiceUUID`
+  这两个 **2 字节**常量（`ATT_CompareUUID()`）。服务声明写成 `ATT_UUID_SIZE` 时，栈会把那个
+  2 字节常量**按 16 字节读出**、与转换出来的 128 位形式对比，永不相等 → 判 FALSE → 整个服务被拒。
+  于是 NUS 不注册、`MoEPCB_BleWchRuntimeInit()` 返回 -1、启动事件根本不排队 ——
+  外部表现是「镜像在跑、DAP/VCP 都正常，却扫不到任何广播」。
+  服务声明必须写 `{{ATT_BT_UUID_SIZE, primaryServiceUUID}, ...}`。
+  特性值那几行用 `ATT_UUID_SIZE` + 128 位 UUID 是对的，不走这条校验。
 - `0x14 STARTED` + 空中看不到：故障在 GAP 之后 —— PA/LNA 控制、天线、RF 校准，不在初始化顺序。
 - `0x13 START_FAIL`：看 `detail`（WCH `bStatus_t`，脚本会翻名字，如 `0x12 bleIncorrectMode`）。
 - `0x12 QUEUED` 长期不变：TMOS 没在跑，检查主循环是否还调用 `MoEPCB_BleWchService()`。
