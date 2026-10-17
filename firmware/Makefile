@@ -441,8 +441,32 @@ USB_DAP_NATIVE_RUNTIME_HEADERS := $(DAP_DIR)/led_animation.h \
 # endpoints they never configure.
 RUNTIME_DEFS := -DREIMU_DAP_V2
 
-$(USB_DAP_NATIVE_RUNTIME_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
-	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_NATIVE_RUNTIME_TARGET).map -o $@
+$(USB_DAP_NATIVE_RUNTIME_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(BLE_ADAPTER_SOURCES) $(DAP_DIR)/moepcb_ble_irq.c \
+                                    $(SRC)/Peripheral/src/ch32v20x_flash.c \
+                                    $(SRC)/Peripheral/src/ch32v20x_rtc.c \
+                                    $(SRC)/Peripheral/src/ch32v20x_pwr.c \
+                                    $(SRC)/Peripheral/src/ch32v20x_bkp.c \
+                                    $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) \
+                                    $(BLE_SCHEDULER_SOURCE) $(BLE_LINKER_SCRIPT) Makefile | \
+                                    $(BUILD) check-ble-sdk
+	$(CC) $(CPPFLAGS) $(BLE_SDK_CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) \
+		-DMOEPCB_BLE_RUNTIME -DMOEPCB_BLE_ROLE=MOEPCB_BLE_ROLE_PERIPHERAL \
+		-DMOEPCB_BLE_EXTERNAL_PA $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) \
+		$(USB_DAP_NATIVE_RUNTIME_SOURCES) $(BLE_ADAPTER_SOURCES) \
+		$(DAP_DIR)/moepcb_ble_irq.c \
+		$(SRC)/Peripheral/src/ch32v20x_flash.c \
+		$(SRC)/Peripheral/src/ch32v20x_rtc.c \
+		$(SRC)/Peripheral/src/ch32v20x_pwr.c \
+		$(SRC)/Peripheral/src/ch32v20x_bkp.c \
+		$(BLE_SCHEDULER_SOURCE) $(STARTUP) -nostdlib \
+		-T$(BLE_LINKER_SCRIPT) $(BLE_SDK_LDFLAGS) \
+		-Wl,--gc-sections,-Map=$(USB_DAP_NATIVE_RUNTIME_TARGET).map -o $@
+	@if $(CROSS_COMPILE)nm -n $@ | awk '$$3 == "BB_IRQHandler" && $$2 ~ /^[Tt]$$/ { found = 1 } END { exit found ? 0 : 1 }'; then \
+		echo "PASS: USB+BLE runtime BB_IRQHandler is a strong definition"; \
+	else \
+		echo "FAIL: USB+BLE runtime BB_IRQHandler is missing or weak" >&2; \
+		exit 1; \
+	fi
 	$(SIZE) $@
 
 $(USB_DAP_NATIVE_RUNTIME_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_TARGET).elf
@@ -633,7 +657,7 @@ $(BLE_LINK_SELFTEST_TARGET).bin: $(BLE_LINK_SELFTEST_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
 $(BLE_RUNTIME_BLE_PERIPHERAL_TARGET).elf: $(BLE_RUNTIME_BLE_SOURCES) $(BLE_RUNTIME_BLE_HARDWARE_SOURCES) $(STARTUP) $(BLE_RUNTIME_BLE_HEADERS) $(BLE_SCHEDULER_SOURCE) $(BLE_LINKER_SCRIPT) Makefile | $(BUILD) check-ble-sdk
-	$(CC) $(CPPFLAGS) $(BLE_SDK_CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DMOEPCB_BLE_RUNTIME -DMOEPCB_BLE_ROLE=MOEPCB_BLE_ROLE_PERIPHERAL $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) $(BLE_RUNTIME_BLE_SOURCES) $(BLE_RUNTIME_BLE_HARDWARE_SOURCES) $(BLE_SCHEDULER_SOURCE) $(STARTUP) -nostdlib -T$(BLE_LINKER_SCRIPT) $(BLE_SDK_LDFLAGS) -Wl,--gc-sections,-Map=$(BLE_RUNTIME_BLE_PERIPHERAL_TARGET).map -o $@
+	$(CC) $(CPPFLAGS) $(BLE_SDK_CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DMOEPCB_BLE_RUNTIME -DMOEPCB_BLE_ROLE=MOEPCB_BLE_ROLE_PERIPHERAL -DMOEPCB_BLE_EXTERNAL_PA $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) $(BLE_RUNTIME_BLE_SOURCES) $(BLE_RUNTIME_BLE_HARDWARE_SOURCES) $(BLE_SCHEDULER_SOURCE) $(STARTUP) -nostdlib -T$(BLE_LINKER_SCRIPT) $(BLE_SDK_LDFLAGS) -Wl,--gc-sections,-Map=$(BLE_RUNTIME_BLE_PERIPHERAL_TARGET).map -o $@
 	@if $(CROSS_COMPILE)nm -n $@ | awk '$$3 == "BB_IRQHandler" && $$2 ~ /^[Tt]$$/ { found = 1 } END { exit found ? 0 : 1 }'; then \
 		echo "PASS: BLE BB_IRQHandler is a strong definition"; \
 	else \

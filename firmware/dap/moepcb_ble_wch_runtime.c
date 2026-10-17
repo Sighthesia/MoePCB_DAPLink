@@ -382,9 +382,8 @@ static void ble_external_pa_init(void)
 
     /*
      * Cirno's AT2401C is wired as an external RF front end. Its TXEN/RXEN
-     * controls are on PA12/PA11 respectively; those pins are intentionally
-     * available only in the BLE-only diagnostic image because they are also
-     * USB D+/D- in the normal runtime images.
+     * controls are on PA12/PA11 respectively. USB D+/D- use PB7/PB6 on this
+     * board, so the PA controls can be enabled in the combined USB+BLE image.
      *
      * Reference: WCH BLE V1.4 PA control API and BLE_UART example family,
      * https://github.com/openwch/ch32v20x
@@ -515,9 +514,14 @@ int MoEPCB_BleWchRuntimeInit(void)
         {
             return -1;
         }
-        if (g_ble_task_id == INVALID_TASK_ID ||
-            GAPRole_PeripheralStartDevice(g_ble_task_id, &g_bond_callbacks,
-                                           &g_peripheral_callbacks) != SUCCESS)
+        if (g_ble_task_id == INVALID_TASK_ID)
+        {
+            return -1;
+        }
+        /* Match the WCH Peripheral example: start the GAP role from its TMOS
+         * task after initialization, rather than calling it inline while the
+         * USB+BLE runtime is still bringing up its other peripherals. */
+        if (tmos_set_event(g_ble_task_id, BLE_START_DEVICE_EVENT) != SUCCESS)
         {
             return -1;
         }
