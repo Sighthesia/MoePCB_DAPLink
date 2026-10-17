@@ -499,8 +499,13 @@ int MoEPCB_BleWchRuntimeInit(void)
         {
             return -1;
         }
-        (void)tmos_set_event(g_ble_task_id, BLE_START_DEVICE_EVENT);
-        return g_ble_task_id == INVALID_TASK_ID ? -1 : 0;
+        if (g_ble_task_id == INVALID_TASK_ID ||
+            GAPRole_PeripheralStartDevice(g_ble_task_id, &g_bond_callbacks,
+                                           &g_peripheral_callbacks) != SUCCESS)
+        {
+            return -1;
+        }
+        return 0;
     }
     if (GAPRole_CentralInit() != SUCCESS)
     {
