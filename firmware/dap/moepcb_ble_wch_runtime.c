@@ -61,7 +61,11 @@ static uint8_t g_nus_tx_props = GATT_PROP_NOTIFY;
 
 static gapBondCBs_t g_bond_callbacks = {NULL, NULL, NULL};
 static gapRolesCBs_t g_peripheral_callbacks;
-static gapRolesBroadcasterCBs_t g_broadcaster_callbacks = {NULL, NULL};
+static void ble_broadcaster_state_changed(gapRole_States_t state);
+static gapRolesBroadcasterCBs_t g_broadcaster_callbacks = {
+    ble_broadcaster_state_changed,
+    NULL,
+};
 
 #ifdef MOEPCB_BLE_EXTERNAL_PA
 static blePaControlConfig_t g_pa_lna_control;
@@ -149,6 +153,14 @@ static void ble_state_changed(gapRole_States_t state, gapRoleEvent_t *event)
                     handle, NULL, 0U);
     }
     else if (adv_state == GAPROLE_ADVERTISING)
+    {
+        queue_event(MOEPCB_BLE_EVENT_ADVERTISING, SUCCESS, 0U, NULL, 0U);
+    }
+}
+
+static void ble_broadcaster_state_changed(gapRole_States_t state)
+{
+    if (state == GAPROLE_ADVERTISING)
     {
         queue_event(MOEPCB_BLE_EVENT_ADVERTISING, SUCCESS, 0U, NULL, 0U);
     }
