@@ -524,11 +524,16 @@ wch-broadcaster-at2401c: $(WCH_BROADCASTER_PA_TARGET).hex $(WCH_BROADCASTER_PA_T
 .PHONY: moepcb-broadcaster-at2401c
 moepcb-broadcaster-at2401c: $(MOEPCB_BROADCASTER_TARGET).hex $(MOEPCB_BROADCASTER_TARGET).bin
 
-MOEPCB_BROADCASTER_SOURCES := $(filter-out $(DAP_DIR)/wch_broadcaster_at2401c_main.c \
-                                             $(WCH_BROADCASTER_DIR)/APP/broadcaster.c \
-                                             $(WCH_BROADCASTER_DIR)/Profile/devinfoservice.c, \
-                                             $(WCH_BROADCASTER_PA_SOURCES)) \
-                              $(DAP_DIR)/moepcb_broadcaster_at2401c_main.c \
+# Listed explicitly on purpose.  This used to base itself on
+# WCH_BROADCASTER_PA_SOURCES, but that variable is defined further down in this
+# file, so the ":=" forward reference expanded to the empty string and the
+# MoEPCB image silently lost the WCH sources it meant to inherit.
+# moepcb_ble_irq.c is mandatory here: without a strong BB_IRQHandler the startup
+# file's weak stub wins and BLE radio interrupts are never dispatched.  That is
+# also why the WCH example's ch32v20x_it.c is not in this list (it would
+# duplicate the same handler).
+MOEPCB_BROADCASTER_SOURCES := $(DAP_DIR)/moepcb_broadcaster_at2401c_main.c \
+                              $(DAP_DIR)/moepcb_ble_irq.c \
                               $(DAP_DIR)/moepcb_ble_profile.c \
                               $(DAP_DIR)/moepcb_ble_freestanding.c \
                               $(DAP_DIR)/wch_broadcaster_freestanding.c \
@@ -565,6 +570,12 @@ $(MOEPCB_BROADCASTER_TARGET).elf: $(MOEPCB_BROADCASTER_SOURCES) \
 		$(BLE_SCHEDULER_SOURCE) $(STARTUP) -nostdlib \
 		-T$(WCH_BROADCASTER_HAL_DIR)/Link.ld $(BLE_SDK_LDFLAGS) \
 		-Wl,--gc-sections,-Map=$(MOEPCB_BROADCASTER_TARGET).map -o $@
+	@if $(CROSS_COMPILE)nm -n $@ | awk '$$3 == "BB_IRQHandler" && $$2 ~ /^[Tt]$$/ { found = 1 } END { exit found ? 0 : 1 }'; then \
+		echo "PASS: MoEPCB broadcaster BB_IRQHandler is a strong definition"; \
+	else \
+		echo "FAIL: MoEPCB broadcaster BB_IRQHandler is missing or weak" >&2; \
+		exit 1; \
+	fi
 	$(SIZE) $@
 
 $(MOEPCB_BROADCASTER_TARGET).hex: $(MOEPCB_BROADCASTER_TARGET).elf
