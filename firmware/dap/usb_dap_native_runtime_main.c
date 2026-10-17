@@ -88,6 +88,9 @@ int main(void)
 
     SystemCoreClockUpdate();
 #ifdef MOEPCB_BLE_RUNTIME
+    /* WCH BLE bring-up uses Delay_Us during crystal/RTC initialization. Keep
+     * the same precondition as the verified BLE-only entry point. */
+    Delay_Init();
     /* BLE is a BLE-only build concern; ordinary runtime images do not see it.
      * The wireless link owns the single transport RX consumer, so the
      * Central RX callback stays detached in link builds (see
