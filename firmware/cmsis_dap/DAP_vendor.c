@@ -44,6 +44,59 @@ extern uint8_t Touch_Input_Pressed(uint8_t pad) __attribute__((weak));
 extern uint32_t DAP_Native_Runtime_GetDroppedRequests(void) __attribute__((weak));
 extern uint32_t DAP_Native_Runtime_GetDroppedResponses(void) __attribute__((weak));
 
+/* BLE 启动遥测只在带 WCH BLE runtime 的镜像里存在（firmware/dap/moepcb_ble_wch_runtime.c）。
+ * 同样用弱符号：纯 USB 镜像链接时取地址 0，应答里 flags=0。
+ * 声明要与 moepcb_ble_wch.h 里的原型一致，所以这里不用 include（那个头会把
+ * BLE 编译边界拖进来），只重复原型。 */
+extern uint8_t MoEPCB_BleWchDiagStage(void) __attribute__((weak));
+extern int32_t MoEPCB_BleWchDiagDetail(void) __attribute__((weak));
+extern uint32_t MoEPCB_BleWchDiagUpdates(void) __attribute__((weak));
+extern int32_t MoEPCB_BleWchState(void) __attribute__((weak)); /* moepcb_ble_state_t */
+
+static uint8_t ble_diag_available(void)
+{
+    return (MoEPCB_BleWchDiagStage != 0) && (MoEPCB_BleWchDiagDetail != 0) &&
+           (MoEPCB_BleWchDiagUpdates != 0) && (MoEPCB_BleWchState != 0);
+}
+
+/* 响应用 12 字节固定长度，首字节是 magic，主机端按 magic 定位（见
+ * firmware/tools/ble_diag_read.py），这样即使传输层多插长度字节也能解。
+ *   [0]  0x5A magic
+ *   [1]  stage            最后进入的初始化阶段码
+ *   [2]  flags            bit0 = BLE runtime 存在
+ *   [3]  state            MoEPCB_BleWchState()（0=OFFLINE..6=ERROR）
+ *   [4..7]  detail        int32 LE，该阶段被拒绝的原始返回码
+ *   [8..11] updates       uint32 LE，记录过多少次阶段码 */
+static void ble_diag_snapshot(uint8_t *response)
+{
+    int32_t detail = 0;
+    uint32_t updates = 0U;
+    uint8_t stage = 0U;
+    uint8_t state = 0U;
+    uint8_t flags = 0U;
+
+    if (ble_diag_available())
+    {
+        stage = MoEPCB_BleWchDiagStage();
+        detail = MoEPCB_BleWchDiagDetail();
+        state = (uint8_t)MoEPCB_BleWchState();
+        updates = MoEPCB_BleWchDiagUpdates();
+        flags = 0x01U;
+    }
+    response[0] = 0x5AU;
+    response[1] = stage;
+    response[2] = flags;
+    response[3] = state;
+    response[4] = (uint8_t)((uint32_t)detail & 0xFFU);
+    response[5] = (uint8_t)(((uint32_t)detail >> 8) & 0xFFU);
+    response[6] = (uint8_t)(((uint32_t)detail >> 16) & 0xFFU);
+    response[7] = (uint8_t)(((uint32_t)detail >> 24) & 0xFFU);
+    response[8] = (uint8_t)(updates & 0xFFU);
+    response[9] = (uint8_t)((updates >> 8) & 0xFFU);
+    response[10] = (uint8_t)((updates >> 16) & 0xFFU);
+    response[11] = (uint8_t)((updates >> 24) & 0xFFU);
+}
+
 static uint32_t dap_drop_count(uint32_t (*fn)(void))
 {
     return (fn != 0) ? fn() : 0U;
@@ -111,6 +164,7 @@ file to the MDK-ARM project under the file group Configuration.
 #define SWDIO_DIAG_FILL_STATUS      0x0FU   /* 读回发了多少次 + 最近一次 ACK */
 #define SWDIO_DIAG_DROP_STATUS      0x10U   /* 读回请求/响应丢包计数 —— 改 DAP_PACKET_COUNT 的判据 */
 #define TOUCH_DIAG_SNAPSHOT          0x11U   /* 读三路触摸遥测快照 */
+#define BLE_DIAG_STAGE               0x12U   /* 读 BLE 启动阶段码（见 moepcb_ble_wch.h） */
 
 static uint8_t touch_diag_available(void)
 {
@@ -507,6 +561,15 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
           touch_diag_snapshot(response);
           response += 26U;
           num += 26U;
+          break;
+
+        case BLE_DIAG_STAGE:
+          /* 纯寄存器读，不经 SWD，也不经 BLE 主循环 —— BLE 卡死时照样能问。
+           * 布局见上面的 ble_diag_snapshot()。12 字节负载两个包型都装得下。 */
+          num += 1U << 16;
+          ble_diag_snapshot(response);
+          response += 12U;
+          num += 12U;
           break;
 
         default:

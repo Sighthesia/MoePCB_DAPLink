@@ -42,29 +42,99 @@ static uint8_t g_att_rx_value[MOEPCB_BLE_ATT_MAX_PAYLOAD];
 static uint8_t g_att_tx_value[MOEPCB_BLE_ATT_MAX_PAYLOAD];
 static gattCharCfg_t g_att_tx_cccd[1];
 
-#ifdef MOEPCB_BLE_DIAGNOSTIC
-/* Four-bit stage code on PC0..PC3 for the USB-free BLE bring-up image. */
-static void ble_diag_stage(uint8_t stage)
-{
-    GPIO_InitTypeDef gpio = {0};
+/*
+ * BLE bring-up telemetry.
+ *
+ * Every step of MoEPCB_BleWchRuntimeInit() records where it stopped, so the
+ * failure point is read back over USB (CMSIS-DAP vendor command 0x80/0x12,
+ * decoded by firmware/tools/ble_diag_read.py) rather than guessed from a
+ * scope trace on a spare pin.  Two values are kept:
+ *
+ *   stage  - the named step that was last entered (MOEPCB_BLE_STAGE_*)
+ *   detail - the raw code that step rejected (0 when the step succeeded)
+ *
+ * The USB-free bring-up image (MOEPCB_BLE_DIAG_GPIO) additionally mirrors the
+ * low four bits of `stage` on PC0..PC3 so the same codes can be eyeballed on a
+ * logic analyser when there is no USB to read them over.
+ *
+ * Stage codes are also mirrored in firmware/tools/BLE_DIAG.md.
+ */
+#define MOEPCB_BLE_STAGE_IDLE            0x00U /* nothing ran yet           */
+#define MOEPCB_BLE_STAGE_ENTER           0x01U /* entry reached             */
+#define MOEPCB_BLE_STAGE_LIB_FAIL        0x02U /* BLE_LibInit failed        */
+#define MOEPCB_BLE_STAGE_LIB_OK          0x03U /* BLE_LibInit ok            */
+#define MOEPCB_BLE_STAGE_TASK_FAIL       0x04U /* TMOS task register failed */
+#define MOEPCB_BLE_STAGE_TIME_FAIL       0x05U /* TMOS timer/RTC failed     */
+#define MOEPCB_BLE_STAGE_ROLE_FAIL       0x06U /* GAPRole_PeripheralInit failed */
+#define MOEPCB_BLE_STAGE_ADV_ENABLE_FAIL 0x07U /* GAPROLE_ADVERT_ENABLED failed */
+#define MOEPCB_BLE_STAGE_ADV_DATA_FAIL   0x08U /* GAPROLE_ADVERT_DATA failed    */
+#define MOEPCB_BLE_STAGE_SCAN_RSP_FAIL   0x09U /* GAPROLE_SCAN_RSP_DATA failed  */
+#define MOEPCB_BLE_STAGE_MIN_INT_FAIL    0x0AU /* GAPROLE_MIN_CONN_INTERVAL failed */
+#define MOEPCB_BLE_STAGE_MAX_INT_FAIL    0x0BU /* GAPROLE_MAX_CONN_INTERVAL failed */
+#define MOEPCB_BLE_STAGE_GAPPARAM_FAIL   0x0CU /* GAP_SetParamValue failed  */
+#define MOEPCB_BLE_STAGE_NUS_GGS_FAIL    0x0DU /* GGS_AddService failed     */
+#define MOEPCB_BLE_STAGE_NUS_GATTS_FAIL  0x0EU /* GATTServApp_AddService failed */
+#define MOEPCB_BLE_STAGE_NUS_SVC_FAIL    0x0FU /* GATTServApp_RegisterService failed */
+#define MOEPCB_BLE_STAGE_GGS_FAIL        0x10U /* GGS device name failed    */
+#define MOEPCB_BLE_STAGE_EVENT_FAIL      0x11U /* tmos_set_event failed     */
+#define MOEPCB_BLE_STAGE_QUEUED          0x12U /* start event queued        */
+#define MOEPCB_BLE_STAGE_START_FAIL      0x13U /* GAPRole_PeripheralStartDevice failed */
+#define MOEPCB_BLE_STAGE_STARTED         0x14U /* advertising start accepted */
 
-    RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOC, ENABLE);
-    gpio.GPIO_Pin = GPIO_Pin_0 | GPIO_Pin_1 | GPIO_Pin_2 | GPIO_Pin_3;
-    gpio.GPIO_Speed = GPIO_Speed_50MHz;
-    gpio.GPIO_Mode = GPIO_Mode_Out_PP;
-    GPIO_Init(GPIOC, &gpio);
-    GPIOC->BCR = GPIO_Pin_0 | GPIO_Pin_1 | GPIO_Pin_2 | GPIO_Pin_3;
-    GPIOC->BSHR = ((stage & 0x01U) != 0U ? GPIO_Pin_0 : 0U) |
-                  ((stage & 0x02U) != 0U ? GPIO_Pin_1 : 0U) |
-                  ((stage & 0x04U) != 0U ? GPIO_Pin_2 : 0U) |
-                  ((stage & 0x08U) != 0U ? GPIO_Pin_3 : 0U);
+static volatile uint8_t g_ble_diag_stage = MOEPCB_BLE_STAGE_IDLE;
+static volatile int32_t g_ble_diag_detail;
+static volatile uint32_t g_ble_diag_updates;
+
+uint8_t MoEPCB_BleWchDiagStage(void)
+{
+    return g_ble_diag_stage;
 }
-#else
+
+int32_t MoEPCB_BleWchDiagDetail(void)
+{
+    return g_ble_diag_detail;
+}
+
+static void ble_diag_mark(uint8_t stage, int32_t detail)
+{
+    g_ble_diag_stage = stage;
+    g_ble_diag_detail = detail;
+    g_ble_diag_updates++;
+
+#ifdef MOEPCB_BLE_DIAG_GPIO
+    {
+        GPIO_InitTypeDef gpio = {0};
+
+        RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOC, ENABLE);
+        gpio.GPIO_Pin = GPIO_Pin_0 | GPIO_Pin_1 | GPIO_Pin_2 | GPIO_Pin_3;
+        gpio.GPIO_Speed = GPIO_Speed_50MHz;
+        gpio.GPIO_Mode = GPIO_Mode_Out_PP;
+        GPIO_Init(GPIOC, &gpio);
+        GPIOC->BCR = GPIO_Pin_0 | GPIO_Pin_1 | GPIO_Pin_2 | GPIO_Pin_3;
+        GPIOC->BSHR = ((stage & 0x01U) != 0U ? GPIO_Pin_0 : 0U) |
+                      ((stage & 0x02U) != 0U ? GPIO_Pin_1 : 0U) |
+                      ((stage & 0x04U) != 0U ? GPIO_Pin_2 : 0U) |
+                      ((stage & 0x08U) != 0U ? GPIO_Pin_3 : 0U);
+    }
+#endif
+}
+
+/* Reaching a step that carried no status code. */
 static void ble_diag_stage(uint8_t stage)
 {
-    (void)stage;
+    ble_diag_mark(stage, 0);
 }
-#endif
+
+/* A step rejected `status`; `status` is the reason, kept for the USB readout. */
+static void ble_diag_fail(uint8_t stage, int32_t status)
+{
+    ble_diag_mark(stage, status);
+}
+
+uint32_t MoEPCB_BleWchDiagUpdates(void)
+{
+    return g_ble_diag_updates;
+}
 
 static const uint8_t g_nus_service_uuid[ATT_UUID_SIZE] = {
     0x9EU, 0xCAU, 0xDCU, 0x24U, 0x0EU, 0xE5U, 0xA9U, 0xE0U,
@@ -276,9 +346,18 @@ static uint16_t ble_task(uint8_t task_id, uint16_t events)
     {
         bStatus_t status = GAPRole_PeripheralStartDevice(
             g_ble_task_id, &g_bond_callbacks, &g_peripheral_callbacks);
-#ifdef MOEPCB_BLE_DIAGNOSTIC
-        ble_diag_stage(status == SUCCESS ? 0x0FU : 0x0DU);
-#endif
+
+        /* This is the only place that observes whether advertising actually
+         * started: queueing the event in MoEPCB_BleWchRuntimeInit() does not
+         * run it. The result is published for the USB readout. */
+        if (status == SUCCESS)
+        {
+            ble_diag_stage(MOEPCB_BLE_STAGE_STARTED);
+        }
+        else
+        {
+            ble_diag_fail(MOEPCB_BLE_STAGE_START_FAIL, (int32_t)status);
+        }
         events ^= BLE_START_DEVICE_EVENT;
     }
     if ((events & SYS_EVENT_MSG) != 0U)
@@ -388,18 +467,30 @@ static bStatus_t nus_write_attr(uint16_t conn_handle, gattAttribute_t *attr,
 
 static int ble_register_nus(void)
 {
-    if (GGS_AddService(GATT_ALL_SERVICES) != SUCCESS)
+    bStatus_t status;
+
+    status = GGS_AddService(GATT_ALL_SERVICES);
+    if (status != SUCCESS)
     {
+        ble_diag_fail(MOEPCB_BLE_STAGE_NUS_GGS_FAIL, (int32_t)status);
         return -1;
     }
-    if (GATTServApp_AddService(GATT_ALL_SERVICES) != SUCCESS)
+    status = GATTServApp_AddService(GATT_ALL_SERVICES);
+    if (status != SUCCESS)
     {
+        ble_diag_fail(MOEPCB_BLE_STAGE_NUS_GATTS_FAIL, (int32_t)status);
         return -1;
     }
     GATTServApp_InitCharCfg(INVALID_CONNHANDLE, g_att_tx_cccd);
-    return GATTServApp_RegisterService(g_nus_attrs, NUS_ATTR_COUNT,
-                                       GATT_MAX_ENCRYPT_KEY_SIZE,
-                                       &g_nus_callbacks) == SUCCESS ? 0 : -1;
+    status = GATTServApp_RegisterService(g_nus_attrs, NUS_ATTR_COUNT,
+                                         GATT_MAX_ENCRYPT_KEY_SIZE,
+                                         &g_nus_callbacks);
+    if (status != SUCCESS)
+    {
+        ble_diag_fail(MOEPCB_BLE_STAGE_NUS_SVC_FAIL, (int32_t)status);
+        return -1;
+    }
+    return 0;
 }
 
 #ifdef MOEPCB_BLE_EXTERNAL_PA
@@ -444,7 +535,7 @@ int MoEPCB_BleWchRuntimeInit(void)
     uint8_t index;
     bStatus_t status;
 
-    ble_diag_stage(0x01U);
+    ble_diag_stage(MOEPCB_BLE_STAGE_ENTER);
     g_LLE_IRQLibHandlerLocation = (uint32_t)LLE_IRQLibHandler;
     for (index = 0U; index < sizeof(mac); index++)
     {
@@ -471,22 +562,22 @@ int MoEPCB_BleWchRuntimeInit(void)
     status = BLE_LibInit(&config);
     if (status != SUCCESS)
     {
-        ble_diag_stage(0x02U);
+        ble_diag_fail(MOEPCB_BLE_STAGE_LIB_FAIL, (int32_t)status);
         return -1;
     }
-    ble_diag_stage(0x03U);
+    ble_diag_stage(MOEPCB_BLE_STAGE_LIB_OK);
     RCC_AHBPeriphClockCmd(RCC_AHBPeriph_CRC, ENABLE);
     NVIC_EnableIRQ(BB_IRQn);
     NVIC_EnableIRQ(LLE_IRQn);
     g_ble_task_id = TMOS_ProcessEventRegister(ble_task);
     if (g_ble_task_id == INVALID_TASK_ID)
     {
-        ble_diag_stage(0x04U);
+        ble_diag_fail(MOEPCB_BLE_STAGE_TASK_FAIL, (int32_t)g_ble_task_id);
         return -1;
     }
     if (ble_time_init() != 0)
     {
-        ble_diag_stage(0x05U);
+        ble_diag_fail(MOEPCB_BLE_STAGE_TIME_FAIL, -1);
         return -1;
     }
     MoEPCB_BleTransportSetNotifyBackend(ble_notify_backend);
@@ -498,7 +589,7 @@ int MoEPCB_BleWchRuntimeInit(void)
         status = GAPRole_PeripheralInit();
         if (status != SUCCESS)
         {
-            ble_diag_stage(0x06U);
+            ble_diag_fail(MOEPCB_BLE_STAGE_ROLE_FAIL, (int32_t)status);
             return -1;
         }
         /* Match the WCH Peripheral/BLE_UART example: register the broadcaster
@@ -535,14 +626,14 @@ int MoEPCB_BleWchRuntimeInit(void)
                                           sizeof(advertising), &advertising);
             if (status != SUCCESS)
             {
-                ble_diag_stage(0x07U);
+                ble_diag_fail(MOEPCB_BLE_STAGE_ADV_ENABLE_FAIL, (int32_t)status);
                 return -1;
             }
             status = GAPRole_SetParameter(GAPROLE_ADVERT_DATA, g_adv_data_len,
                                           g_adv_data);
             if (status != SUCCESS)
             {
-                ble_diag_stage(0x08U);
+                ble_diag_fail(MOEPCB_BLE_STAGE_ADV_DATA_FAIL, (int32_t)status);
                 return -1;
             }
             status = GAPRole_SetParameter(GAPROLE_SCAN_RSP_DATA,
@@ -550,41 +641,40 @@ int MoEPCB_BleWchRuntimeInit(void)
                                           g_scan_rsp_data);
             if (status != SUCCESS)
             {
-                ble_diag_stage(0x09U);
+                ble_diag_fail(MOEPCB_BLE_STAGE_SCAN_RSP_FAIL, (int32_t)status);
                 return -1;
             }
             status = GAPRole_SetParameter(GAPROLE_MIN_CONN_INTERVAL,
                                           sizeof(min_interval), &min_interval);
             if (status != SUCCESS)
             {
-                ble_diag_stage(0x0AU);
+                ble_diag_fail(MOEPCB_BLE_STAGE_MIN_INT_FAIL, (int32_t)status);
                 return -1;
             }
             status = GAPRole_SetParameter(GAPROLE_MAX_CONN_INTERVAL,
                                           sizeof(max_interval), &max_interval);
             if (status != SUCCESS)
             {
-                ble_diag_stage(0x0BU);
+                ble_diag_fail(MOEPCB_BLE_STAGE_MAX_INT_FAIL, (int32_t)status);
                 return -1;
             }
             status = GAP_SetParamValue(TGAP_DISC_ADV_INT_MIN,
                                        BLE_ADV_INTERVAL);
             if (status != SUCCESS)
             {
-                ble_diag_stage(0x0CU);
+                ble_diag_fail(MOEPCB_BLE_STAGE_GAPPARAM_FAIL, (int32_t)status);
                 return -1;
             }
             status = GAP_SetParamValue(TGAP_DISC_ADV_INT_MAX,
                                        BLE_ADV_INTERVAL);
             if (status != SUCCESS)
             {
-                ble_diag_stage(0x0CU);
+                ble_diag_fail(MOEPCB_BLE_STAGE_GAPPARAM_FAIL, (int32_t)status);
                 return -1;
             }
         }
         if (ble_register_nus() != 0)
         {
-            ble_diag_stage(0x0AU);
             return -1;
         }
         status = GGS_SetParameter(GGS_DEVICE_NAME_ATT,
@@ -592,12 +682,7 @@ int MoEPCB_BleWchRuntimeInit(void)
                                   g_att_device_name);
         if (status != SUCCESS)
         {
-            ble_diag_stage(0x0BU);
-            return -1;
-        }
-        if (g_ble_task_id == INVALID_TASK_ID)
-        {
-            ble_diag_stage(0x0CU);
+            ble_diag_fail(MOEPCB_BLE_STAGE_GGS_FAIL, (int32_t)status);
             return -1;
         }
         /* Match the WCH Peripheral example: start the GAP role from its TMOS
@@ -606,10 +691,10 @@ int MoEPCB_BleWchRuntimeInit(void)
         status = tmos_set_event(g_ble_task_id, BLE_START_DEVICE_EVENT);
         if (status != SUCCESS)
         {
-            ble_diag_stage(0x0CU);
+            ble_diag_fail(MOEPCB_BLE_STAGE_EVENT_FAIL, (int32_t)status);
             return -1;
         }
-        ble_diag_stage(0x0EU);
+        ble_diag_stage(MOEPCB_BLE_STAGE_QUEUED);
         return 0;
     }
     if (GAPRole_CentralInit() != SUCCESS)

@@ -56,6 +56,21 @@ moepcb_ble_state_t MoEPCB_BleWchState(void);
 uint32_t MoEPCB_BleWchErrorCount(void);
 uint32_t MoEPCB_BleWchConnectionGeneration(void);
 
+/*
+ * Bring-up telemetry from MoEPCB_BleWchRuntimeInit(). `stage` names the last
+ * step entered, `detail` carries the raw code that step rejected (0 on
+ * success). The running image publishes both over CMSIS-DAP vendor command
+ * 0x80/0x12 so a failed bring-up can be located without a scope:
+ *
+ *   python3 firmware/tools/ble_diag_read.py
+ *
+ * Stage values are listed in firmware/dap/moepcb_ble_wch_runtime.c and in
+ * firmware/tools/BLE_DIAG.md.
+ */
+uint8_t MoEPCB_BleWchDiagStage(void);
+int32_t MoEPCB_BleWchDiagDetail(void);
+uint32_t MoEPCB_BleWchDiagUpdates(void);
+
 /* Project-owned ingress for the future, reviewed WCH callback binding. */
 int MoEPCB_BleWchQueueEventFromIsr(const moepcb_ble_wch_event_t *event);
 void MoEPCB_BleWchSetEventCallback(moepcb_ble_wch_event_callback_t callback);
