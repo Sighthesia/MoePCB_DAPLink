@@ -114,7 +114,7 @@ DAP_SOURCES := $(DAP_DIR)/daplink_main.c \
                $(SRC)/Peripheral/src/ch32v20x_misc.c
 DAP_LDFLAGS := -march=rv32imac -mabi=ilp32 -nostartfiles -TLink.ld -Wl,--gc-sections --specs=nano.specs --specs=nosys.specs
 
-.PHONY: all check check-sdk check-ble-sdk clean daplink usb-hid-probe usb-hsi-probe usb-dap-isolation usb-dap-native usb-dap-native-runtime usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c usb-dap-debug-d usb-dap-debug-e usb-dap-debug-f usb-dap-debug-g usb-dap-debug-h usb-dap-debug-i usb-dap-debug-j usb-dap-debug-k usb-dap-debug-l usb-dap-debug-n swd-selftest swd-selftest-reimu test-moepcb-link test-moepcb-ble-profile ble-link-selftest usb-dap-native-runtime-ble-peripheral usb-dap-native-runtime-ble-central ble-peripheral-pa-test ble-pa-gpio-test wch-broadcaster-at2401c
+.PHONY: all check check-sdk check-ble-sdk clean daplink usb-hid-probe usb-hsi-probe usb-dap-isolation usb-dap-native usb-dap-native-runtime usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c usb-dap-debug-d usb-dap-debug-e usb-dap-debug-f usb-dap-debug-g usb-dap-debug-h usb-dap-debug-i usb-dap-debug-j usb-dap-debug-k usb-dap-debug-l usb-dap-debug-n swd-selftest swd-selftest-reimu test-moepcb-link test-moepcb-ble-profile ble-link-selftest usb-dap-native-runtime-ble-peripheral usb-dap-native-runtime-ble-central ble-peripheral-pa-test ble-pa-gpio-test wch-broadcaster-at2401c moepcb-broadcaster-at2401c
 all: $(TARGET).hex $(TARGET).bin
 
 daplink: $(DAP_TARGET).hex $(DAP_TARGET).bin
@@ -484,6 +484,7 @@ WCH_BROADCASTER_PA_TARGET := $(BUILD)/cirno_wch_broadcaster_at2401c
 WCH_BROADCASTER_DIR := $(SDK_DIR)/EVT/EXAM/BLE/Broadcaster
 WCH_BROADCASTER_HAL_DIR := $(SDK_DIR)/EVT/EXAM/BLE/HAL
 WCH_BROADCASTER_COMPAT_DIR := $(DAP_DIR)/wch_broadcaster_compat
+MOEPCB_BROADCASTER_TARGET := $(BUILD)/cirno_moepcb_broadcaster_at2401c
 BLE_SELFTEST_SOURCES := $(DAP_DIR)/moepcb_ble_link_selftest_main.c \
                         $(BLE_ADAPTER_SOURCES) \
                         $(EXAMPLE)/system_ch32v20x.c \
@@ -519,6 +520,58 @@ ble-pa-gpio-test: $(BLE_PA_GPIO_TEST_TARGET).hex $(BLE_PA_GPIO_TEST_TARGET).bin
 
 .PHONY: wch-broadcaster-at2401c
 wch-broadcaster-at2401c: $(WCH_BROADCASTER_PA_TARGET).hex $(WCH_BROADCASTER_PA_TARGET).bin
+
+.PHONY: moepcb-broadcaster-at2401c
+moepcb-broadcaster-at2401c: $(MOEPCB_BROADCASTER_TARGET).hex $(MOEPCB_BROADCASTER_TARGET).bin
+
+MOEPCB_BROADCASTER_SOURCES := $(filter-out $(DAP_DIR)/wch_broadcaster_at2401c_main.c \
+                                             $(WCH_BROADCASTER_DIR)/APP/broadcaster.c \
+                                             $(WCH_BROADCASTER_DIR)/Profile/devinfoservice.c, \
+                                             $(WCH_BROADCASTER_PA_SOURCES)) \
+                              $(DAP_DIR)/moepcb_broadcaster_at2401c_main.c \
+                              $(DAP_DIR)/moepcb_ble_profile.c \
+                              $(DAP_DIR)/moepcb_ble_freestanding.c \
+                              $(DAP_DIR)/wch_broadcaster_freestanding.c \
+                              $(WCH_BROADCASTER_HAL_DIR)/MCU.c \
+                              $(WCH_BROADCASTER_HAL_DIR)/RTC.c \
+                              $(WCH_BROADCASTER_HAL_DIR)/SLEEP.c \
+                              $(WCH_BROADCASTER_HAL_DIR)/KEY.c \
+                              $(WCH_BROADCASTER_HAL_DIR)/LED.c \
+                              $(WCH_BROADCASTER_DIR)/APP/system_ch32v20x.c \
+                              $(DEBUG)/debug.c \
+                              $(SRC)/Peripheral/src/ch32v20x_flash.c \
+                              $(SRC)/Peripheral/src/ch32v20x_gpio.c \
+                              $(SRC)/Peripheral/src/ch32v20x_rcc.c \
+                              $(SRC)/Peripheral/src/ch32v20x_rtc.c \
+                              $(SRC)/Peripheral/src/ch32v20x_pwr.c \
+                              $(SRC)/Peripheral/src/ch32v20x_bkp.c \
+                              $(SRC)/Peripheral/src/ch32v20x_exti.c \
+                              $(SRC)/Peripheral/src/ch32v20x_misc.c \
+                              $(SRC)/Peripheral/src/ch32v20x_adc.c \
+                              $(SRC)/Peripheral/src/ch32v20x_crc.c
+
+$(MOEPCB_BROADCASTER_TARGET).elf: $(MOEPCB_BROADCASTER_SOURCES) \
+                                  $(STARTUP) $(BLE_SCHEDULER_SOURCE) \
+                                  $(WCH_BROADCASTER_HAL_DIR)/Link.ld \
+                                  $(WCH_BROADCASTER_COMPAT_DIR)/CONFIG.h \
+                                  $(WCH_BROADCASTER_COMPAT_DIR)/ch32v20x_conf.h \
+                                  $(WCH_BROADCASTER_COMPAT_DIR)/wchble.H Makefile | \
+                                  $(BUILD) check-ble-sdk
+	$(CC) -I$(WCH_BROADCASTER_COMPAT_DIR) $(CPPFLAGS) $(BLE_SDK_CPPFLAGS) \
+		-I$(WCH_BROADCASTER_DIR)/APP/include \
+		-I$(WCH_BROADCASTER_DIR)/Profile/include \
+		-I$(WCH_BROADCASTER_HAL_DIR)/include \
+		$(DAP_CFLAGS) $(MOEPCB_BROADCASTER_SOURCES) \
+		$(BLE_SCHEDULER_SOURCE) $(STARTUP) -nostdlib \
+		-T$(WCH_BROADCASTER_HAL_DIR)/Link.ld $(BLE_SDK_LDFLAGS) \
+		-Wl,--gc-sections,-Map=$(MOEPCB_BROADCASTER_TARGET).map -o $@
+	$(SIZE) $@
+
+$(MOEPCB_BROADCASTER_TARGET).hex: $(MOEPCB_BROADCASTER_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(MOEPCB_BROADCASTER_TARGET).bin: $(MOEPCB_BROADCASTER_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
 
 $(WCH_BROADCASTER_PA_TARGET).elf: $(WCH_BROADCASTER_PA_SOURCES) \
                                   $(STARTUP) $(BLE_SCHEDULER_SOURCE) \
