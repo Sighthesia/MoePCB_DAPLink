@@ -42,6 +42,30 @@ static uint8_t g_att_rx_value[MOEPCB_BLE_ATT_MAX_PAYLOAD];
 static uint8_t g_att_tx_value[MOEPCB_BLE_ATT_MAX_PAYLOAD];
 static gattCharCfg_t g_att_tx_cccd[1];
 
+#ifdef MOEPCB_BLE_DIAGNOSTIC
+/* Four-bit stage code on PC0..PC3 for the USB-free BLE bring-up image. */
+static void ble_diag_stage(uint8_t stage)
+{
+    GPIO_InitTypeDef gpio = {0};
+
+    RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOC, ENABLE);
+    gpio.GPIO_Pin = GPIO_Pin_0 | GPIO_Pin_1 | GPIO_Pin_2 | GPIO_Pin_3;
+    gpio.GPIO_Speed = GPIO_Speed_50MHz;
+    gpio.GPIO_Mode = GPIO_Mode_Out_PP;
+    GPIO_Init(GPIOC, &gpio);
+    GPIOC->BCR = GPIO_Pin_0 | GPIO_Pin_1 | GPIO_Pin_2 | GPIO_Pin_3;
+    GPIOC->BSHR = ((stage & 0x01U) != 0U ? GPIO_Pin_0 : 0U) |
+                  ((stage & 0x02U) != 0U ? GPIO_Pin_1 : 0U) |
+                  ((stage & 0x04U) != 0U ? GPIO_Pin_2 : 0U) |
+                  ((stage & 0x08U) != 0U ? GPIO_Pin_3 : 0U);
+}
+#else
+static void ble_diag_stage(uint8_t stage)
+{
+    (void)stage;
+}
+#endif
+
 static const uint8_t g_nus_service_uuid[ATT_UUID_SIZE] = {
     0x9EU, 0xCAU, 0xDCU, 0x24U, 0x0EU, 0xE5U, 0xA9U, 0xE0U,
     0x93U, 0xF3U, 0xA3U, 0xB5U, 0x01U, 0x00U, 0x40U, 0x6EU,
@@ -250,8 +274,11 @@ static uint16_t ble_task(uint8_t task_id, uint16_t events)
 
     if ((events & BLE_START_DEVICE_EVENT) != 0U)
     {
-        (void)GAPRole_PeripheralStartDevice(g_ble_task_id, &g_bond_callbacks,
-                                            &g_peripheral_callbacks);
+        bStatus_t status = GAPRole_PeripheralStartDevice(
+            g_ble_task_id, &g_bond_callbacks, &g_peripheral_callbacks);
+#ifdef MOEPCB_BLE_DIAGNOSTIC
+        ble_diag_stage(status == SUCCESS ? 0x0FU : 0x0DU);
+#endif
         events ^= BLE_START_DEVICE_EVENT;
     }
     if ((events & SYS_EVENT_MSG) != 0U)
@@ -415,7 +442,9 @@ int MoEPCB_BleWchRuntimeInit(void)
     bleConfig_t config;
     uint8_t mac[6];
     uint8_t index;
+    bStatus_t status;
 
+    ble_diag_stage(0x01U);
     g_LLE_IRQLibHandlerLocation = (uint32_t)LLE_IRQLibHandler;
     for (index = 0U; index < sizeof(mac); index++)
     {
@@ -439,16 +468,25 @@ int MoEPCB_BleWchRuntimeInit(void)
     }
     OSC->HSE_CAL_CTRL &= ~(0x07UL << 28U);
     OSC->HSE_CAL_CTRL |= (0x03UL << 28U) | (3UL << 24U);
-    if (BLE_LibInit(&config) != SUCCESS)
+    status = BLE_LibInit(&config);
+    if (status != SUCCESS)
     {
+        ble_diag_stage(0x02U);
         return -1;
     }
+    ble_diag_stage(0x03U);
     RCC_AHBPeriphClockCmd(RCC_AHBPeriph_CRC, ENABLE);
     NVIC_EnableIRQ(BB_IRQn);
     NVIC_EnableIRQ(LLE_IRQn);
     g_ble_task_id = TMOS_ProcessEventRegister(ble_task);
+    if (g_ble_task_id == INVALID_TASK_ID)
+    {
+        ble_diag_stage(0x04U);
+        return -1;
+    }
     if (ble_time_init() != 0)
     {
+        ble_diag_stage(0x05U);
         return -1;
     }
     MoEPCB_BleTransportSetNotifyBackend(ble_notify_backend);
@@ -457,8 +495,10 @@ int MoEPCB_BleWchRuntimeInit(void)
         g_peripheral_callbacks.pfnStateChange = ble_state_changed;
         g_peripheral_callbacks.pfnRssiRead = ble_rssi_read;
         g_peripheral_callbacks.pfnParamUpdate = ble_param_update;
-        if (GAPRole_PeripheralInit() != SUCCESS)
+        status = GAPRole_PeripheralInit();
+        if (status != SUCCESS)
         {
+            ble_diag_stage(0x06U);
             return -1;
         }
         /* Match the WCH Peripheral/BLE_UART example: register the broadcaster
@@ -491,40 +531,85 @@ int MoEPCB_BleWchRuntimeInit(void)
             uint8_t advertising = TRUE;
             uint16_t min_interval = 8U;
             uint16_t max_interval = 20U;
-            (void)GAPRole_SetParameter(GAPROLE_ADVERT_ENABLED,
-                                       sizeof(advertising), &advertising);
-            (void)GAPRole_SetParameter(GAPROLE_ADVERT_DATA, g_adv_data_len,
-                                       g_adv_data);
-            (void)GAPRole_SetParameter(GAPROLE_SCAN_RSP_DATA,
-                                       g_scan_rsp_data_len, g_scan_rsp_data);
-            (void)GAPRole_SetParameter(GAPROLE_MIN_CONN_INTERVAL,
-                                       sizeof(min_interval), &min_interval);
-            (void)GAPRole_SetParameter(GAPROLE_MAX_CONN_INTERVAL,
-                                       sizeof(max_interval), &max_interval);
-            (void)GAP_SetParamValue(TGAP_DISC_ADV_INT_MIN, BLE_ADV_INTERVAL);
-            (void)GAP_SetParamValue(TGAP_DISC_ADV_INT_MAX, BLE_ADV_INTERVAL);
+            status = GAPRole_SetParameter(GAPROLE_ADVERT_ENABLED,
+                                          sizeof(advertising), &advertising);
+            if (status != SUCCESS)
+            {
+                ble_diag_stage(0x07U);
+                return -1;
+            }
+            status = GAPRole_SetParameter(GAPROLE_ADVERT_DATA, g_adv_data_len,
+                                          g_adv_data);
+            if (status != SUCCESS)
+            {
+                ble_diag_stage(0x08U);
+                return -1;
+            }
+            status = GAPRole_SetParameter(GAPROLE_SCAN_RSP_DATA,
+                                          g_scan_rsp_data_len,
+                                          g_scan_rsp_data);
+            if (status != SUCCESS)
+            {
+                ble_diag_stage(0x09U);
+                return -1;
+            }
+            status = GAPRole_SetParameter(GAPROLE_MIN_CONN_INTERVAL,
+                                          sizeof(min_interval), &min_interval);
+            if (status != SUCCESS)
+            {
+                ble_diag_stage(0x0AU);
+                return -1;
+            }
+            status = GAPRole_SetParameter(GAPROLE_MAX_CONN_INTERVAL,
+                                          sizeof(max_interval), &max_interval);
+            if (status != SUCCESS)
+            {
+                ble_diag_stage(0x0BU);
+                return -1;
+            }
+            status = GAP_SetParamValue(TGAP_DISC_ADV_INT_MIN,
+                                       BLE_ADV_INTERVAL);
+            if (status != SUCCESS)
+            {
+                ble_diag_stage(0x0CU);
+                return -1;
+            }
+            status = GAP_SetParamValue(TGAP_DISC_ADV_INT_MAX,
+                                       BLE_ADV_INTERVAL);
+            if (status != SUCCESS)
+            {
+                ble_diag_stage(0x0CU);
+                return -1;
+            }
         }
         if (ble_register_nus() != 0)
         {
+            ble_diag_stage(0x0AU);
             return -1;
         }
-        if (GGS_SetParameter(GGS_DEVICE_NAME_ATT,
-                             (uint8_t)sizeof(g_att_device_name),
-                             g_att_device_name) != SUCCESS)
+        status = GGS_SetParameter(GGS_DEVICE_NAME_ATT,
+                                  (uint8_t)sizeof(g_att_device_name),
+                                  g_att_device_name);
+        if (status != SUCCESS)
         {
+            ble_diag_stage(0x0BU);
             return -1;
         }
         if (g_ble_task_id == INVALID_TASK_ID)
         {
+            ble_diag_stage(0x0CU);
             return -1;
         }
         /* Match the WCH Peripheral example: start the GAP role from its TMOS
          * task after initialization, rather than calling it inline while the
          * USB+BLE runtime is still bringing up its other peripherals. */
-        if (tmos_set_event(g_ble_task_id, BLE_START_DEVICE_EVENT) != SUCCESS)
+        status = tmos_set_event(g_ble_task_id, BLE_START_DEVICE_EVENT);
+        if (status != SUCCESS)
         {
+            ble_diag_stage(0x0CU);
             return -1;
         }
+        ble_diag_stage(0x0EU);
         return 0;
     }
     if (GAPRole_CentralInit() != SUCCESS)
