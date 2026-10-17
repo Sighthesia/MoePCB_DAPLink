@@ -578,3 +578,22 @@ TXEN/RXEN 电平时序或前端芯片损坏。
 Broadcaster 发射要求；与此前拆除 AT2401C 直连天线时的 `abc` 发现结果一致。
 本结果不等同于 `wch_ble_uart` GATT Peripheral 或 `MoEPCB-*` NUS 服务已通过，
 后两者仍需单独烧录和扫描验证。
+
+## 2026-10-17 MoEPCB complete-name advertising isolation
+
+使用 `cirno_moepcb_broadcaster_at2401c.bin`，保持已验证的 WCH Broadcaster
+任务、AT2401C 控制和 `GAP_ADTYPE_ADV_NONCONN_IND`，把完整本地名称
+`MoEPCB-4EE0` 直接放入主广播包；本轮刻意不包含 NUS UUID，也不使用 scan response。
+镜像 SHA-256：
+`239a4f063b7d1d49b990b6153ed11166f88c6f5c68902e4149d3d6e700b920c1`。
+
+用户确认 nRF Connect 可发现完整名称 `MoEPCB-4EE0`。结合此前同一 WCH Broadcaster
+任务下短名 `MoEPCB` + 128-bit NUS UUID 主广播包可发现、而完整名称位于 scan
+response 的镜像在 `ADV_NONCONN_IND` 下只显示短名，结论是：主广播路径和名称构造正常；
+`ADV_NONCONN_IND` 不提供 scan response，因此不能用它验证 scan response 名称。
+
+本轮只验证了完整名称广播，**未验证 NUS UUID 广播、GATT Peripheral、连接或数据收发**。
+完整名称（13-byte AD field）与 Flags（3 bytes）及 128-bit UUID AD field（18 bytes）
+合计 34 bytes，超过 legacy advertising data 的 31-byte 上限；后续要同时公布完整名和
+UUID，需使用可扫描的广播角色/事件并把其中一项放入 scan response，或采用其他明确支持的
+广播方案，不能把两项直接塞进同一个 legacy 主广播包。
