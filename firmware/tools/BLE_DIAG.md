@@ -1,0 +1,99 @@
+# BLE 启动遥测（USB 读取）
+
+BLE Peripheral 起不来时，不需要示波器/逻辑分析仪。**带 BLE 的运行镜像**（`usb-dap-native-runtime-vcp`）
+在 CMSIS-DAP 厂商命令里回一条「启动阶段码」，主机用 hidraw 直接读。
+
+## 为什么不用 PC0..PC3
+
+诊断镜像 `ble-peripheral-pa-test` 曾把阶段码打到 PC0..PC3（`-DMOEPCB_BLE_DIAG_GPIO`），
+那是**没有 USB 的时候**唯一能读的通道。正常镜像有 USB，同一条信息走 DAP 厂商命令即可：
+
+- 不占用引脚，不改变台面接线，也不需要探针；
+- 能读到 GPIO 表达不了的东西：失败点的**原始返回码**、`MoEPCB_BleWchState()`、记录次数；
+- 与 `SWDIO_DIAG_*`/`TOUCH_DIAG_SNAPSHOT` 同一套机制（`firmware/cmsis_dap/DAP_vendor.c`）。
+
+PC0..PC3 只保留在 USB-free 的 `ble-peripheral-pa-test` 镜像里（低 4 位镜像 stage，够不到 0x10 以上的码）。
+
+## 命令
+
+```text
+请求  [0x80, 0x12]        ID_DAP_Vendor0 的子命令 BLE_DIAG_STAGE
+应答  [0x80, <12 字节负载>]
+```
+
+负载布局（`ble_diag_snapshot()`，`DAP_vendor.c`）：
+
+| 偏移 | 含义 |
+|---|---|
+| 0 | `0x5A` magic（主机靠它定位负载，传输层多插字节也不会错位） |
+| 1 | `stage` 最后进入的启动阶段 |
+| 2 | `flags` bit0 = 本镜像链了 BLE runtime |
+| 3 | `state` `MoEPCB_BleWchState()`：0 OFFLINE … 6 ERROR |
+| 4..7 | `detail` int32 LE，该阶段被拒绝的原始返回码（成功为 0） |
+| 8..11 | `updates` uint32 LE，记录过多少次阶段码 |
+
+## 用法
+
+```bash
+python3 firmware/tools/ble_diag_read.py                    # 读一次
+python3 firmware/tools/ble_diag_read.py --loop 20 --interval 1   # 轮询，看是否卡住/重试
+python3 firmware/tools/ble_diag_read.py --raw               # 附带原始 64 字节
+```
+
+脚本走 interface 0 的 hidraw（`1a86:8019`），写 65 字节 `[0x00, 64 字节包]`，与
+`swd_trigger.py` / `daplink_watch.py` 同一约定。首次访问无权限时先跑
+`sudo firmware/tools/enable_dap_access.sh`。
+
+不想用脚本也可以手工问：
+
+```bash
+python3 -c "
+import os,select
+fd=os.open('$(ls /dev/hidraw* | head -1)', os.O_RDWR)
+os.write(fd, b'\x00' + bytes([0x80,0x12]).ljust(64, b'\x00'))
+print(os.read(fd, 64).hex())
+os.close(fd)"
+```
+
+## 阶段码
+
+| 码 | 名字 | 含义 |
+|---|---|---|
+| 0x00 | IDLE | 还没跑 |
+| 0x01 | ENTER | 进入 `MoEPCB_BleWchRuntimeInit()` |
+| 0x02 | LIB_FAIL | `BLE_LibInit()` 失败（detail = 它的返回码） |
+| 0x03 | LIB_OK | `BLE_LibInit()` 成功 |
+| 0x04 | TASK_FAIL | `TMOS_ProcessEventRegister()` 失败（detail = 拿到的 task id） |
+| 0x05 | TIME_FAIL | `TMOS_TimerInit()` / RTC 校准失败 |
+| 0x06 | ROLE_FAIL | `GAPRole_PeripheralInit()` 失败 |
+| 0x07 | ADV_ENABLE_FAIL | `GAPROLE_ADVERT_ENABLED` 被拒 |
+| 0x08 | ADV_DATA_FAIL | `GAPROLE_ADVERT_DATA` 被拒 |
+| 0x09 | SCAN_RSP_FAIL | `GAPROLE_SCAN_RSP_DATA` 被拒 |
+| 0x0A | MIN_INT_FAIL | `GAPROLE_MIN_CONN_INTERVAL` 被拒 |
+| 0x0B | MAX_INT_FAIL | `GAPROLE_MAX_CONN_INTERVAL` 被拒 |
+| 0x0C | GAPPARAM_FAIL | `GAP_SetParamValue()` 被拒 |
+| 0x0D | NUS_GGS_FAIL | `GGS_AddService()` 失败 |
+| 0x0E | NUS_GATTS_FAIL | `GATTServApp_AddService()` 失败 |
+| 0x0F | NUS_SVC_FAIL | `GATTServApp_RegisterService()` 失败 |
+| 0x10 | GGS_FAIL | 设备名 `GGS_SetParameter()` 失败 |
+| 0x11 | EVENT_FAIL | `tmos_set_event(START_DEVICE)` 失败 |
+| 0x12 | QUEUED | 启动事件已排队，TMOS 还没跑到 |
+| 0x13 | START_FAIL | `GAPRole_PeripheralStartDevice()` 返回非 SUCCESS |
+| 0x14 | STARTED | 启动被接受（此时才是真的进了广播） |
+
+## 判读
+
+- `0x14 STARTED` + 空中看不到：故障在 GAP 之后 —— PA/LNA 控制、天线、RF 校准，不在初始化顺序。
+- `0x13 START_FAIL`：看 `detail`（WCH `bStatus_t`，脚本会翻名字，如 `0x12 bleIncorrectMode`）。
+- `0x12 QUEUED` 长期不变：TMOS 没在跑，检查主循环是否还调用 `MoEPCB_BleWchService()`。
+- 脚本 **超时**（USB 已枚举、DAP 不答）：基本可以判定卡在 `TMOS_SystemProcess()` 里没返回 ——
+  主循环把 BLE 服务排在 DAP 服务之前，TMOS 不返回，DAP 命令就永远轮不到。
+- 阶段码会因 `MoEPCB_BleWchService()` 的有限重试而刷新；`updates` 明显增长说明在反复重试初始化。
+
+## 注意
+
+- 之前 `GAPRole_SetParameter()` / `GAP_SetParamValue()` 的返回值被丢弃，初始化失败也会被
+  记成 `ADVERTISING`。现在这些检查是硬失败：失败即返回 -1，并留下阶段码。这条改动同时
+  存在于 `usb-dap-native-runtime-vcp` 与 `ble-peripheral-pa-test`。
+- 纯 USB 镜像（`usb-dap-native-runtime`、`daplink` 等）也带这条命令，但 `flags=0`、
+  `stage=0x00`：它们没链 BLE runtime，不是故障。
