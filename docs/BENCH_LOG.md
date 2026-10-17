@@ -528,3 +528,34 @@ HID class 3 和 vendor-specific CMSIS-DAP；`pyocd list` 可见
 不能据此声称通用 BLE 广播成功，也不能仅凭 USB 正常推断 BLE 栈、外部 PA 或天线链路
 正常。下一步应制作带独立运行心跳和可观测 BLE 初始化状态的诊断镜像，再区分主循环
 卡死、WCH BLE 时钟/初始化、外部 PA 控制和 RF 天线问题。
+
+## 2026-10-17 WCH official Broadcaster flash and scan
+
+烧录 WCH EVT 官方 `BLE/Broadcaster` 例程。该例程是 BLE Broadcaster，不是
+Peripheral：只能发不可连接广播，不注册 GATT 服务。
+
+镜像：`/tmp/opencode/wch-broadcaster-cirno/wch_broadcaster.bin`，大小
+`129216` bytes，SHA-256：
+`a1bf1a614b6ede93d39183b4188a256bed4a4bde6b21179532296b122ed21491`。
+
+目标 UID：`3D-F9-1C-7A-4E-E0-A7-53`。`wchisp flash` 返回 `Verify OK` 和
+`Device reset`。
+
+Bleak 使用本机 Realtek `hci0` 被动扫描 60 秒，共发现 107 个设备，匹配到官方
+Broadcaster：
+
+| 项目 | 实测值 |
+|---|---|
+| 扫描名称 | `abc` |
+| 地址 | `E0:4E:7A:1C:F9:3D` |
+| RSSI | `-70 dBm` |
+| Service UUID | 无 |
+
+源码中的 `Broadcaster` 字符串位于 scan response，但该官方例程使用
+`GAP_ADTYPE_ADV_NONCONN_IND`，扫描器实际报告的 Local Name 是广告包中的短名称
+`abc`。广告数据还包含厂商数据 `ble 04`，不是 GATT 服务。
+
+结论：WCH 官方 Broadcaster 已被手机/主机 BLE 扫描发现，证明当前芯片 BLE 栈、
+BLE 时序和板级 ANT 主路径具备可见广播能力。此前 `wch_ble_uart` 和 `MoEPCB-*`
+均不可见的问题应继续集中检查 Peripheral/GATT 初始化、外部 PA 控制和角色启动
+差异，而不是继续怀疑 BLE 扫描器本身。
