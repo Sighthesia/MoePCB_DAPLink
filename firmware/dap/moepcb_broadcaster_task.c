@@ -68,7 +68,9 @@ static uint16_t process_event(uint8_t task_id, uint16_t events)
 void MoEPCB_Broadcaster_Init(void)
 {
     uint8_t advertising = TRUE;
-    uint8_t event_type = GAP_ADTYPE_ADV_NONCONN_IND;
+    /* The full name is in scan response; this event type makes the payload
+     * scannable while keeping the diagnostic broadcaster non-connectable. */
+    uint8_t event_type = GAP_ADTYPE_ADV_SCAN_IND;
     uint16_t advertising_interval = 160U;
 
     g_task_id = TMOS_ProcessEventRegister(process_event);
