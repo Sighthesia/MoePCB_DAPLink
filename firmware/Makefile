@@ -534,7 +534,6 @@ moepcb-broadcaster-at2401c: $(MOEPCB_BROADCASTER_TARGET).hex $(MOEPCB_BROADCASTE
 # duplicate the same handler).
 MOEPCB_BROADCASTER_SOURCES := $(DAP_DIR)/moepcb_broadcaster_at2401c_main.c \
                               $(DAP_DIR)/moepcb_ble_irq.c \
-                              $(DAP_DIR)/moepcb_ble_profile.c \
                               $(DAP_DIR)/moepcb_ble_freestanding.c \
                               $(DAP_DIR)/wch_broadcaster_freestanding.c \
                               $(WCH_BROADCASTER_HAL_DIR)/MCU.c \
@@ -542,7 +541,7 @@ MOEPCB_BROADCASTER_SOURCES := $(DAP_DIR)/moepcb_broadcaster_at2401c_main.c \
                               $(WCH_BROADCASTER_HAL_DIR)/SLEEP.c \
                               $(WCH_BROADCASTER_HAL_DIR)/KEY.c \
                               $(WCH_BROADCASTER_HAL_DIR)/LED.c \
-                              $(WCH_BROADCASTER_DIR)/APP/broadcaster.c \
+                              $(DAP_DIR)/moepcb_broadcaster_task.c \
                               $(WCH_BROADCASTER_DIR)/APP/system_ch32v20x.c \
                               $(DEBUG)/debug.c \
                               $(SRC)/Peripheral/src/ch32v20x_flash.c \
