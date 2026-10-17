@@ -563,3 +563,18 @@ Broadcaster：
 不能再优先归因于通用 BLE 栈或手机扫描器。故障边界已收窄到 `AT2401C` 外部
 前端链路。当前尚不能仅凭本轮区分 AT2401C 供电、焊接/装配、匹配网络、
 TXEN/RXEN 电平时序或前端芯片损坏。
+
+## 2026-10-17 WCH Broadcaster with AT2401C control
+
+使用新增镜像 `firmware/build/cirno_wch_broadcaster_at2401c.bin`，通过
+`BLE_PAControlInit()` 控制 Cirno 外部 AT2401C：`PA12=TXEN`、`PA11=RXEN`，
+并调用 `BLE_RegInit()`。镜像 SHA-256：
+`3cbf75c07f24bc7aacb15803d4ea97573a79d8d80e356fae547619e1aee15ade`。
+
+用户使用手机扫描确认可以发现官方 Broadcaster 的 `abc` 广播名称。
+
+结论：**接入 AT2401C 控制后，经过 AT2401C 的 BLE Broadcaster 已可被发现**。
+这证明当前 TXEN/RXEN GPIO 映射、控制极性和 AT2401C 外部 RF 路径至少满足
+Broadcaster 发射要求；与此前拆除 AT2401C 直连天线时的 `abc` 发现结果一致。
+本结果不等同于 `wch_ble_uart` GATT Peripheral 或 `MoEPCB-*` NUS 服务已通过，
+后两者仍需单独烧录和扫描验证。
