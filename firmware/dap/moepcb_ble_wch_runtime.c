@@ -61,6 +61,7 @@ static uint8_t g_nus_tx_props = GATT_PROP_NOTIFY;
 
 static gapBondCBs_t g_bond_callbacks = {NULL, NULL, NULL};
 static gapRolesCBs_t g_peripheral_callbacks;
+static gapRolesBroadcasterCBs_t g_broadcaster_callbacks = {NULL, NULL};
 
 #ifdef MOEPCB_BLE_EXTERNAL_PA
 static blePaControlConfig_t g_pa_lna_control;
@@ -449,6 +450,9 @@ int MoEPCB_BleWchRuntimeInit(void)
         {
             return -1;
         }
+        /* Match the WCH Peripheral/BLE_UART example: register the broadcaster
+         * callback before loading advertising data and starting the role. */
+        GAPRole_BroadcasterSetCB(&g_broadcaster_callbacks);
 #ifdef MOEPCB_BLE_EXTERNAL_PA
         ble_external_pa_init();
 #endif
