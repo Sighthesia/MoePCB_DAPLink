@@ -217,6 +217,7 @@ done
 ## 技能
 
 - [**moepcb-led-patterns**](.agents/skills/moepcb-led-patterns/SKILL.md) —— 改灯效、调相位/亮度/情绪层、排查动画不对。**先读它再动 `led_animation.c`**
+- [**ch32v-irq-trap-exit**](.agents/skills/ch32v-irq-trap-exit/SKILL.md) —— **动任何 `*_IRQHandler` / 排查「开无线电就死、USB 枚举了却不应答、mcause=2 且 mepc 是常量」之前先读它。** 本工具链忽略 WCH 的中断属性，入口不自己 `mret` 就会毁掉栈
 - [**sds804xhd-capture**](.agents/skills/sds804xhd-capture/SKILL.md) —— **抓示波器波形之前先读它。** 选时基、触发点推左、单次武装；含 `AUTO`/`RUN` 清帧、MCP 只导 5M/50Mpts、min/max 包络、先截图后导数据这几个坑
 - [**swd-waveform-capture**](.agents/skills/swd-waveform-capture/SKILL.md) —— 抓 SWD 线上波形并解成位序列
 
