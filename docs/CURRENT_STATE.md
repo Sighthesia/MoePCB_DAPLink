@@ -213,7 +213,7 @@ pyOCD 的 UID 无序列号后由端口推导，换口就变，每次 `pyocd list
 - ⚠️ **2026-10-06 更新**：§7.1 测到的 1 kHz 阈值与这条很可能**是同一类问题**（SWD 电气裕量），
   但**没有证据**说明 7.2 那次暂态就是 7.1 的表现，不许合并成一条结论。
 
-### 7.3 BLE 合并镜像（USB + BLE 单镜像）—— **未上机验收，排查中**
+### 7.3 BLE 合并镜像（USB + BLE 单镜像）—— **未上机验收，根因已定位并修复（静态）**
 
 `usb-dap-native-runtime-vcp` 现在带 `-DMOEPCB_BLE_RUNTIME`：同一个镜像里既有
 CMSIS-DAP（HID + v2）、CDC 虚拟串口，也有 WCH BLE v1.4 Peripheral（NUS）。
@@ -223,8 +223,28 @@ CMSIS-DAP（HID + v2）、CDC 虚拟串口，也有 WCH BLE v1.4 Peripheral（NU
 |---|---|
 | 编译 / 静态检查 | ✅ 五个相关 target 里四个能链（`ble-central` 是设计上的 `BLOCKED` 占位） |
 | NUS 服务注册 | ⏳ 修的是服务声明的 UUID 长度（`a4f0ae0`），**硬件未复验** |
-| 合并镜像进主循环 | ❌ **未通过**：NUS 修复后板子 USB 挂着但拿不到描述符、灯带一帧不亮 |
-| 崩溃/卡死定位 | ⏳ 已加崩溃记录 + IWDG + report 模式，**待上机读数** |
+| 合并镜像进主循环 | ⏳ 根因已修（见下），**硬件未复验**；修复前形态是 USB 挂着但拿不到描述符、灯带一帧不亮 |
+| 崩溃/卡死定位 | ✅ 读数已解释：`mcause=2 / mepc=0xBEEF0080` = 基带中断入口从未 `mret`（静态结论，见下） |
+
+**根因（静态结论，未上机复验）**：本工具链（`riscv32-esp-elf-gcc 8.4`）**忽略**
+WCH 的 `interrupt("WCH-Interrupt-fast")` 属性，于是 vendor/BLE 库的
+`void BB_IRQHandler(void){ BB_IRQLibHandler(); }` 被编成**裸尾跳**
+（`j BB_IRQLibHandler`，函数仅 4 字节）。`BB_IRQLibHandler` 是普通 C 函数、以 `ret` 结尾，
+**不会 `mret`**：第一次基带中断就把陷阱帧留在栈上（`sp` 永久偏移、`mstatus.MIE` 不恢复），
+随后按错位基准弹栈读到 `main` 常驻在 `s3` 的 `0xBEEF0080`（复位键值）并跳过去 →
+非法指令，`mepc` 记录成该值。广播开启正是基带首次活动，故死在 `GAPROLE_STARTED` 后 11 轮。
+
+- 修复：`dap/moepcb_ble_irq.c` 改为**裸汇编包装**（存全部 GPR → `call BB_IRQLibHandler` → 恢复 → `mret`），
+  与 lib 自己的 `LLE_IRQHandler`、本仓库的 `USBFS_IRQHandler` 同形；vendor 源码镜像
+  `wch-broadcaster-at2401c` 改用 `dap/wch_broadcaster_compat/ch32v20x_it.c` 并链接同一份桥
+  （该基线镜像此前也带同一缺陷，是 RF 实验里的混淆项）。
+- 闸门：`firmware/tools/check_irq_mret.py` 按向量表逐条判定"入口能否 `mret`"，
+  已挂进全部 BLE 目标与 `make check-ble-irq`；全树审计 0 处遗留
+  （唯一例外是 vendor `HAL/RTC.c` 的 `RTCAlarm_IRQHandler`，本仓库任何镜像都进不去
+  —— 唯一使能它的 `SLEEP_Init()` 无人调用 —— 按镜像显式 `--allow` 并注明理由）。
+- 恢复判据：烧录后 `heartbeat` 在 `GAPROLE_STARTED` 之后持续增长、灯带不停帧，
+  `--fault` 不再出现 `mcause=2 / mepc=0xBEEF0080`。机制与证据链见
+  [`docs/BENCH_LOG.md`](BENCH_LOG.md) 2026-10-18 节。
 
 - 结论边界：**「灯带一帧不亮」只能说明 CPU 没跑完 BLE 初始化或第一轮主循环**，
   **不能**据此声称根因在 BLE 库 / LL 初始化 / PA 控件中的哪一个。

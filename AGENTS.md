@@ -62,7 +62,17 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=$TC <target>
 `daplink` / `usb-dap-native` / `usb-hid-probe`（其他诊断镜像）、
 `usb-dap-native-runtime-vcp`（**主运行镜像 + CDC-ACM 虚拟串口**，桥 USART1，见「虚拟串口」节），
 `swd-selftest` / `swd-selftest-reimu`（SWD 上电自检，PB13/PB15 与 PA5/PA7 两版）、
-`touch-selftest` / `touch-selftest-baseline`（触摸阈值 / 基线自检）。
+`touch-selftest` / `touch-selftest-baseline`（触摸阈值 / 基线自检）、
+`check-ble-irq`（对已构建的 BLE 镜像跑向量表 `mret` 闸门，见下）。
+
+> ⚠️ **中断入口必须自己 `mret`。** 本工具链忽略 WCH 的
+> `interrupt("WCH-Interrupt-fast")` 属性（只报 `'interrupt' attribute directive ignored`），
+> 于是 vendor 的 `void BB_IRQHandler(void){ BB_IRQLibHandler(); }` 变成**裸尾跳**，
+> 而 `BB_IRQLibHandler` 是普通 C 函数、以 `ret` 返回 —— 第一次基带中断就把陷阱帧留在栈上，
+> 板子随即死掉（详见 `docs/BENCH_LOG.md` 2026-10-18 节）。
+> 正确形态见 `firmware/dap/moepcb_ble_irq.c`：裸汇编存 GPR → `call` 库处理函数 → 恢复 → `mret`。
+> 每个 BLE 镜像规则都会自动跑 `firmware/tools/check_irq_mret.py`，改动向量入口后用
+> `make check-ble-irq` 复核。
 
 变量：`SWDPINS=cirno|reimu`（默认 `cirno`，实测通的那对）、`PATTERN=0..5`（上电灯效）、`BRIGHTNESS=0..3`（默认 1）。
 

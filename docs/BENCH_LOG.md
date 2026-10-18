@@ -597,3 +597,47 @@ response 的镜像在 `ADV_NONCONN_IND` 下只显示短名，结论是：主广�
 合计 34 bytes，超过 legacy advertising data 的 31-byte 上限；后续要同时公布完整名和
 UUID，需使用可扫描的广播角色/事件并把其中一项放入 scan response，或采用其他明确支持的
 广播方案，不能把两项直接塞进同一个 legacy 主广播包。
+
+## 2026-10-18 BLE 运行态崩溃根因：基带中断入口从未 `mret`（静态结论，未上机复验）
+
+症状取 `b13ef7d` 崩溃记录（`python3 firmware/tools/ble_diag_read.py --fault`）：
+`mcause=2`（非法指令）、`mepc=0xBEEF0080`、`kind=HARDFAULT`、`stage=0x14`（STARTED）、
+`heartbeat=11`。即广播开启后 11 轮主循环死亡。本轮排查**全部是静态证据，无硬件动作**。
+
+| # | 观测 | 结论 |
+|---|---|---|
+| 1 | `riscv32-esp-elf-gcc 8.4` 对 `__attribute__((interrupt("WCH-Interrupt-fast")))` 只报 `'interrupt' attribute directive ignored` | vendor 的 `void BB_IRQHandler(void){ BB_IRQLibHandler(); }` 被编成**裸尾跳**：`j BB_IRQLibHandler`，函数仅 4 字节 |
+| 2 | `BB_IRQLibHandler`（lib，0x24f8，276 字节）体内无任何 `mret`，末尾是 `addi sp,sp,16; ret`；其 sp 相对访问只有自己帧里的 `ra/s0/s1`，不碰调用者帧 | 它按普通 C 函数返回，**不会替调用者退出陷阱** |
+| 3 | lib 自己的 `LLE_IRQHandler`（0x32f0）：存全部 GPR（128B）→ 经函数指针调 `LLE_IRQLibHandler` → 恢复 → **`mret`**；本仓库 `USBFS_IRQHandler`（0x549c）同形 | 向量入口的正确形态就是"自己 `mret`"；BB 桥缺的正是这一步 |
+| 4 | `.vector` 经 `ALIGN(1024)`，`_vector_base=0x400`，条目 n（= `*_IRQn` 枚举值，`ch32v20x.h`）在 `0x400+4n`；实测 USBFS(59)→`0x4ec`、BB(63)→`0x4fc`、LLE(64)→`0x500` | BB 槽位确实指到那个裸尾跳 |
+| 5 | `main`（0x33bc）把 **`0xBEEF0080` 常驻在 `s3`**（`lui s3,0xbeef0; addi s3,s3,128`）——它是 `NVIC_SystemReset()` 写 PFIC CFGR 的键值（`NVIC_KEY3|1<<7`） | 主循环调用的每个函数都会把 `s3`（=0xBEEF0080）存进自己的栈帧 |
+
+机制：第一次基带中断进裸尾跳 → 库函数 `ret` 回到**被打断代码的 `ra`**（不是 `mepc`），
+陷阱帧没被弹出、`mstatus.MIE` 不再恢复；上一级按错位的基准弹栈时读到的 `ra`
+就是邻槽里的 `0xBEEF0080` → 跳过去执行 → 该地址取指得 0/垃圾 → 非法指令，
+`mepc` 记为 `0xBEEF0080`。主循环常驻的复位键值解释了为什么**恰好是这个值**，
+也解释了同一缺陷在 vendor Broadcaster 镜像上只表现为时好时坏（那里没有该常量常驻）。
+
+**结论边界**：记录里没有中断计数，因此**没有直接证明第一次中断来自 BB**。
+可证的是：全树审计后 BB 桥是本镜像里**唯一**不能正确退出陷阱的可达入口
+（见下），故这是唯一能产生该记录的机制。
+
+修复：`dap/moepcb_ble_irq.c` 把 `BB_IRQHandler` 写成裸汇编包装
+（`addi sp,sp,-128` → 存 `x1,x3..x31` → `call BB_IRQLibHandler` → 恢复 → `mret`），
+与 lib 的 `LLE_IRQHandler`、本仓库的 `USBFS_IRQHandler` 同形，不再依赖被忽略的属性。
+vendor 源码镜像 `wch-broadcaster-at2401c` 改用
+`dap/wch_broadcaster_compat/ch32v20x_it.c`（去掉 BB 定义、NMI 改成复位+自旋）
+并链接 `moepcb_ble_irq.c`，使该基线镜像不再是 RF 实验里的混淆项。
+
+回归闸门：新增 `firmware/tools/check_irq_mret.py`（按向量表逐条判"入口能否 `mret`"，
+自旋/复位视为合法不返回），已挂进全部 BLE 目标与 `make check-ble-irq`。
+它顺带查出**同一缺陷的第二处**：vendor `HAL/RTC.c` 的 `RTCAlarm_IRQHandler`。
+该处理函数在本仓库任何镜像里都进不去（唯一使能 `RTCAlarm_IRQn` 的 `SLEEP_Init()`
+无人调用，其代码被 gc-section 掉），因此按镜像显式 `--allow` 并在 `Makefile` 写明理由，
+其它镜像不放行。
+
+**状态：静态结论 + 编译期修复，尚未上机复验。** 复验判据：烧录
+`usb-dap-native-runtime-vcp`（或 `usb-dap-native-runtime-ble-peripheral`）后，
+`GAPROLE_STARTED` 之后 `heartbeat` 持续增长、灯带不停帧，且 `--fault` 不再出现
+`mcause=2 / mepc=0xBEEF0080`。修复后 `BB_IRQHandler` 从 4 字节裸尾跳变成 132 字节包装体
+（`nm -S` 实测；净增约 128 字节代码）。
