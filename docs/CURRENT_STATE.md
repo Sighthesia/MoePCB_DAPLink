@@ -8,6 +8,9 @@
   同一镜像既广播/被 NUS 连接、又持续收对端广播（连接期间扫描速率 47.7/s vs 空闲
   46.0/s）。Observer 版否决、Central 版通过的完整证据见 §7.4 与
   [`docs/BENCH_LOG.md`](BENCH_LOG.md) 2026-10-18 末两条。
+- 同日订正：§7.4 里「5 Hz 连发时 1.38 倍上升」**已撤销** —— 该 5 Hz 实际只有
+  0.29 帧/秒（MTU 23 下 60 B 载荷是 70 B 帧、单次写中位 3.3 s），涨落是环境漂移；
+  `device_info_events` 计的是全房间广播，只能同窗口内比较。见同日 BENCH_LOG 末条。
 
 ---
 
@@ -309,7 +312,11 @@ WCH 的 `interrupt("WCH-Interrupt-fast")` 属性，于是 vendor/BLE 库的
 - 验收：`python3 firmware/tools/ble_observe_accept.py`（7 条判据，两轮全 PASS）。
 - 实测速率：空闲 43–46 device-info/s、`discovery_events` 1.00/s（设计值 1 s 一轮）；
   NUS 连着时 47.7/s（比值 1.04，**扫描不受连接影响**）。
-  ⚠️ 5 Hz 连发 PING 时读到 1.38 倍**上升**，**无机制解释，不作结论**。
+  ⚠️ `device_info_events` 计的是 `GAP_DEVICE_INFO_EVENT`，即**环境里所有广播源**，
+  绝对值会随房间换档（同一板子两段会话分别坐在 44–48/s 与 29–32/s）。
+  **只能同窗口内比较**（用主机侧扫描做基准归一化后，有流量 1.16 vs 空闲 1.11，无差别）。
+  原先「5 Hz 连发时 1.38 倍上升」**已撤销**：那个 5 Hz 实际只有 0.29 帧/秒
+  （MTU 23 下 60 B 载荷 = 70 B 帧，单次写中位 3.3 s），涨落来自环境漂移。
 - ⚠️ `init_done_events` 整场为 0：开扫走的是 `MoEPCB_BlePeerScanStart()` 里
   500 tick 一次性兜底，**不是** init-done 事件。该兜底承重，删了会静默停扫。
 - 地址字节序已确认：`last_addr_bytes` 为**栈序**（主机打印的反序），
@@ -317,7 +324,15 @@ WCH 的 `interrupt("WCH-Interrupt-fast")` 属性，于是 vendor/BLE 库的
 - ⚠️ 本轮未测：SWD/烧录通路（`openocd` 三档全 `cannot read IDR`、`pyocd` `No ACK`；
   按纪律不据此说探针坏，`dap_probe.py --swd` 7/7）、广播间隔实测 ≈1 s 而设定 100 ms
   （**原因未定位**）、MTU 仍 23。
-- 机制与全部数字见 [`docs/BENCH_LOG.md`](BENCH_LOG.md) 2026-10-18 末条。
+- 链路吞吐（MTU 23，主机 `bleak`，序号全程单调）：5 B 载荷（15 B 帧）
+  **2.0–2.2 写/秒**、中位写延迟 390 ms；60 B 载荷（70 B 帧）**0.29 写/秒**、
+  中位 3.3 s，PONG 9/9。3.3 s 的成因**未拆解**（怀疑 70 B 帧走长写 + 固件按 20 B
+  分片每片一 notify），不作结论。
+- ⚠️ 固件按**序号单调**判重：测试脚本若每个窗口把 seq 重置回 1，重放的低序号会被
+  静默丢弃（`duplicates++`，`rx_frames` 涨而 `tx_frames` 不涨），看起来像「丢帧」。
+  一次 no-response 洪泛（5759 写/秒）把 `tx_dropped` 推高 **+227**（链路层队列满的
+  计数，非静默丢），板子未受影响。
+- 机制与全部数字见 [`docs/BENCH_LOG.md`](BENCH_LOG.md) 2026-10-18 末两条。
 
 ---
 

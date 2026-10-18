@@ -134,9 +134,17 @@ os.close(fd)"
   不会开扫）与 `disc_start_status`（非 0 = 开扫被拒）；两者都 0 才轮到「附近确实
   没有 BLE 设备」，用主机 `bleak` 扫一遍作对照。
 - `device_info_events` 涨而 0x12/0x15 仍正常：共存在固件层面成立。
+- ⚠️ **第 5 字是环境气流量，不是「我们的扫描吞吐」。** 它计的是全房间的
+  `GAP_DEVICE_INFO_EVENT`，绝对值会随房间换档（同一块板子两段会话分别坐在
+  44–48/s 与 29–32/s，单段会话内 8 个连续窗口极差也有 1.07 倍）。
+  **只能同窗口内比较**：要论证「链路/流量没有拖慢扫描」，同窗口开主机侧
+  `bleak` 扫一遍数全部 advertiser 做基准，比 `固件 / 主机` 这个比值
+  （实测空闲 1.11、写循环 1.16、no-response 洪泛 1.20，散布内无差别）。
+  **不要跨会话比绝对值** —— 2026-10-18 曾因此得出「5 Hz 连发时 1.38 倍上升」的
+  假结论，已撤销（那个 5 Hz 实际只有 0.29 帧/秒，见 `docs/BENCH_LOG.md` 同日末条）。
 - 4..7 有两条投递路径：扫描结果直投 Central task，init-done 经 Peripheral task 转发。
   2026-10-18 上机实测 `init_done_events` **整场为 0**，而 `discovery_events` 恰好
-  1.00/s、`device_info_events` 约 43–47/s —— 开扫走的是 `MoEPCB_BlePeerScanStart()`
+  1.00/s、`device_info_events` 随环境在 29–48/s —— 开扫走的是 `MoEPCB_BlePeerScanStart()`
   里 500 tick（约 0.31 s）那一枪，init-done 那条路在本库上没有生效。该兜底是**承重的**，
   不是冗余。（未区分：init-done 从未离开 Peripheral task，还是被投到本 task 后
   被 `SYS_EVENT_MSG` 的排空吃掉了。）

@@ -591,11 +591,20 @@ Measured on the board, `ble_diag_read.py --observe`, `device_info_events`
 |---|---|---|
 | idle, 20 s | 46.0/s | 0.99/s |
 | NUS link up, PING answered, 20 s | 47.7/s | 1.04/s |
-| NUS link up, 5 Hz 60-byte PING stream, 20 s | 63.5/s | — |
 
-The scan rate does not drop when a link exists (the climb during the traffic
-window is *not* explained: more traffic does not create more peer
-advertisements, so treat 1.38x as an unexplained positive, not as a gain).
+The scan rate does not drop when a link exists, and a later control run made that
+stronger: with a host-side scanner counting every ambient advertiser in the same
+window, the firmware/host ratio was **1.11 idle vs 1.16 during a write loop**
+(the 1.20 seen under a no-response flood is inside the same scatter). Earlier
+draft notes claimed a "5 Hz 60-byte PING stream" pushed `device_info_events` to
+63.5/s — **that measurement is withdrawn**, for two independent reasons: the
+script never reached 5 Hz (MTU is still 23, so a 60-byte payload is a 70-byte
+frame with a ~3.3 s median acknowledged write ⇒ about 0.29 writes/s on the wire),
+and `device_info_events` counts *every* `GAP_DEVICE_INFO_EVENT` in the room, so
+its absolute value shifts with ambient traffic (44–48/s in one session, 29–32/s
+in another; the intra-session spread alone is 1.07x). Compare it **only within
+one window**, against a host-side baseline.
+
 `init_done_events` stayed **0** for every window, so the fallback timer, not the
 device-init-done event, is what opens discovery on this library — see
 `moepcb_ble_peerscan.h`.
