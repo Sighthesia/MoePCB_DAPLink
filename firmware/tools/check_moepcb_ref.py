@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Verify that the numbers quoted by the moepcb-led-patterns skill still match the
+reference MoePCB library clone under docs/ref/MoePCB.
+
+Why this exists: docs/ref/MoePCB is a git clone that .gitignore excludes, so it is
+NOT versioned with the docs. The skill (SKILL.md + references/*.md) cites exact
+constants, line numbers and even the reference's own bugs -- including the autumn
+branch whose two map() ranges are swapped (MoePCB.cpp:278-281). A `git pull` in
+that clone, or a clone of a newer upstream revision, silently invalidates the docs.
+
+Skips (exit 0) when the clone is absent, so it is safe to wire into `make check`.
+
+Pinned revision is a6a9e368e63b959849814c9ebbb38b401077090e (2023-10-17, upstream
+main = the revision the skill documents).
+"""
+
+import os
+import re
+import subprocess
+import sys
+
+PINNED_REV = "a6a9e368e63b959849814c9ebbb38b401077090e"
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+REF = os.path.join(REPO, "docs", "ref", "MoePCB")
+
+LIB = "src/MoePCB.cpp"
+HDR = "src/MoePCB.h"
+EX = "examples"
+
+
+def ino(name):
+    return os.path.join(EX, name, name + ".ino")
+
+
+# (description, relative path, regex, expect_present, doc anchor)
+CHECKS = [
+    # --- library: brightness tables / counters ---
+    ("_brightnessTable = {10,25,65,175}", HDR, r"_brightnessTable\[4\] = \{10, 25, 65, 175\}", True, "style-catalog §共享计数器"),
+    ("_twinkleTable = {40,65,155,255}", HDR, r"_twinkleTable\[4\] = \{40, 65, 155, 255\}", True, "cirno-porting #5 表"),
+    ("gaming_brightnessTable 档值 25/65/175/250", LIB, r"gaming_brightnessTable\[4\] = \{\s*25,\s*65,\s*175,\s*250", True, "style-catalog §F"),
+    ("icy_brightnessTable 起手 3,10,20", LIB, r"icy_brightnessTable\[4\] = \{3, 10, 20", True, "style-catalog §C"),
+    ("star_brightnessTable 全 0", LIB, r"star_brightnessTable\[4\] = \{0, 0, 0,\s*0\}", True, "style-catalog §G"),
+    ("general_cnt += 1", LIB, r"general_cnt \+= 1;", True, "orchestration 时序表"),
+    ("rainbow_cnt += 1.2", LIB, r"rainbow_cnt \+= 1\.2", True, "orchestration 时序表"),
+    ("gaming_cnt += 6", LIB, r"gaming_cnt \+= 6;", True, "orchestration 时序表"),
+    ("_brightness 每帧从公开 brightness 取(默认 1)", LIB, r"_brightness = constrain\(brightness, 0, 3\);", True, "cirno-porting #5 ⚠️"),
+    ("brightness 初值 = 1", HDR, r"uint8_t brightness = 1;", True, "cirno-porting #5 ⚠️"),
+    ("_brightness 成员无初值", HDR, r"uint8_t _brightness;", True, "cirno-porting #5 ⚠️"),
+    ("背灯单色 LED0 = 13", HDR, r"#define LED0 13", True, "orchestration 背灯"),
+    ("IR 命令码 RIBBON_L=5 / RIBBON_R=6", HDR, r"#define RIBBON_R 6", True, "cirno-porting bug #5"),
+    ("板 ID PATCHU/MARISA/YUKARI = 0005/0006/0007", HDR, r"#define YUKARI 0007", True, "orchestration 结构三"),
+
+    # --- library: styles ---
+    ("breath 峰值 = 128/3（最大 42）", LIB, r"V_raw\[led_id\] = \(general_cnt\) / 3;", True, "style-catalog §A"),
+    ("moonbreath H=60 / cyanbreath H=160", LIB, r"H\[led_id\] = 160;", True, "style-catalog §A"),
+    ("icy 子模式 A 命中 1/200", LIB, r"if \(random\(0, 200\) == 0\) \{", True, "orchestration 时序表"),
+    ("icy 子模式 B 命中 1/50", LIB, r"if \(random\(0, 50\) == 0\) \{", True, "orchestration 时序表"),
+    ("icy/twinklestar 命中色 5% 用 random(140,250)", LIB, r"H\[led_id\] = random\(140, 250\);", True, "style-catalog §C/§G"),
+    ("twinklestar 随机档 200/150/120/100", LIB, r"if \(_brightness == 1\) randomness = 150;", True, "style-catalog §G"),
+    ("marisa_twinkle 随机档 500/300/200/100", LIB, r"if \(_brightness == 0\) randomness = 500;", True, "style-catalog §G"),
+    ("marisa_twinkle 位置驱动 H=map(position,0,29,0,360)", LIB, r"H\[led_id\] = map\(position, 0, 29, 0, 360\);", True, "style-catalog §G"),
+    ("rainbow 自然闪烁 1/250（float 相减，无 uint8 截断）", LIB, r"if \(random\(0, 250\) == 0\) \{", True, "style-catalog §B"),
+    ("rainbow 子模式 B 量化 >>5<<5（32°）", LIB, r">> 5\) << 5|>> 5 << 5", True, "style-catalog §B"),
+    ("rainbow 子模式 D 用 midi_twinkleTable 65/155/255/255", LIB, r"midi_twinkleTable\[4\] = \{\s*65, 155, 255, 255\}", True, "style-catalog §B"),
+    ("gaming H=map(cnt_tmp,0,255,0,360)", LIB, r"H\[led_id\] = map\(cnt_tmp, 0, 255, 0, 360\);", True, "style-catalog §F"),
+    ("sword color_mode A 燃烧色 8..56", LIB, r"H\[led_id\] = map\(tmp, 0, 127, 8, 56\);", True, "style-catalog §E"),
+    ("sword color_mode B 空色 140..255", LIB, r"H\[led_id\] = map\(tmp, 0, 127, 140, 255\);", True, "style-catalog §E"),
+    ("sword 子模式 B 扫黑深度 9/18/60/130", LIB, r"map\(tmp, 0, 255, 0, 130\);", True, "style-catalog §E"),
+    ("masterspark 分支 == 0 用 H=10 满彩", LIB, r"H\[led_id\] = 10;", True, "style-catalog §H"),
+    ("masterspark 分支 default V=80", LIB, r"V\[led_id\] = 80;", True, "style-catalog §H"),
+    ("masterspark 自身衰减 S+=50 / V_raw-=8", LIB, r"if \(S\[led_id\] < \(255 - 50\)\)\s*\n\s*S\[led_id\] \+= 50;", True, "style-catalog §H"),
+    ("masterspark V_raw 高于目标时 -8（确认 > 条件）", LIB, r"if \(V_raw\[led_id\] > V\[led_id\]\)\s*\n\s*V_raw\[led_id\] -= 8\.0;", True, "style-catalog §H"),
+    ("masterspark_charge V_raw<80 时 +4", LIB, r"if \(V_raw\[led_id\] < 80\) V_raw\[led_id\] \+= 4\.0;", True, "style-catalog §H"),
+    ("hakkero 强制 V=255 H=random(0,360)", LIB, r"H\[led_id\] = random\(00, 360\);|H\[led_id\] = random\(0, 360\);", True, "style-catalog §H"),
+    ("lvmeter H=map(pos,0,255,180,-10)", LIB, r"map\(atach_position, 0, 255, 180,\s*-10\)", True, "style-catalog §I"),
+    ("lvmeter_input constrain 到 0..300（故可喂 280）", LIB, r"_LevelMeter = constrain\(input_level, 0, 300\);", True, "style-catalog §I"),
+    ("peak-hold 用 _LevelPeak/25 分桶", LIB, r"\(_LevelPeak / 25\) == \(atach_position / 25\)", True, "style-catalog §I"),
+    ("acknowledge 顺序：亮背灯 -> 清屏 -> delay(60) -> 灭背灯", LIB,
+     r"digitalWrite\(LED0, LOW\);\s*(?://[^\n]*\n\s*)*if \(_timer_enable\) TIMSK4 = \(0 << OCIE4A\);"
+     r"[\s\S]*?delay\(60\);\s*(?://[^\n]*\n\s*)*if \(_timer_enable\) TIMSK4 = \(1 << OCIE4A\);"
+     r"\s*(?://[^\n]*\n\s*)*digitalWrite\(LED0, HIGH\);",
+     True, "SKILL.md 全局层 #4"),
+    ("acknowledge 定时器分支清/恢复 TIMSK4", LIB, r"if \(_timer_enable\) TIMSK4 = \(0 << OCIE4A\);", True, "orchestration 铁律"),
+
+    # --- library: mood layer ---
+    ("angry 上升 +5 再保底 +1（= +6/帧）", LIB, r"if \(\(FuryGauge \+ 6\) < 255\) FuryGauge = FuryGauge \+ 5;", True, "style-catalog 全局 morph"),
+    ("angry 下降 -12 再保底 -1（= -13/帧）", LIB, r"if \(0 < \(FuryGauge - 12\)\) FuryGauge = FuryGauge - 12;", True, "style-catalog 全局 morph"),
+    ("pulsation 在 Fury>250 时 +8、>160 归零", LIB, r"if \(160 < pulsation\) pulsation = 0;", True, "style-catalog 全局 morph"),
+    ("morph 目标：angry/drunk -7、cold 190、heat 0", LIB, r"H\[i\] = morph\(-7, H\[i\], FuryGauge\);", True, "SKILL.md 全局层 #1"),
+    ("morph 是 180° 镜像等价的最短弧", LIB, r"if \(\(180\.0 \+ target_color\) > H\) \{", True, "style-catalog 全局 morph"),
+
+    # --- official bugs the docs warn about ---
+    ("autumn 分支写反（if (127 < tmp) 配 map(tmp,0,127,...)）", LIB, r"if \(127 < tmp\)\s*\n\s*H\[led_id\] = map\(tmp, 0, 127, 240, 120\)", True, "style-catalog §D ⚠️"),
+    ("sword 的同款写法是正着的", LIB, r"if \(tmp < 127\) \{\s*\n\s*H\[led_id\] = map\(tmp, 0, 127, 8, 56\)", True, "style-catalog §E"),
+    ("random(210,330) 赋给 uint8 的饱和度 bug", LIB, r"S\[led_id\] = random\(210, 330\);", True, "cirno-porting bug #4"),
+    ("耗时表在 IRsend/BME 与 TIMER4 冲突的注释处", LIB, r"IRsend|BME", True, "orchestration 帧率对齐"),
+    ("masterspark 两参重载 = hakkero false", LIB, r"masterspark\(led_id, phase_shift, false\);", True, "cirno-porting bug 段"),
+
+    # --- examples ---
+    ("0001~0004 Basic 定义 MoePCB_Task 但从不调用", ino("KNMK-0001A_Fraduino_Basic"), r"^\s*MoePCB_Task\(\);\s*//", False, "orchestration 帧率对齐"),
+    ("0005/0006/0007 在 loop 里调用 MoePCB_Task", ino("KNMK-0005A_Pachoulino_Basic"), r"^\s*MoePCB_Task\(\);\s*//", True, "orchestration 帧率对齐"),
+    ("0006 也调用（对照）", ino("KNMK-0006A_Mariduino_Basic"), r"^\s*MoePCB_Task\(\);\s*//", True, "orchestration 帧率对齐"),
+    ("0007 也调用（对照）", ino("KNMK-0007A_Yukarino_Basic"), r"^\s*MoePCB_Task\(\);\s*//", True, "orchestration 帧率对齐"),
+    ("所有示例都用 begin()（定时器关）而非 begin(true)", ino("KNMK-0005A_Pachoulino_Basic"), r"\.begin\(true\)", False, "orchestration 骨架"),
+    ("0001~0004 触摸采样 20 次", ino("KNMK-0001A_Fraduino_Basic"), r"ADCTouch\.read\(KAMI,20\)", True, "orchestration 触摸范式"),
+    ("0005/0006/0007 触摸采样 10 次", ino("KNMK-0006A_Mariduino_Basic"), r"ADCTouch\.read\(KAMI, 10\)", True, "orchestration 触摸范式"),
+    ("0005 case0/case1 不对称：case0 才有三段式", ino("KNMK-0005A_Pachoulino_Basic"), r"case 1:\s*\n\s*pattern2\(\);", True, "style-catalog §H 差异表"),
+    ("0006 case0 与 case1 都有三段式", ino("KNMK-0006A_Mariduino_Basic"), r"case 1:\s*\n\s*// マスパ状態ではない", True, "style-catalog §H 差异表"),
+    ("0006 星触点蓄力上限 35、到 30 广播", ino("KNMK-0006A_Mariduino_Basic"), r"if \(maspa_gauge < 35\) maspa_gauge \+= 1;", True, "style-catalog §H 差异表"),
+    ("0006 hakkero 真的传了 true", ino("KNMK-0006A_Mariduino_Basic"), r"masterspark\(LED7, 1, true\)", True, "style-catalog §H"),
+    ("0005 的 LED11 注释要超亮却只给两参", ino("KNMK-0005A_Pachoulino_Basic"), r"masterspark\(LED11, 1\);  // このLEDだけ超輝度にする", True, "style-catalog §H"),
+    ("0005 的 STONE 读了但从未使用", ino("KNMK-0005A_Pachoulino_Basic"), r"50 < stone_sense", False, "orchestration 7 板表注"),
+    ("0005 marisa_detectflag 收到 MARISA 的 general_cnt 才同步", ino("KNMK-0005A_Pachoulino_Basic"), r"Pachu\.Set_general_cnt\(data\);", True, "orchestration 结构三"),
+    ("0005 相位扇是 7 颗 × 50°（最大 300°）", ino("KNMK-0005A_Pachoulino_Basic"), r"Pachu\.rainbow\(LED10, 50 \* 6, C\);", True, "orchestration 相位步长表"),
+    ("0006 主波从 position 0 起、LED7 有个 3", ino("KNMK-0006A_Mariduino_Basic"), r"marisa_twinkle\(LED7, 3\)", True, "style-catalog §G"),
+    ("0003/0004 gaming 时禁用第二触点", ino("KNMK-0003A_Hinaduino_Basic"), r"if\(PATTERN_MODE!=2\)\{//ゲーミング時はリボン検出しない", True, "orchestration 铁律"),
+    ("0004 case2 前 6 颗用 10° 步长（注释却写 20 度）", ino("KNMK-0004A_Tensuino_Basic"), r"Tenshi\.gaming\(LED3,10\)", True, "style-catalog §F"),
+    ("0004 剑 10 颗用 50 + 10*i", ino("KNMK-0004A_Tensuino_Basic"), r"Tenshi\.gaming\(i\+6,50\+10\*i\)", True, "style-catalog §F"),
+    ("0007 没有 SUB_PATTERN_MODE", ino("KNMK-0007A_Yukarino_Basic"), r"SUB_PATTERN_MODE", False, "orchestration 铁律"),
+    ("0007 缎带宏名与库的 IR 命令码撞车", ino("KNMK-0007A_Yukarino_Basic"), r"#define RIBBON_R A3", True, "cirno-porting bug #5"),
+    ("0007 musou 状态机死变量（只有衰减，无赋值）", ino("KNMK-0007A_Yukarino_Basic"), r"musou_(gauge|detectflag) = (?!0;)\S", False, "cirno-porting bug #7"),
+    ("0007 musou_gauge 确实只有衰减", ino("KNMK-0007A_Yukarino_Basic"), r"if \(0 < musou_gauge\) musou_gauge -= 1;", True, "cirno-porting bug #7"),
+    ("0007 待机分支 = breath(LED1) + mute(LED2)", ino("KNMK-0007A_Yukarino_Basic"), r"Yukari\.breath\(LED1\);\s*\n\s*Yukari\.mute\(LED2\);", True, "style-catalog §A"),
+    ("0002 icy 不传相位（全同色）", ino("KNMK-0002A_Cirduino_Basic"), r"Cirno\.icy\(", True, "orchestration 7 板表"),
+    ("0006 pattern2 是 7 颗 × 40°（覆盖 240°）", ino("KNMK-0006A_Mariduino_Basic"), r"Marisa\.rainbow\(LED10, 240, A\);", True, "orchestration 相位步长表"),
+    ("0007 伞是 6 颗 × 10°（覆盖 50°）", ino("KNMK-0007A_Yukarino_Basic"), r"Yukari\.rainbow\(LED11, 10 \* 5, A\);", True, "orchestration 相位步长表"),
+    ("0003 autumn sub0 用 200*k（mod 256 回绕）", ino("KNMK-0003A_Hinaduino_Basic"), r"Hina\.autumn\(LED6, 200\*8\);", True, "orchestration 相位步长表"),
+    ("0003 autumn sub1 用 20*k（覆盖 160°）", ino("KNMK-0003A_Hinaduino_Basic"), r"Hina\.autumn\(LED6,\s+20\*8\);", True, "orchestration 相位步长表"),
+    ("0003 case1 sub0 用 30*k（覆盖 240°）", ino("KNMK-0003A_Hinaduino_Basic"), r"Hina\.rainbow\(LED7, 30\s*,A\);", True, "orchestration 相位步长表"),
+    ("0004 sword 用 28*i（10 颗，覆盖 280°）", ino("KNMK-0004A_Tensuino_Basic"), r"Tenshi\.sword\(i\+6,28\*i,A,A\);", True, "orchestration 相位步长表"),
+    ("0003 case1 sub1 的 300*k 倍数技巧（官方 bug #1）", ino("KNMK-0003A_Hinaduino_Basic"), r"Hina\.rainbow\(LED[0-9]+, 300\*", True, "cirno-porting bug #1"),
+]
+
+# Line-number citations in the docs: (doc anchor, path, 1-based line, expected regex)
+LINE_CHECKS = [
+    ("style-catalog §D 引 autumn 分支行号", LIB, 278, r"if \(127 < tmp\)"),
+    ("cirno-porting #5 引 _brightness 赋值行号", LIB, 685, r"_brightness = constrain\(brightness, 0, 3\);"),
+    ("cirno-porting #5 引 brightness 初值行号", HDR, 95, r"uint8_t brightness = 1;"),
+    ("cirno-porting #5 引 _brightness 成员行号", HDR, 121, r"uint8_t _brightness;"),
+    ("orchestration 帧率对齐引 TIMER4 注释行号", LIB, 46, r"IRsend|BME"),
+    ("style-catalog §A 引 0007 背灯分支行号", ino("KNMK-0007A_Yukarino_Basic"), 466, r"Yukari\.cyanbreath\(LED1\);"),
+]
+
+
+def read(rel):
+    with open(os.path.join(REF, rel), "r", encoding="utf-8", errors="replace") as fh:
+        return fh.read()
+
+
+def rev():
+    try:
+        out = subprocess.run(
+            ["git", "-C", REF, "rev-parse", "HEAD"],
+            capture_output=True, text=True, check=True,
+        )
+        return out.stdout.strip()
+    except Exception:
+        return None
+
+
+def main():
+    if not os.path.isdir(REF):
+        print("check-moepcb-ref: [skip] %s not present (gitignored clone)" % REF)
+        return 0
+
+    head = rev()
+    failures = []
+    if head != PINNED_REV:
+        failures.append(
+            "revision mismatch: docs/ref/MoePCB is %s, docs were written against %s\n"
+            "  -> re-verify the moepcb-led-patterns skill against the new revision "
+            "(numbers, line refs and the bug list), then update PINNED_REV here."
+            % (head or "<not a git checkout>", PINNED_REV)
+        )
+
+    for desc, rel, pattern, want, anchor in CHECKS:
+        try:
+            text = read(rel)
+        except FileNotFoundError:
+            failures.append("%s: missing file %s" % (desc, rel))
+            continue
+        hit = re.search(pattern, text, re.MULTILINE) is not None
+        if hit != want:
+            failures.append(
+                "%s: %s in %s (skill: %s)"
+                % (desc, "not found" if want else "unexpectedly present", rel, anchor)
+            )
+
+    for desc, rel, line_no, pattern in LINE_CHECKS:
+        text = read(rel)
+        lines = text.splitlines()
+        if line_no > len(lines) or re.search(pattern, lines[line_no - 1]) is None:
+            failures.append(
+                "%s: %s:%d no longer matches /%s/ (line refs in the skill are stale)"
+                % (desc, rel, line_no, pattern)
+            )
+
+    if failures:
+        print("check-moepcb-ref: FAIL (%d)" % len(failures))
+        for f in failures:
+            print("  - " + f)
+        return 1
+
+    print("check-moepcb-ref: OK (%d fact checks + %d line refs @ %s)"
+          % (len(CHECKS), len(LINE_CHECKS), PINNED_REV[:7]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

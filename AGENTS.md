@@ -42,7 +42,7 @@ CH32V208WBU6 调试器固件。通过 USB HID 提供 ARM CMSIS-DAP/SWD 探针功
 | [`docs/PROBES.md`](docs/PROBES.md) | 探针矩阵、动态序列号规则 |
 | [`docs/BENCH_LOG.md`](docs/BENCH_LOG.md) | 追加式实验日志 |
 | [`docs/ARCHIVE/`](docs/ARCHIVE/) | **已归档**的排障历史，不可作当前结论 |
-| [`firmware/tools/`](firmware/tools/) | `SWD_SELFTEST.md`（SWD 上电自检）、`TOUCH_SELFTEST.md`（触摸阈值/背光极性）、`CROSSCHECK.md`（换探针对照）、`H1_PINMAP.md`（H1 针脚实测） |
+| [`firmware/tools/`](firmware/tools/) | `SWD_SELFTEST.md`（SWD 上电自检）、`TOUCH_SELFTEST.md`（触摸阈值/背光极性）、`CROSSCHECK.md`（换探针对照）、`H1_PINMAP.md`（H1 针脚实测）；`check_moepcb_ref.py`（校验灯效技能引用的参考库数值/行号，`docs/ref/MoePCB` 缺失时跳过） |
 
 ---
 
@@ -58,7 +58,7 @@ TC=/home/Sighthesia/.platformio/packages/toolchain-riscv32-esp/bin/riscv32-esp-e
 make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=$TC <target>
 ```
 
-常用 target：`usb-dap-native-runtime`（**主运行镜像** = CMSIS-DAP/SWD + WS2812 灯效）、`check`（静态检查）、
+常用 target：`usb-dap-native-runtime`（**主运行镜像** = CMSIS-DAP/SWD + WS2812 灯效）、`check`（静态检查 + 灯效文档对参考库的漂移闸门）、
 `daplink` / `usb-dap-native` / `usb-hid-probe`（其他诊断镜像）、
 `usb-dap-native-runtime-vcp`（**主运行镜像 + CDC-ACM 虚拟串口**，桥 USART1，见「虚拟串口」节），
 `swd-selftest` / `swd-selftest-reimu`（SWD 上电自检，PB13/PB15 与 PA5/PA7 两版）、

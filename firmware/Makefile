@@ -252,6 +252,13 @@ check-ble-irq:
 	$(IRQ_MRET_CHECK) $(BLE_IRQ_IMAGES)
 	$(IRQ_MRET_CHECK) $(RTCALARM_IRQ_ALLOW) $(BLE_IRQ_VENDOR_HAL_IMAGES)
 
+# docs/ref/MoePCB is a gitignored clone, so the numbers the moepcb-led-patterns
+# skill quotes from it (including the reference's own bugs) can silently drift.
+# Skips when the clone is absent.
+.PHONY: check-moepcb-ref
+check-moepcb-ref:
+	python3 tools/check_moepcb_ref.py
+
 clean:
 	rm -f $(BUILD)/cirno_gpio_test.* $(BUILD)/cirno_h1_pinmap.* $(BUILD)/cirno_dap.* $(BUILD)/cirno_usb_hid_probe.* $(BUILD)/cirno_usb_dap_isolation.* $(BUILD)/cirno_usb_dap_native.* $(BUILD)/cirno_usb_dap_native_runtime*.* $(BUILD)/cirno_usb_dap_debug_*.* $(BUILD)/cirno_swd_selftest*.* $(MOEPCB_LINK_HOST_TEST) $(MOEPCB_BLE_PROFILE_HOST_TEST) $(MOEPCB_BLE_CENTRAL_HOST_TEST) $(MOEPCB_WIRELESS_LINK_HOST_TEST)
 check-sdk:
@@ -1097,6 +1104,7 @@ $(PINMAP_TARGET).bin: $(PINMAP_TARGET).elf
 # share, so a check that only ever sees one variant proves nothing about the
 # other.
 check: check-sdk
+	python3 tools/check_moepcb_ref.py
 	$(CC) $(CPPFLAGS) $(CFLAGS) -fsyntax-only $(SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -fsyntax-only $(DAP_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -fsyntax-only $(USB_HID_PROBE_SOURCES)
