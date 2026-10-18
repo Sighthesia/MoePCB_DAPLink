@@ -11,6 +11,20 @@ CROSS_COMPILE ?= riscv-none-embed-
 CC := $(CROSS_COMPILE)gcc
 OBJCOPY := $(CROSS_COMPILE)objcopy
 SIZE := $(CROSS_COMPILE)size
+# Every handler installed in the vector table must be able to leave the trap
+# with `mret`. This toolchain silently ignores WCH's
+# `interrupt("WCH-Interrupt-fast")` attribute, which is how the baseband bridge
+# shipped as a bare tail call into BB_IRQLibHandler and killed the board on the
+# first radio interrupt. Run by every BLE image rule and by `check-ble-irq`.
+IRQ_MRET_CHECK := python3 tools/check_irq_mret.py \
+                  --objdump $(CROSS_COMPILE)objdump --readelf $(CROSS_COMPILE)readelf
+# Vendor HAL/RTC.c defines RTCAlarm_IRQHandler in the same attribute-ignored
+# shape. No image in this repo can enter it: the only code that enables
+# RTCAlarm_IRQn is SLEEP_Init() in vendor HAL/SLEEP.c, nothing here calls it,
+# and its code is therefore garbage-collected out of the image (verify with
+# `nm <image>.elf | grep -i sleep`). Allowed explicitly, for the two images
+# that compile the vendor HAL, so the exception shows up in every build log.
+RTCALARM_IRQ_ALLOW := --allow RTCAlarm_IRQHandler
 SRC := $(SDK_DIR)/EVT/EXAM/SRC
 DEBUG := $(SDK_DIR)/EVT/EXAM/SRC/Debug
 EXAMPLE := $(SDK_DIR)/EVT/EXAM/GPIO/GPIO_Toggle/User
@@ -114,7 +128,7 @@ DAP_SOURCES := $(DAP_DIR)/daplink_main.c \
                $(SRC)/Peripheral/src/ch32v20x_misc.c
 DAP_LDFLAGS := -march=rv32imac -mabi=ilp32 -nostartfiles -TLink.ld -Wl,--gc-sections --specs=nano.specs --specs=nosys.specs
 
-.PHONY: all check check-sdk check-ble-sdk clean daplink usb-hid-probe usb-hsi-probe usb-dap-isolation usb-dap-native usb-dap-native-runtime usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c usb-dap-debug-d usb-dap-debug-e usb-dap-debug-f usb-dap-debug-g usb-dap-debug-h usb-dap-debug-i usb-dap-debug-j usb-dap-debug-k usb-dap-debug-l usb-dap-debug-n swd-selftest swd-selftest-reimu test-moepcb-link test-moepcb-ble-profile ble-link-selftest usb-dap-native-runtime-ble-peripheral usb-dap-native-runtime-ble-central ble-peripheral-pa-test ble-pa-gpio-test wch-broadcaster-at2401c moepcb-broadcaster-at2401c
+.PHONY: all check check-sdk check-ble-sdk check-ble-link check-ble-irq clean daplink usb-hid-probe usb-hsi-probe usb-dap-isolation usb-dap-native usb-dap-native-runtime usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c usb-dap-debug-d usb-dap-debug-e usb-dap-debug-f usb-dap-debug-g usb-dap-debug-h usb-dap-debug-i usb-dap-debug-j usb-dap-debug-k usb-dap-debug-l usb-dap-debug-n swd-selftest swd-selftest-reimu test-moepcb-link test-moepcb-ble-profile ble-link-selftest usb-dap-native-runtime-ble-peripheral usb-dap-native-runtime-ble-central ble-peripheral-pa-test ble-pa-gpio-test wch-broadcaster-at2401c moepcb-broadcaster-at2401c
 all: $(TARGET).hex $(TARGET).bin
 
 daplink: $(DAP_TARGET).hex $(DAP_TARGET).bin
@@ -220,6 +234,23 @@ check-ble-link:
 		exit 1; \
 	fi
 	@echo "check-ble-link: no forbidden BLE-callback calls"
+
+# Vector-table trap-exit gate over the built BLE images. Each BLE *.elf rule
+# runs the same check on the image it just linked; this target is for checking
+# a tree that is already built. Build the images first.
+# Recursive assignment on purpose: several of these target names are defined
+# further down this file and some carry the SWDPINS variant.
+BLE_IRQ_IMAGES = $(BLE_LINK_SELFTEST_TARGET).elf $(BLE_RUNTIME_BLE_PERIPHERAL_TARGET).elf \
+                 $(BLE_PA_TEST_TARGET).elf $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf
+# These two compile the vendor HAL, so they carry its unreachable
+# RTCAlarm_IRQHandler; see RTCALARM_IRQ_ALLOW.
+BLE_IRQ_VENDOR_HAL_IMAGES = $(MOEPCB_BROADCASTER_TARGET).elf $(WCH_BROADCASTER_PA_TARGET).elf
+
+.PHONY: check-ble-irq
+check-ble-irq:
+	@for f in $(BLE_IRQ_IMAGES) $(BLE_IRQ_VENDOR_HAL_IMAGES); do test -f $$f || { echo "check-ble-irq: $$f is not built" >&2; exit 1; }; done
+	$(IRQ_MRET_CHECK) $(BLE_IRQ_IMAGES)
+	$(IRQ_MRET_CHECK) $(RTCALARM_IRQ_ALLOW) $(BLE_IRQ_VENDOR_HAL_IMAGES)
 
 clean:
 	rm -f $(BUILD)/cirno_gpio_test.* $(BUILD)/cirno_h1_pinmap.* $(BUILD)/cirno_dap.* $(BUILD)/cirno_usb_hid_probe.* $(BUILD)/cirno_usb_dap_isolation.* $(BUILD)/cirno_usb_dap_native.* $(BUILD)/cirno_usb_dap_native_runtime*.* $(BUILD)/cirno_usb_dap_debug_*.* $(BUILD)/cirno_swd_selftest*.* $(MOEPCB_LINK_HOST_TEST) $(MOEPCB_BLE_PROFILE_HOST_TEST) $(MOEPCB_BLE_CENTRAL_HOST_TEST) $(MOEPCB_WIRELESS_LINK_HOST_TEST)
@@ -496,6 +527,7 @@ $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf: $(filter-out $(DAP_DIR)/dap_util.c,$(U
 		echo "FAIL: USB+VCP+BLE runtime BB_IRQHandler is missing or weak" >&2; \
 		exit 1; \
 	fi
+	$(IRQ_MRET_CHECK) $@
 	$(SIZE) $@
 
 $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf
@@ -618,6 +650,7 @@ $(MOEPCB_BROADCASTER_TARGET).elf: $(MOEPCB_BROADCASTER_SOURCES) \
 		echo "FAIL: MoEPCB broadcaster BB_IRQHandler is missing or weak" >&2; \
 		exit 1; \
 	fi
+	$(IRQ_MRET_CHECK) $(RTCALARM_IRQ_ALLOW) $@
 	$(SIZE) $@
 
 $(MOEPCB_BROADCASTER_TARGET).hex: $(MOEPCB_BROADCASTER_TARGET).elf
@@ -640,6 +673,7 @@ $(WCH_BROADCASTER_PA_TARGET).elf: $(WCH_BROADCASTER_PA_SOURCES) \
 		$(BLE_SCHEDULER_SOURCE) $(STARTUP) -nostdlib \
 		-T$(WCH_BROADCASTER_HAL_DIR)/Link.ld $(BLE_SDK_LDFLAGS) \
 		-Wl,--gc-sections,-Map=$(WCH_BROADCASTER_PA_TARGET).map -o $@
+	$(IRQ_MRET_CHECK) $(RTCALARM_IRQ_ALLOW) $@
 	$(SIZE) $@
 
 $(WCH_BROADCASTER_PA_TARGET).hex: $(WCH_BROADCASTER_PA_TARGET).elf
@@ -666,6 +700,7 @@ $(eval $(call BLE_BLOCKED_RUNTIME_TARGET,usb-dap-native-runtime-ble-central))
 # flags out of ordinary runtime/VCP rules.
 $(BLE_LINK_SELFTEST_TARGET).elf: $(BLE_SELFTEST_SOURCES) $(BLE_SCHEDULER_SOURCE) $(BLE_LINKER_SCRIPT) $(BLE_ADAPTER_HEADERS) Makefile | $(BUILD) check-ble-sdk
 	$(CC) $(CPPFLAGS) $(BLE_SDK_CPPFLAGS) $(CFLAGS) $(BLE_SELFTEST_SOURCES) $(BLE_SCHEDULER_SOURCE) $(STARTUP) -nostdlib -T$(BLE_LINKER_SCRIPT) $(BLE_SDK_LDFLAGS) $(BLE_SELFTEST_SYMBOL_FLAGS) -Wl,--gc-sections,-Map=$(BLE_LINK_SELFTEST_TARGET).map -o $@
+	$(IRQ_MRET_CHECK) $@
 	$(SIZE) $@
 
 $(BLE_LINK_SELFTEST_TARGET).hex: $(BLE_LINK_SELFTEST_TARGET).elf
@@ -682,6 +717,7 @@ $(BLE_RUNTIME_BLE_PERIPHERAL_TARGET).elf: $(BLE_RUNTIME_BLE_SOURCES) $(BLE_RUNTI
 		echo "FAIL: BLE BB_IRQHandler is missing or weak" >&2; \
 		exit 1; \
 	fi
+	$(IRQ_MRET_CHECK) $@
 	$(SIZE) $@
 
 # USB-free BLE bring-up image. It publishes the bring-up stage on PC0..PC3
@@ -696,6 +732,7 @@ $(BLE_PA_TEST_TARGET).elf: $(BLE_PA_TEST_SOURCES) $(BLE_PA_TEST_HARDWARE_SOURCES
 		echo "FAIL: BLE PA test BB_IRQHandler is missing or weak" >&2; \
 		exit 1; \
 	fi
+	$(IRQ_MRET_CHECK) $@
 	$(SIZE) $@
 
 $(BLE_PA_TEST_TARGET).hex: $(BLE_PA_TEST_TARGET).elf
@@ -714,8 +751,9 @@ BLE_PA_GPIO_TEST_SOURCES := $(DAP_DIR)/moepcb_ble_pa_gpio_test_main.c \
 WCH_BROADCASTER_PA_SOURCES := $(DAP_DIR)/wch_broadcaster_at2401c_main.c \
                               $(DAP_DIR)/moepcb_ble_freestanding.c \
                               $(DAP_DIR)/wch_broadcaster_freestanding.c \
+                              $(DAP_DIR)/moepcb_ble_irq.c \
                               $(WCH_BROADCASTER_DIR)/APP/broadcaster.c \
-                              $(WCH_BROADCASTER_DIR)/APP/ch32v20x_it.c \
+                              $(WCH_BROADCASTER_COMPAT_DIR)/ch32v20x_it.c \
                               $(WCH_BROADCASTER_DIR)/APP/system_ch32v20x.c \
                               $(WCH_BROADCASTER_DIR)/Profile/devinfoservice.c \
                               $(WCH_BROADCASTER_HAL_DIR)/MCU.c \
@@ -761,6 +799,7 @@ $(BLE_RUNTIME_BLE_CENTRAL_TARGET).elf: $(BLE_RUNTIME_BLE_SOURCES) $(BLE_RUNTIME_
 		echo "FAIL: BLE BB_IRQHandler is missing or weak" >&2; \
 		exit 1; \
 	fi
+	$(IRQ_MRET_CHECK) $@
 	$(SIZE) $@
 
 $(BLE_RUNTIME_BLE_PERIPHERAL_TARGET).hex: $(BLE_RUNTIME_BLE_PERIPHERAL_TARGET).elf
