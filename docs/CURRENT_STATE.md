@@ -286,6 +286,29 @@ WCH 的 `interrupt("WCH-Interrupt-fast")` 属性，于是 vendor/BLE 库的
 - 排查历史（阶段码 0x0F → NUS 长度 bug 的机制、libwchble.a 反汇编依据）见
   `a4f0ae0` 提交信息与 `BLE_DIAG.md` 的判读表。
 
+### 7.4 对端扫描（Peripheral + Central 共存）—— **镜像已建，未上机**
+
+交互灯效想知道「附近有没有另一块 MoEPCB」，需要一个镜像同时**广播/被连接**和
+**收对端广播**。目标 `usb-dap-native-runtime-observe`（VCP 镜像 + 扫描角色）。
+
+- Observer 角色**已上机否决**（2026-10-18，板子仍是该旧镜像）：`stage=0x13 START_FAIL` /
+  `detail=0x02 INVALIDPARAMETER`、0x16 `init_status=0x18 bleInvalidRange`，
+  **固件自报 `state=2 ADVERTISING` 而空口 0 条 `MoEPCB-`**（主机两轮扫描各 45 s、73/25 条广播无一匹配），
+  `ble_observe_accept.py` 6/6 FAIL。原因（`role.o` 逆向，已读码未单步）：
+  Peripheral/Broadcaster/Observer 共用一个 `gapRole_TaskID` 槽。
+  ⚠️ 旧镜像的三个状态字读出 `0` 是**假成功**（初值为 0），别当证据。
+- 改走 **Central** 角色（有自己的 `gapCentralTaskID`，可升为 master+slave
+  `profileRole=12`，`GAP_DeviceInit()` 有对应分支），与 vendor `CentPeri` 例程同构。
+- 顺序承重：`PeripheralInit → PeerScanRoleInit → PeripheralStartDevice → PeerScanStart`。
+  反序不会崩，但会「配好却从未初始化」，表现为永远扫不到东西。
+- 读数：`python3 firmware/tools/ble_diag_read.py --observe`（vendor 0x16，15 个 u32）；
+  状态字用哨兵 `0xFFFFFFFF` 表示「该步从未走到」，不会与 `SUCCESS(0)` 混淆。
+  **判据：看到 `FFFFFFFF` 才说明新镜像在跑；看到 `0` 还是旧镜像。**
+- 验收：`python3 firmware/tools/ble_observe_accept.py`（7 条判据）。
+- ⚠️ **Central 版未上机**：探针已恢复正常（`dap_probe.py --swd` 7/7、心跳在涨），
+  但 `wchisp info` 报 `No WCH ISP USB device found`，需按住 BOOT0 重新上电才能烧录。
+  不得据此声称共存成立。机制与构建数字见 [`docs/BENCH_LOG.md`](BENCH_LOG.md) 2026-10-18 末条。
+
 ---
 
 ## 8. 索引

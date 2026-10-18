@@ -126,6 +126,10 @@ os.close(fd)"
 
 - `init_status != 0`：栈不接受这个角色，`--observe` 会把返回码翻成名字
   （如 `0x18 bleInvalidRange`）。此时**不要**再解释 4..14，它们没意义。
+- **怎么确认板子跑的是新版**：新版三个状态字初值是 `FFFFFFFF`，旧版是 `0`。
+  若看到 `init_status` 非 0 而另外三个是 `0`，板子上是**旧的 Observer 镜像**
+  （那三个 0 是「从未执行」被记成成功），不是本文这一版；`--observe` 末尾会直接
+  打印这个判断（`peer_scan_notes()`），不用自己对字段。
 - `init_status=0` 但 `device_info_events` 停 0：先看 `queue_status`（没 task 就永远
   不会开扫）与 `disc_start_status`（非 0 = 开扫被拒）；两者都 0 才轮到「附近确实
   没有 BLE 设备」，用主机 `bleak` 扫一遍作对照。

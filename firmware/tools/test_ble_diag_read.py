@@ -110,6 +110,41 @@ class PeerScanDecodeTests(unittest.TestCase):
         self.assertIn("disc_start_status    not attempted", text)
         self.assertNotIn("device_start_status  SUCCESS", text)
 
+    def test_notes_flag_the_old_observer_image(self):
+        # The image that shipped before the sentinels initialised every status
+        # word to 0, so a rejected role plus three zeros is that build, not a
+        # successful start. On 2026-10-18 that exact reading came with the board
+        # absent from the air, so it must not be summarised as a pass.
+        words = sample_words()
+        words[0] = 0x18
+        for index in range(1, 4):
+            words[index] = 0
+
+        note = diag.peer_scan_notes(words)
+
+        self.assertIn("old Observer image", note)
+
+    def test_notes_flag_a_rejected_role_on_the_current_image(self):
+        words = sample_words()
+        words[0] = 0x18
+        for index in range(1, 4):
+            words[index] = diag.PEER_SCAN_NOT_ATTEMPTED
+
+        note = diag.peer_scan_notes(words)
+
+        self.assertIsNotNone(note)
+        self.assertIn("rejected", note)
+        self.assertNotIn("old Observer image", note)
+
+    def test_notes_stay_quiet_when_the_role_started(self):
+        # A healthy readout needs no interpretation; printing a note for it
+        # would train the reader to ignore notes.
+        words = sample_words()
+        for index in range(0, 4):
+            words[index] = 0
+
+        self.assertIsNone(diag.peer_scan_notes(words))
+
 
 class FieldLayoutDriftTests(unittest.TestCase):
     """The decoder's field list must match the firmware enum, in order."""

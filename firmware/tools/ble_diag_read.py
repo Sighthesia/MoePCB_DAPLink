@@ -380,6 +380,24 @@ def read_peer_scan(response):
     return None
 
 
+def peer_scan_notes(values):
+    """One-line interpretation of the 0x16 status words, or None.
+
+    Kept separate from describe_peer_scan() so the interpretation can be tested
+    without a board: the 2026-10-18 Observer image initialised its status words
+    to 0, so three steps that never ran read back as SUCCESS. The current build
+    starts them at PEER_SCAN_NOT_ATTEMPTED, which is the discriminator.
+    """
+    if values[0] != 0 and all(word == 0 for word in values[1:4]):
+        return ("status words read 0, so this board still carries the old "
+                "Observer image; the current build would report "
+                f"0x{PEER_SCAN_NOT_ATTEMPTED:08X} for steps it never reached")
+    if values[0] != 0:
+        return ("the scanning role was rejected by the stack; steps after it "
+                "are reported as never attempted")
+    return None
+
+
 def describe_peer_scan(values):
     """Render the 0x16 words. `values` is the 15-word list from read_peer_scan."""
     obs = dict(zip(PEER_SCAN_FIELDS, values))
@@ -515,9 +533,9 @@ def main():
                      f"({'timeout' if response is None else 'not an observe image'})")
         for line in describe_peer_scan(values):
             print(line)
-        if values[0] != 0:
-            print("note    the Central-role scan was not initialized: this build "
-                  "has no peer scan next to the Peripheral role")
+        note = peer_scan_notes(values)
+        if note is not None:
+            print(f"note    {note}")
         return
 
     if args.fault:

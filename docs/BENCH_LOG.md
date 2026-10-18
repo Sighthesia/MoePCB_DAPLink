@@ -724,6 +724,10 @@ SHA-256 `376c29086dc6c246cfce495199af7ad4963afdea99f7c2da3ae7d1f4fb712626`
 
 ## 2026-10-18 Observer 双角色共存镜像（静态/构建证据，**未上机**）
 
+> **已被取代。** 本节描述的 Observer 版镜像后来上了机，被库直接否决
+> （`init_status=0x18`），见下一节「Observer 上机否决 …」。下面的镜像大小与
+> SHA 只对应旧二进制，不代表现行 `usb-dap-native-runtime-observe`。
+
 目标：回答「同一镜像能否既做 Peripheral（广播 + NUS 连接）又做 Observer（收对端
 广播 + RSSI）」—— 交互灯效要用的能力，也是本仓库首次把 WCH 两个角色放进一个镜像。
 官方 EVT 没有 Peripheral+Observer 的例子，库是否接受属未测项。
@@ -769,3 +773,116 @@ SHA-256：
 不会真的装上假 `bleak`。漂移闸门已用临时改 `CMD_OBSERVER`/`TYPE_PONG` 确认会
 FAIL（2 处改动 → 2 条用例 FAIL）。**本轮仍无硬件结论**：这一节的全部数字都来自
 离线的假探针，上机要等 BOOT0 重插后按 Task 9 节跑 `ble_observe_accept.py`。
+
+## 2026-10-18 Observer 上机否决（0x18），改用 Central 角色重建镜像（新镜像**未上机**）
+
+上一节的 Observer 镜像终于上了机（BOOT0 重插、`wchisp flash`），结果是否决。
+2026-10-18 本轮复读（`ble_diag_read.py` / `--observe` / `--fault` / `--link`
+与 `ble_observe_accept.py`，板子仍是那张旧 Observer 镜像）：
+
+| 读数 | 值 | 解释 |
+|---|---|---|
+| 0x12 `stage` | **`0x13` START_FAIL** | `GAPRole_PeripheralStartDevice()` 失败 |
+| 0x12 `detail` | `0x02` INVALIDPARAMETER | 被拒的原始返回码 |
+| 0x12 `state` | `2` ADVERTISING | 固件**自报**在广播（与实际不符，见下） |
+| 0x16 `init_status` | **`0x18` bleInvalidRange** | `GAPRole_ObserverInit()` 直接被栈拒绝 |
+| 0x16 `device_start_status`/`queue`/`disc` | `0` | ⚠️ 见下：旧镜像里这三个 0 读作「成功」是**假的** |
+| 主机扫描（`moepcb_ble_console.py --backend bleak --scan` 与 `bluetoothctl` 两轮各 45 s） | 73 / 25 / 16 条广播，**0 条 `MoEPCB-`** | 板子**实际完全不在空中** |
+| `ble_observe_accept.py` | **6/6 判据 FAIL**（`scan_during_link` SKIP） | `role_started` / `peerscan_accepted` / `advertising` / `peerscan_rx` / `nus_link` / `link_counters` 全红，退出码 1 |
+| `--fault` | `kind=0 NONE`、`heartbeat 989823656`、`boots=1` | 没崩、没卡死，**只是角色起不来** |
+
+即「加第二角色」的代价不是「扫描不工作」，而是**把原本能工作的广播拖死**；
+而且 `state=2 ADVERTISING` 与空口不可见同时成立 —— 只看自报状态会得出相反结论。
+
+**旧镜像的三个 `0` 是假成功**（这正是本轮加哨兵的理由）：旧版把状态字初始化成 0，
+`ObserverInit` 被拒后 `ObserverStartDevice`/`set_event`/`StartDiscovery` 从未执行，
+读出来却是 `0 = SUCCESS`。新版在 `MoEPCB_BlePeerScanRoleInit()` 里先把它们写成
+`0xFFFFFFFF`，所以「没走到」不会再冒充成功。**当前板上这块就是旧镜像**（`0x16`
+读出的是 `0` 而不是 `FFFFFFFF`），因此上面这份记录属于 Observer 版，
+**不是**下文的 Central 版。
+
+机制（对 `vendor/ch32v20x/EVT/EXAM/BLE/LIB/libwchble.a` 二进制逆向，属**已读码、
+未单步验证**）：`role.o` 里只有一个 `gapRole_TaskID` 字节槽，Peripheral / Broadcaster /
+Observer 三者共用；`GAPRole_ObserverEnable()` 见到槽已被占用就返回 `bleInvalidRange`。
+`GAPRole_PeripheralEnable()` 后续再用已被污染的 profile 值走 `GAP_DeviceInit()`，
+于是拿 `INVALIDPARAMETER` 收场——两半失败是同一条链上的两个点，不是两个独立 bug。
+
+**改造：观察角色换成 Central 角色。** Central 有自己的槽 `gapCentralTaskID`，
+`GAPRole_RegisterCentralTaskID()` 在 `gapRole_TaskID` 已被占用时把镜像提升为
+master+slave（`gapRole_MasterAndSlave=1`、`gapRole_profileRole=12` =
+CENTRAL|PERIPHERAL），而 `GAP_DeviceInit()` 恰好有 role=12 分支同时建两个 device
+manager（`GAP_CentDevMgrInit`+`GAP_CentConnRegister`+`SM_InitiatorInit` 之后落回
+Peripheral 那套）。这正是 vendor `EVT/EXAM/BLE/CentPeri` 例程用的配对，属受支持的组合。
+
+顺序是承重的，跨两个调用点：
+
+    GAPRole_PeripheralInit()          ← 先占用 gapRole_TaskID
+    MoEPCB_BlePeerScanRoleInit()      ← CentralInit + RegisterCentralTaskID（看到槽被占 → 升为 12）
+    GAPRole_PeripheralStartDevice()   ← 把 profileRole 12 交给 GAP_DeviceInit()
+    MoEPCB_BlePeerScanStart()         ← 注册本模块 TMOS task，从事件里 CentralStartDevice
+
+反序会怎样：`RegisterCentralTaskID()` 发现槽空着就**跳过**升格，随后 Peripheral 把
+`profileRole` 覆写成 7，Central 配好却从未初始化（镜像不崩，但永远扫不到东西）。
+
+事件投递也分两条路（同样来自逆向）：扫描结果（`GAP_DEVICE_INFO_EVENT` 0x0D /
+`GAP_DEVICE_DISCOVERY_EVENT` 0x01）由 `GAPRole_CentralStartDiscovery()` 填
+`gapCentralRoleTaskId`，直投 `GAPRole_CentralProcessEvent()` 的通用分支再进本模块
+`eventCB`；而 `GAP_DEVICE_INIT_DONE_EVENT` 只有 `gBleHostPara+2` 一个投递 slot，
+已被 Peripheral 占，靠 `MasterAndSlave` 时 `GAPRole_PeripheralProcessEvent()` 转发到
+`gapCentralTaskID` 才到得了。所以 0x16 的 4..7 是**两条路径的计数**，不是一条。
+
+新镜像 `firmware/build/cirno_usb_dap_native_runtime_observe.bin`（`-Os`，
+`riscv32-esp-elf-gcc`）：
+
+| 项 | 值 |
+|---|---|
+| size | text **207112** / data **324** / bss **22344** |
+| bin | **207436** bytes |
+| SHA-256（可复现） | `e6625d9f29fd8afd1ce5368ad9bb7f2f881dd20b2aefb1f7ab78054126efa43f` |
+| Flash | 207436 / 262144（余 ~54 KB） |
+| RAM | 22668 / 49152（余 ~26 KB，另含 WCH 库约 7 KB heap） |
+| 相对 `runtime-vcp` | text +20972（186140 → 207112）、data+bss +84（22584 → 22668） |
+| `runtime-vcp` 本轮重编 | bin 186460，SHA `bbf7e3da821ef318cf85c75eb36fce8829b110f5625b0b63bea7012552488bec`（取代上一条的 `75150cf1…`，因 0x16 常量改名+解码表变动） |
+| 纯 `runtime` | bin 23188，SHA `547e7d7de5bb54a26b2697860b6d14acbd1fb0b648da0dcb41948d8eabe85de3`（未变） |
+| USB 描述符 | `check_cfg_desc.py` PASS，4 接口 / IAD 未变 |
+| 向量表 `mret` 闸门 | `check-ble-irq` PASS |
+| `check-ble-sdk` | PASS（契约里的 Observer 三符号换成 Central 三符号） |
+| `make check` | exit 0 |
+
+⚠️ **上面的 SHA 是把编译时间戳抹掉之后的**：`moepcb_fault_report.c` 把
+`__DATE__ " " __TIME__` 的 FNV-1a 打指纹写进镜像，所以同一份源码重编会得到不同的
+bin SHA。实测两次重编只差 2 字节（偏移 205349/205352，即 `19:04:08` → `19:05:01` 的
+分/秒位），抹掉 `Mmm DD YYYY HH:MM:SS` 这一整段后 SHA 一致 —— 可复现性判据用抹掉
+时间戳的那一个，校验身份用 `--fault` 里的指纹（见 `BLE_DIAG.md`）。
+`runtime`（无 BLE）镜像里没有这段字符串，所以它的 SHA 原样可复现。
+
+`--gc-sections` 拉进来的差异几乎全在 LL scan 相关函数与本模块：两边都为 59 个
+libwchble 对象，`central.o` / `gap_central.o` **原来就已经被链进来**（Peripheral
+镜像也带），所以这次涨的是 21 KB 而不是「再塞进一整套栈」。
+
+可读性改动：状态字初值不再是 0，而是哨兵 `MOEPCB_BLE_SCAN_NOT_ATTEMPTED`
+（`0xFFFFFFFF`，bStatus_t 只有一字节，撞不上），拿不到 TMOS task 记
+`MOEPCB_BLE_SCAN_NO_TMOS_TASK`（`0xFFFFFFF0`）。这样「没走到」不会被读成「成功」——
+本轮在旧镜像上看到的 `device_start_status=0` 就是假成功（见上一张表的注）。
+
+代码侧：`firmware/dap/moepcb_ble_peerscan.c/.h` 取代 `moepcb_ble_observer.c/.h`，
+`observe` 目标开 `-DMOEPCB_BLE_PEERSCAN`；`check-ble-link` 的禁调用清单指向新文件；
+`ble_diag_read.py --observe` 与 `ble_observe_accept.py` 判据名改为
+`peerscan_accepted` / `peerscan_rx`，并识别两个哨兵。
+`test_ble_diag_read.py` **16 例**（新增 3 例专测「旧镜像 0 值 vs 新镜像哨兵」的解释
+行，并已用临时把判据改成 `if False:` 确认它会 FAIL）、
+`test_ble_observe_accept.py` 42 例全过。
+
+⚠️ **Central 版仍无硬件结论。** 本轮读的板子跑的是**旧的 Observer 镜像**：
+0x16 的 `device_start_status`/`queue_status`/`disc_start_status` 全是 `0`
+（旧版初值），新版这里必然是 `FFFFFFFF`（未走到），这就是区分两版的现成判据。
+探针这轮也恢复了（`dap_probe.py --swd` 7/7 + SWD 自检 5 项全应答、`--fault`
+心跳持续增长），但**进不了 `4348:55e0`**：`wchisp info` 报
+`No WCH ISP USB device found`，需按住 BOOT0 重新上电才能烧。因此
+Central 版是否被库接受、能否在连着 NUS 时继续扫到对端、地址字节序如何，全部待测。
+烧录后先看这一条：`--observe` 里三个状态变成 `SUCCESS` 而不是 `0xFFFFFFFF`，
+就说明新镜像在跑。验收命令不变：
+
+    python3 firmware/tools/ble_observe_accept.py
+
+（本轮已在旧镜像上跑过一次：6/6 判据 FAIL、退出码 1，这份失败记录属于 Observer 版。）
