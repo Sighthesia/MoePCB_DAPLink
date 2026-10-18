@@ -751,3 +751,45 @@ void MoEPCB_WirelessLinkTestSimulateReconnect(void)
     g_pending_generation++;
     g_need_reset = 1U;
 }
+
+/*
+ * Diagnostic readout for the BLE link.  Indexes 0..11 are the fields of
+ * moepcb_link_stats_t in declaration order; 12..16 are transport counters.
+ * The CMSIS-DAP vendor command uses this so it does not need the struct
+ * layout (DAP_vendor.c is shared by images without the link module).
+ */
+uint32_t MoEPCB_WirelessLinkDiag(uint8_t index)
+{
+    moepcb_link_stats_t st;
+    uint32_t values[12];
+
+    if (index < 12U)
+    {
+        if (MoEPCB_WirelessLinkStats(&st) != 0U)
+        {
+            return 0U;
+        }
+        values[0] = st.rx_frames;
+        values[1] = st.rx_dropped;
+        values[2] = st.tx_frames;
+        values[3] = st.tx_dropped;
+        values[4] = st.tx_retries;
+        values[5] = st.tx_timeouts;
+        values[6] = st.responses;
+        values[7] = st.duplicates;
+        values[8] = st.unknown_types;
+        values[9] = st.parser_length_errors;
+        values[10] = st.parser_version_errors;
+        values[11] = st.parser_crc_errors;
+        return values[index];
+    }
+    switch (index)
+    {
+        case 12U: return MoEPCB_BleTransportRxDroppedCount();
+        case 13U: return MoEPCB_BleTransportTxDroppedCount();
+        case 14U: return MoEPCB_BleTransportTxErrorCount();
+        case 15U: return (uint32_t)MoEPCB_BleTransportConnected();
+        case 16U: return (uint32_t)MoEPCB_BleTransportPayloadLimit();
+        default:  return 0U;
+    }
+}

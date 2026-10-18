@@ -136,6 +136,10 @@ int MoEPCB_WirelessLinkSend(uint8_t type, uint8_t flags,
 /* Fill *out with a snapshot of the counters.  Returns 0, or 1 on NULL. */
 uint32_t MoEPCB_WirelessLinkStats(moepcb_link_stats_t *out);
 
+/* Diagnostic readout for the USB vendor command; see the implementation for
+ * the index map.  Returns 0 for unknown indexes. */
+uint32_t MoEPCB_WirelessLinkDiag(uint8_t index);
+
 /* Handler registration (NULL detaches).  Default command handler answers
  * PING with a PONG echo and declines everything else. */
 void MoEPCB_WirelessLinkSetCommandHandler(moepcb_link_command_handler_t h);

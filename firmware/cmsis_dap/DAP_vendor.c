@@ -53,6 +53,8 @@ extern uint8_t MoEPCB_BleWchDiagStage(void) __attribute__((weak));
 extern int32_t MoEPCB_BleWchDiagDetail(void) __attribute__((weak));
 extern uint32_t MoEPCB_BleWchDiagUpdates(void) __attribute__((weak));
 extern int32_t MoEPCB_BleWchState(void) __attribute__((weak)); /* moepcb_ble_state_t */
+/* 链路计数器由 wireless link 模块提供（moepcb_wireless_link.c）。 */
+extern uint32_t MoEPCB_WirelessLinkDiag(uint8_t index) __attribute__((weak));
 
 /* Crash/hang record (firmware/dap/moepcb_fault_report.c). Same weak-symbol
  * arrangement: images that do not carry the record module answer with a
@@ -174,6 +176,7 @@ file to the MDK-ARM project under the file group Configuration.
 #define BLE_DIAG_STAGE               0x12U   /* 读 BLE 启动阶段码（见 moepcb_ble_wch.h） */
 #define BLE_FAULT_RECORD             0x13U   /* 读崩溃/卡死记录（见 moepcb_fault_report.h） */
 #define BLE_FAULT_RECORD_CLEAR       0x14U   /* 清记录并重启回正常路径 */
+#define BLE_DIAG_LINK_STATS          0x15U   /* 读链路/传输计数器（见 moepcb_wireless_link.c） */
 
 static uint8_t touch_diag_available(void)
 {
@@ -579,6 +582,33 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
           ble_diag_snapshot(response);
           response += 12U;
           num += 12U;
+          break;
+
+        case BLE_DIAG_LINK_STATS:
+          /* 链路/传输计数器，用于判断「帧没到 parser」还是「响应没发出去」。
+           * 负载：magic 0x5B + 15 个 u32 LE（索引表见
+           * MoEPCB_WirelessLinkDiag()）。61 字节，仍在 64 字节包内。 */
+          num += 1U << 16;
+          if (MoEPCB_WirelessLinkDiag != 0)
+          {
+            uint8_t index;
+            response[0] = 0x5BU;
+            for (index = 0U; index < 15U; index++)
+            {
+              uint32_t value = MoEPCB_WirelessLinkDiag(index);
+              response[1U + index * 4U] = (uint8_t)(value & 0xFFU);
+              response[2U + index * 4U] = (uint8_t)((value >> 8) & 0xFFU);
+              response[3U + index * 4U] = (uint8_t)((value >> 16) & 0xFFU);
+              response[4U + index * 4U] = (uint8_t)((value >> 24) & 0xFFU);
+            }
+            response += 61U;
+            num += 61U;
+          }
+          else
+          {
+            *response++ = 0U;
+            num += 1U;
+          }
           break;
 
         case BLE_FAULT_RECORD:

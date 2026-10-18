@@ -321,6 +321,28 @@ def decode(response):
     return None
 
 
+LINK_COUNTERS = [
+    "rx_frames", "rx_dropped", "tx_frames", "tx_dropped", "tx_retries",
+    "tx_timeouts", "responses", "duplicates", "unknown_types",
+    "parser_length_errors", "parser_version_errors", "parser_crc_errors",
+    "transport_rx_dropped", "transport_tx_dropped", "transport_tx_errors",
+]
+
+
+def read_link(response):
+    """Decode the 0x15 payload: magic 0x5B + 15 uint32 LE."""
+    if response is None:
+        return None
+    search = min(4, max(0, len(response) - 61 + 1))
+    for offset in range(search):
+        if response[offset] != 0x5B:
+            continue
+        body = response[offset:offset + 61]
+        return [int.from_bytes(body[1 + i * 4:5 + i * 4], "little")
+                for i in range(15)]
+    return None
+
+
 def describe(decoded):
     stage, flags, state, detail, updates, offset = decoded
     lines = []
@@ -372,6 +394,9 @@ def main():
                              "BLE path (0x14)")
     parser.add_argument("--elf", help="image to symbolize the faulting PC "
                                       "against (default: the built VCP image)")
+    parser.add_argument("--link", action="store_true",
+                        help="read link/transport counters (0x15) after the "
+                             "current boot")
     args = parser.parse_args()
 
     path = args.device or find_hidraw()
@@ -385,6 +410,18 @@ def main():
                      "board is not running the merged image)")
         accepted = response[1] if len(response) > 1 else None
         print(f"fault clear: {'accepted, rebooting' if accepted else 'NOT supported'}")
+        return
+
+    if args.link:
+        response = read_report(path, args.timeout, command=0x15)
+        if args.raw and response is not None:
+            print(response.hex())
+        counters = read_link(response)
+        if counters is None:
+            sys.exit(f"{path}: no link counters "
+                     f"({'timeout' if response is None else 'not supported'})")
+        for name, value in zip(LINK_COUNTERS, counters):
+            print(f"{name:24s} {value}")
         return
 
     if args.fault:
