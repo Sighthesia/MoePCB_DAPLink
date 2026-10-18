@@ -28,10 +28,15 @@
 #define MOEPCB_BLE_SCAN_WHITE_LIST FALSE
 /* Only feeds the stack's own result list; the readout keeps the last event. */
 #define MOEPCB_BLE_SCAN_MAX_SCAN_RES 4U
-/* One-shot fallback: if the device-init-done event is not forwarded to this
- * task, discovery would never start and the readout could not tell "not
- * reached" from "reached and worked". Single shot, chosen to land after the
- * device init the Peripheral role already triggered. */
+/* One-shot fallback, measured to be the *live* path rather than a safety net:
+ * on hardware (2026-10-18) `init_done_events` stayed 0 for a whole session
+ * while `discovery_events` advanced at exactly 1.00/s, so the device-init-done
+ * event is never forwarded to this task and the scan below is what opens
+ * discovery in practice. Keep it before/independent of that event; removing it
+ * would silently stop scanning. Timeout is in TMOS ticks (625 us), so 500 is
+ * ~0.31 s - late enough for the Peripheral role's own device init.
+ * The value is only a starting point: discovery is re-armed from its own
+ * completion event, which is what keeps the scan running. */
 #define MOEPCB_BLE_SCAN_RETRY_MS 500U
 
 static tmosTaskID g_scan_task_id = INVALID_TASK_ID;

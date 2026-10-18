@@ -78,6 +78,18 @@
  *      So SYS_EVENT_MSG on this module's own task only ever carries stray
  *      messages; they are drained, never interpreted.
  *
+ * Measured on hardware 2026-10-18 (observe image, `ble_diag_read.py
+ * --observe`): `init_done_events` stayed 0 for a whole session while
+ * `discovery_events` advanced at exactly 1.00/s and `device_info_events` at
+ * ~45/s. So the device-init-done route above is *not* what starts the scan on
+ * this library: the one-shot fallback timer in moepcb_ble_peerscan.c is. The
+ * re-arm from GAP_DEVICE_DISCOVERY_EVENT then keeps it running.
+ *    Not distinguished by that measurement: whether init-done never left the
+ * Peripheral task, or was posted to this task as a plain message and dropped
+ * by the SYS_EVENT_MSG drain below. Either way the fallback is load-bearing,
+ * so do not delete it as "redundant" without re-reading `init_done_events`
+ * after the removal.
+ *
  * The module is compiled only by the observe target (-DMOEPCB_BLE_PEERSCAN,
  * see the Makefile). It owns its own TMOS task, does no blocking work, and
  * never touches the USB/WS2812/ADC paths: the WCH event callback is called
