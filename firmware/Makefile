@@ -229,7 +229,7 @@ $(MOEPCB_WIRELESS_LINK_HOST_TEST): $(DAP_DIR)/moepcb_link_protocol.c $(DAP_DIR)/
 # tripping the gate. Ordinary runtime/VCP rules never compile these files.
 .PHONY: check-ble-link
 check-ble-link:
-	@if rg -n --no-filename '(Delay_Ms|Delay_Us|WS2812_Show|USBFS_Endp_DataUp|DAP_ExecuteCommand|ADC_SoftwareStartConvCmd|ADC_GetConversionValue)[[:space:]]*\(' $(DAP_DIR)/moepcb_ble_wch.c $(DAP_DIR)/moepcb_ble_profile.c $(DAP_DIR)/moepcb_ble_transport.c $(DAP_DIR)/moepcb_ble_peer.c $(DAP_DIR)/moepcb_ble_central.c $(DAP_DIR)/moepcb_wireless_link.c; then \
+	@if rg -n --no-filename '(Delay_Ms|Delay_Us|WS2812_Show|USBFS_Endp_DataUp|DAP_ExecuteCommand|ADC_SoftwareStartConvCmd|ADC_GetConversionValue)[[:space:]]*\(' $(DAP_DIR)/moepcb_ble_wch.c $(DAP_DIR)/moepcb_ble_profile.c $(DAP_DIR)/moepcb_ble_transport.c $(DAP_DIR)/moepcb_ble_peer.c $(DAP_DIR)/moepcb_ble_central.c $(DAP_DIR)/moepcb_wireless_link.c $(DAP_DIR)/moepcb_ble_observer.c; then \
 		echo "FAIL: forbidden call in BLE-context sources (see matches above)"; \
 		exit 1; \
 	fi
@@ -241,7 +241,8 @@ check-ble-link:
 # Recursive assignment on purpose: several of these target names are defined
 # further down this file and some carry the SWDPINS variant.
 BLE_IRQ_IMAGES = $(BLE_LINK_SELFTEST_TARGET).elf $(BLE_RUNTIME_BLE_PERIPHERAL_TARGET).elf \
-                 $(BLE_PA_TEST_TARGET).elf $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf
+                 $(BLE_PA_TEST_TARGET).elf $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf \
+                 $(USB_DAP_NATIVE_RUNTIME_OBSERVE_TARGET).elf
 # These two compile the vendor HAL, so they carry its unreachable
 # RTCAlarm_IRQHandler; see RTCALARM_IRQ_ALLOW.
 BLE_IRQ_VENDOR_HAL_IMAGES = $(MOEPCB_BROADCASTER_TARGET).elf $(WCH_BROADCASTER_PA_TARGET).elf
@@ -541,6 +542,64 @@ $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).e
 	$(OBJCOPY) -O ihex $< $@
 
 $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
+# Observer (scan) co-existence image. Byte-for-byte the VCP/runtime image plus
+# the WCH Observer role (firmware/dap/moepcb_ble_observer.c), so one firmware
+# advertises and can hold a NUS link while it also receives peer
+# advertisements. This is the experiment for the interactive LED effect and the
+# regression baseline for "does a second role break the Peripheral?":
+# flash it, run the ordinary NUS acceptance against it, and read the Observer
+# counters back with `ble_diag_read.py --observe`.
+#   make usb-dap-native-runtime-observe
+#   wchisp flash build/cirno_usb_dap_native_runtime_observe.bin
+USB_DAP_NATIVE_RUNTIME_OBSERVE_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_observe
+
+.PHONY: usb-dap-native-runtime-observe
+usb-dap-native-runtime-observe: $(USB_DAP_NATIVE_RUNTIME_OBSERVE_TARGET).hex $(USB_DAP_NATIVE_RUNTIME_OBSERVE_TARGET).bin
+
+$(USB_DAP_NATIVE_RUNTIME_OBSERVE_TARGET).elf: $(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(BLE_ADAPTER_SOURCES) $(DAP_DIR)/moepcb_ble_irq.c \
+                                           $(DAP_DIR)/moepcb_fault_report.c \
+                                           $(DAP_DIR)/moepcb_ble_observer.c $(DAP_DIR)/moepcb_ble_observer.h \
+                                           $(SRC)/Peripheral/src/ch32v20x_flash.c \
+                                           $(SRC)/Peripheral/src/ch32v20x_rtc.c \
+                                           $(SRC)/Peripheral/src/ch32v20x_pwr.c \
+                                           $(SRC)/Peripheral/src/ch32v20x_bkp.c \
+                                           $(SRC)/Peripheral/src/ch32v20x_iwdg.c \
+                                           $(DEBUG)/debug.c $(STARTUP) \
+                                           $(USB_DAP_NATIVE_RUNTIME_HEADERS) $(DAP_DIR)/uart_dma.h \
+                                           $(DAP_DIR)/moepcb_fault_report.h \
+                                           $(BLE_SCHEDULER_SOURCE) $(BLE_LINKER_SCRIPT) Makefile | \
+                                           $(BUILD) check-ble-sdk
+	$(CC) $(CPPFLAGS) $(BLE_SDK_CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) \
+		-DREIMU_CDC_VCP -DMOEPCB_BLE_RUNTIME -DMOEPCB_BLE_ROLE=MOEPCB_BLE_ROLE_PERIPHERAL \
+		-DMOEPCB_BLE_EXTERNAL_PA -DMOEPCB_BLE_OBSERVER $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) \
+		$(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
+		$(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(BLE_ADAPTER_SOURCES) \
+		$(DAP_DIR)/moepcb_ble_irq.c \
+		$(DAP_DIR)/moepcb_ble_observer.c \
+		$(DAP_DIR)/moepcb_fault_report.c \
+		$(SRC)/Peripheral/src/ch32v20x_flash.c \
+		$(SRC)/Peripheral/src/ch32v20x_rtc.c \
+		$(SRC)/Peripheral/src/ch32v20x_pwr.c \
+		$(SRC)/Peripheral/src/ch32v20x_bkp.c \
+		$(SRC)/Peripheral/src/ch32v20x_iwdg.c $(DEBUG)/debug.c \
+		$(BLE_SCHEDULER_SOURCE) $(STARTUP) -nostdlib \
+		-T$(BLE_LINKER_SCRIPT) $(BLE_SDK_LDFLAGS) \
+		-Wl,--gc-sections,-Map=$(USB_DAP_NATIVE_RUNTIME_OBSERVE_TARGET).map -o $@
+	@if $(CROSS_COMPILE)nm -n $@ | awk '$$3 == "BB_IRQHandler" && $$2 ~ /^[Tt]$$/ { found = 1 } END { exit found ? 0 : 1 }'; then \
+		echo "PASS: USB+VCP+BLE+Observer BB_IRQHandler is a strong definition"; \
+	else \
+		echo "FAIL: USB+VCP+BLE+Observer BB_IRQHandler is missing or weak" >&2; \
+		exit 1; \
+	fi
+	$(IRQ_MRET_CHECK) $@
+	$(SIZE) $@
+
+$(USB_DAP_NATIVE_RUNTIME_OBSERVE_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_OBSERVE_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(USB_DAP_NATIVE_RUNTIME_OBSERVE_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_OBSERVE_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
 # BLE build boundary. These variables are read only by BLE targets; ordinary

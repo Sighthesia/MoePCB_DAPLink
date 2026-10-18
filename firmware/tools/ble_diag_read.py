@@ -343,6 +343,76 @@ def read_link(response):
     return None
 
 
+OBSERVER_FIELDS = [
+    "init_status", "device_start_status", "queue_status", "disc_start_status",
+    "init_done_events", "device_info_events", "discovery_events", "other_events",
+    "last_rssi", "last_addr_type", "last_addr_low", "last_addr_high",
+    "last_data_len", "last_data_low", "last_data_high",
+]
+
+# The four leading fields are bStatus_t values (0 == SUCCESS). The index order
+# must match enum { MOEPCB_BLE_OBS_* } in firmware/dap/moepcb_ble_observer.h.
+OBSERVER_STATUS_FIELDS = ("init_status", "device_start_status",
+                          "queue_status", "disc_start_status")
+
+OBSERVER_QUEUE_NO_TASK = 0xFFFFFFFF
+
+
+def read_observer(response):
+    """Decode the 0x16 payload: magic 0x5C + 15 uint32 LE."""
+    if response is None:
+        return None
+    search = min(4, max(0, len(response) - 61 + 1))
+    for offset in range(search):
+        if response[offset] != 0x5C:
+            continue
+        body = response[offset:offset + 61]
+        if len(body) < 61:
+            return None
+        return [int.from_bytes(body[1 + i * 4:5 + i * 4], "little")
+                for i in range(15)]
+    return None
+
+
+def describe_observer(values):
+    """Render the 0x16 words. `values` is the 15-word list from read_observer."""
+    obs = dict(zip(OBSERVER_FIELDS, values))
+    lines = []
+    for name in OBSERVER_STATUS_FIELDS:
+        value = obs[name]
+        if value == 0:
+            text = "SUCCESS"
+        elif name == "queue_status" and value == OBSERVER_QUEUE_NO_TASK:
+            text = "FAILED (no TMOS task)"
+        else:
+            text = f"0x{value:02X}"
+            name_of = STATUS.get(value & 0xFF)
+            if name_of:
+                text += f"  {name_of}"
+        lines.append(f"{name:20s} {text}")
+    for name in OBSERVER_FIELDS[4:8]:
+        lines.append(f"{name:20s} {obs[name]}")
+
+    rssi = obs["last_rssi"]
+    if rssi > 127:
+        rssi -= 256
+    addr = bytes([(obs["last_addr_low"] >> (8 * i)) & 0xFF for i in range(4)] +
+                 [(obs["last_addr_high"] >> (8 * i)) & 0xFF for i in range(2)])
+    data = bytes([(obs["last_data_low"] >> (8 * i)) & 0xFF for i in range(4)] +
+                 [(obs["last_data_high"] >> (8 * i)) & 0xFF for i in range(4)])
+    lines.append(f"{'last_rssi':20s} {rssi} dBm")
+    lines.append(f"{'last_addr_type':20s} {obs['last_addr_type']}")
+    # Printed exactly as the stack reported it (index 0 first).  A host scanner
+    # prints the same 48-bit address the other way round, so read this field as
+    # "bytes on air" until the experiment has confirmed the order against a
+    # known peer.  The advertisement bytes below are the on-air AD order.
+    lines.append(f"{'last_addr_bytes':20s} {addr.hex(' ')}"
+                 f"  (stack order; host scanners print the reverse)")
+    lines.append(f"{'last_adv_data':20s} {data[:obs['last_data_len']].hex(' ')}"
+                 f"  (len {obs['last_data_len']})")
+    return lines
+
+
 def describe(decoded):
     stage, flags, state, detail, updates, offset = decoded
     lines = []
@@ -397,6 +467,9 @@ def main():
     parser.add_argument("--link", action="store_true",
                         help="read link/transport counters (0x15) after the "
                              "current boot")
+    parser.add_argument("--observe", action="store_true",
+                        help="read the Observer-role telemetry (0x16) from the "
+                             "observe image (usb-dap-native-runtime-observe)")
     args = parser.parse_args()
 
     path = args.device or find_hidraw()
@@ -422,6 +495,21 @@ def main():
                      f"({'timeout' if response is None else 'not supported'})")
         for name, value in zip(LINK_COUNTERS, counters):
             print(f"{name:24s} {value}")
+        return
+
+    if args.observe:
+        response = read_report(path, args.timeout, command=0x16)
+        if args.raw and response is not None:
+            print(response.hex())
+        values = read_observer(response)
+        if values is None:
+            sys.exit(f"{path}: no observer telemetry "
+                     f"({'timeout' if response is None else 'not an observe image'})")
+        for line in describe_observer(values):
+            print(line)
+        if values[0] != 0:
+            print("note    Observer init was rejected: the stack did not accept "
+                  "a second role next to the Peripheral role")
         return
 
     if args.fault:

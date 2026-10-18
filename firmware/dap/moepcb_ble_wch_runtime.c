@@ -10,6 +10,9 @@
 #include "moepcb_ble_profile.h"
 #include "moepcb_ble_transport.h"
 #include "moepcb_ble_wch.h"
+#ifdef MOEPCB_BLE_OBSERVER
+#include "moepcb_ble_observer.h"
+#endif
 
 /* Crash-record hook (firmware/dap/moepcb_fault_report.h). Declared weak on
  * purpose: the USB-free diagnostic images compile this file without the
@@ -725,6 +728,13 @@ int MoEPCB_BleWchRuntimeInit(void)
             ble_diag_fail(MOEPCB_BLE_STAGE_EVENT_FAIL, (int32_t)status);
             return -1;
         }
+#ifdef MOEPCB_BLE_OBSERVER
+        /* Observe target only: add the scan-only Observer role on top of the
+         * Peripheral role, so this image advertises (and can hold a NUS link)
+         * while it also receives peer advertisements. Read the result with
+         * `ble_diag_read.py --observe`. */
+        (void)MoEPCB_BleObserverStart();
+#endif
         ble_diag_stage(MOEPCB_BLE_STAGE_QUEUED);
         return 0;
     }

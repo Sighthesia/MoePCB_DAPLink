@@ -4,6 +4,9 @@
 BLE_LibInit
 GAPRole_CentralInit
 GAPRole_CentralStartDevice
+GAPRole_ObserverInit
+GAPRole_ObserverStartDevice
+GAPRole_ObserverStartDiscovery
 GAPRole_PeripheralInit
 GAPRole_PeripheralStartDevice
 GAPRole_SetParameter
