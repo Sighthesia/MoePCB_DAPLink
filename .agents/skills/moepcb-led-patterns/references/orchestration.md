@@ -17,7 +17,8 @@
 ## 编排骨架（所有示例同构）
 
 ```cpp
-// 固定 20ms 节拍（TIMER4 @50Hz；本板为协作式主循环手动调用）
+// 固定 20ms 节拍（50Hz）。注意：官方 11 个示例没有一个真的开了 TIMER4，
+// 节拍靠 loop() 自己等（见本文件末「帧率对齐写法」）
 void MoePCB_Task() {
   switch (PATTERN_MODE) {          // 摸裙子 → 0/1/2 循环
     case 0: /* 样式组 A */ break;
@@ -32,10 +33,11 @@ void MoePCB_Task() {
 
 - **`update()` 每个节拍只能调一次**，且必须在所有 `xxx()` 样式调用之后。
 - `PATTERN_MODE` 由**触摸上升沿 flag** 循环切换（`flag==0` 才执行 + 置 1，松开清 0），不用消抖延时。
-- 有第二触点的板（0003/0004/0007）再加 `SUB_PATTERN_MODE`，
-  并在 `PATTERN_MODE == 2`（gaming）时**禁用**该触点。
+- 有第二触点的板再加 `SUB_PATTERN_MODE`，并在 `PATTERN_MODE == 2`（gaming）时**禁用**该触点：
+  0003/0004 用 `if (PATTERN_MODE != 2) { ... }` 把触点块整个包住（切模式时还把 `SUB_PATTERN_MODE` 归零）。
+  0007 **没有 `SUB_PATTERN_MODE`**：它的第二触点是左右缎带，任何时候都采样，只是 gaming 分支不画眼位（等效禁用）。
 - 确认反馈统一走 `acknowledge()`：亮背灯 → 全灭 60ms → 灭背灯。
-  定时器模式下要先临时关中断。
+  定时器模式下要先临时关中断（`_timer_enable` 分支里 `delay` 前清 `TIMSK4`，之后恢复）。
 
 ---
 
@@ -63,7 +65,7 @@ update();
 
 ```
 背灯   LED1/LED2      → breath / mute / cyanbreath        （状态）
-伞     LED6~11        → icy（常态） / rainbow（有人） / gaming（双触点）
+伞     LED6~11        → icy（pattern1 常态）/ rainbow（pattern2 常态）/ gaming（双缎带同时触碰）
 眼     LED3,4,5,12,13,14 → masterspark 右侧 / 左侧 / 双侧 三种相位布局
                                       → marisa_twinkle（无触点，稀疏星点）
 外部单色 LED D9/D10  → PWM，用对数表 LED_POWER[] + 每帧 -- 的一阶平滑
@@ -123,14 +125,14 @@ IR_cnt++;
 | 步长 | 灯数 | 覆盖角 | 观感 | 出处 |
 |---|---|---|---|---|
 | 60°×k | 6~7 | 360° | 整条一条完整彩虹，正虹 | 0001 / 0002 / 0004 |
-| 50°×k | 8 | 400° | 略超一圈，起始略错开 | 0005 |
-| 40°×k | 7 | 280° | 柔和色带，无重复 | 0006 pattern2 |
+| 50°×k | 7 | 300° | 差一点满圈，起始错开 | 0005 |
+| 40°×k | 7 | 240° | 柔和色带，无重复 | 0006 pattern2 |
 | 30°×k | 9 | 240° | 半圈渐变 | 0003 case1 sub0 |
 | 300°×k | 9 | — | **失效，见坑位清单** | 0003 case1 sub1 |
 | 28°×i | 10 | 280° | 剑刃渐变扫过 | 0004 `sword` |
-| 20°×k | 9~13 | 200~260° | 邻色渐变，最柔和 | 0003 autumn sub1 / 全部 gaming |
-| 10°×k | 6 | 60° | 几乎同色，轻微层次 | 0007 |
-| 200°×k | 9 | 200°（mod 256） | 大跨度跳色 | 0003 autumn sub0 |
+| 200°×k | 9 | 伪满圈（每 200° 回绕，相邻灯没有连续色差） | 大跨度跳色 | 0003 autumn sub0 |
+| 20°×k | 9~13 | 160~260° | 邻色渐变，最柔和 | 0003 autumn sub1（160°）/ 各板 gaming |
+| 10°×k | 6 | 50° | 几乎同色，轻微层次 | 0007 伞 |
 | 0（不传） | 7 | — | 全灯同步柔光 | 0002 `icy` |
 
 判据：
@@ -155,6 +157,14 @@ IR_cnt++;
 | 0006 Mariduino | 16 | 头/胸/围裙/星 | `marisa_twinkle` ×3 波 + `rainbow` | 0..29 / +60 / +110 | `breath`→`moonbreath` | 蓄力三段式 + `hakkero` 超亮星 |
 | 0007 Yukarino | 14 | 头/胸/裙/左右缎带 | `icy` / `rainbow` / `gaming` / `masterspark` | 10° | `breath`/`mute`/`cyanbreath` | 3 态触点 → 3 套眼位布局 + 外部单色 PWM |
 
+三处容易读错的地方：
+
+- **0005 的「石」触点（`STONE`）被读取但源码里从未使用** → 本地不会蓄力，三段式只能由 IR 触发。
+- **0007 没有 `SUB_PATTERN_MODE`**（左右缎带任何时候都采样），它的 `musou_detectflag` / `musou_gauge` 是死变量
+  （本该实现的 maspa 状态机从未接上）；`IR_decode()` 也只认 `ANGRY` 一种命令。
+- **0006 的 IR 分会话广播**：`gauge == 30` 与星触点按下时各发一次 `MASTER_SPARK`；
+  0005 收到后 `maspa_gauge = data` 才动起来。
+
 **走线顺序表不是编号顺序**——所有示例的相位分配顺序都是作者手写的物理蛇形走线：
 
 ```
@@ -178,7 +188,7 @@ IR_cnt++;
 | 蓄力满（gauge 0→30） | 30 帧 | **0.6s** |
 | `marisa_twinkle` 流星（0→29） | 30 帧 | **0.6s** |
 | `breath` / `moonbreath` | 256 帧 | **5.12s** |
-| `icy` 闪烁命中 | 1/200 (A) · 1/50 (B) | 10s · 2s 平均 |
+| `icy` 闪烁命中 | 1/200 (A) · 1/50 (B) | 4s · 1s 平均 |
 | `rainbow` 自然闪烁 | 1/250 | 5s |
 | `marisa_twinkle` 随机微亮 | 1/500~1/100 | 10s~2s |
 | IR 存在保持 | 200 帧 | **4.0s** |
@@ -199,7 +209,7 @@ IR_cnt++;
 
 ```
 开机:  offset = ADCTouch.read(pin, 500)          // 取 500 次采样的基线
-循环:  sense  = ADCTouch.read(pin, 20) - offset
+循环:  sense  = ADCTouch.read(pin, 20) - offset  // 0005/0006/0007 用 10（主循环 20ms 一拍）
 判定:  sense > 50                                  // 固定阈值
 触发:  if (sense > 50) { if (flag == 0) 动作(); flag = 1; } else flag = 0;
 ```
@@ -232,9 +242,16 @@ past_t = millis();
 
 超时直接进入下一拍，不累积补偿。
 
-**定时器冲突警告**：库注释明确写 `IRsend` / 其它库与 TIMER4 同时用会失效 →
-0005/0006/0007 全部改成 `begin(false)`（**定时器关闭**）并在主循环手动调 `MoePCB_Task()`。
-本板 CH32V208 走的正是这条路（协作式主循环 + SysTick 计时）。
+**定时器冲突警告**：库注释明确写 `IRsend` / `BME` 与 TIMER4 同时用会失效
+（`MoePCB.cpp:46`；只有 `begin(true)` 才进 TIMER4 分支，`begin()` 默认关）。
+**11 个示例全部用 `begin()`（定时器关闭）**，靠主循环手动调 `MoePCB_Task()`：
+
+- **0005/0006/0007 有调用**，并用上面这段 `while (millis() < past_t + 20)` 对齐 20ms。
+- **0001~0004 的 Basic 版与全部 4 个 MIDI 版定义了 `MoePCB_Task()` 却从未调用** →
+  `loop()` 里只有触点判定 + `delay(15)`，灯带停在 `begin()` 的清屏状态（画面不动）。
+  要复现官方画面必须自己补一句调用 —— 这也说明"官方示例"不等于"官方能跑的画面"。
+
+本板 CH32V208 走协作式主循环 + SysTick 计时。
 
 **输出与中断错开**：0005/0006/0007 在 `update()` 之前都有一行
 

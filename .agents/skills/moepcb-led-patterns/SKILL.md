@@ -8,6 +8,10 @@ description: Design and implement MoePCB-style LED animation for the MoePCB boar
 萌基板（MoePCB）官方库与 11 个示例（`docs/ref/MoePCB/`，MIT，Copyright 2023 Mizuhasi Yukkie）共用的光效设计范式。
 本仓库的 `firmware/dap/led_animation.c` 已在复刻其中一部分。
 
+> **还原优先。** 与官方不一致时，先按官方实现复刻（**包括官方的怪癖**——写反的分支、被截断的 `random(210,330)`、
+> 未生效的注释意图，见 `style-catalog.md` §D 与本文件末的坑位）。要偏离时**显式标注"有意的偏离"**并写清理由，
+> 不要静默"修正"官方。文档里每个数值都应能对回 `docs/ref/MoePCB/src/MoePCB.cpp` 或某个示例的行号。
+
 ## 核心模型
 
 **每个样式函数只往 H/S/V 三个目标值写数；整条灯带的流动感全部来自"给每颗灯传不同相位"；交互、亮度档位、情绪是叠加在样式之上的全局层，永不写进样式里。**
@@ -36,7 +40,9 @@ description: Design and implement MoePCB-style LED animation for the MoePCB boar
 2. **选样式族 + 定相位步长。** 用下面的决策表。步长 × 灯数落在 **240~360** 之间最好看。
 3. **定编排结构。** 三选一：单样式相位扇 / 身体分区分工 / 事件驱动三段式。见 `references/orchestration.md`。
 4. **挂交互。** 触摸只开关 flag，**不改样式**——颜色混合交给全局 morph 层。
-5. **按 20ms 节拍对齐。** 本板用 SysTick + `STRE`；库原文说 TIMER 与 IRremote 共存会失效，所以本板走协作式主循环手动调用。
+5. **按帧节拍对齐。** 官方是 **50Hz**，而且是靠 `loop()` 自己等（`while (millis() < past_t + 20)` / `delay(15)`）——
+   **11 个示例没有一个真的启用 TIMER4**（全部 `begin()` = 定时器关闭）。库注释警告 `IRsend` / BME 与 TIMER4 同用会失效，
+   本板同理走协作式主循环手动调用（SysTick + `STRE`）。本板是 **100Hz**（`CIRNO_FRAME_MS = 10`），**官方所有帧数常量 ×2**。
 6. **验证观感。** 读 `references/cirno-porting.md` 的"自检清单"。
 
 ## 样式族决策表
@@ -47,12 +53,12 @@ description: Design and implement MoePCB-style LED animation for the MoePCB boar
 | 完整彩虹流动 | `rainbow(A)` | 60°×i | 最通用，n 颗灯正好一圈 |
 | 彩虹但要像素/数字感 | `rainbow(B)` | 30~60°×i | 色相量化到 32° 一档 |
 | 冷/静/幽蓝氛围 | `icy(A/B)` | 通常不传（全同色） | 低亮度基底 + 稀疏高光 + 5% 异色点缀 |
-| 绿→青→蓝紫暖冷过渡 | `autumn` | 20°（柔）或 200°（跳） | 靠步长做子模式 |
-| 高亮全彩 / 战斗 / 专注 | `gaming` | 20°×i | 比 rainbow 快 5 倍、亮一档 |
+| 红→橙→黄→绿秋色三角波 | `autumn` | 20°（柔）或 200°（跳） | 靠步长做子模式；**源码分支写反，实际是 0~120°**（见 `style-catalog.md` §D） |
+| 高亮全彩 / 战斗 / 专注 | `gaming` | 20°×i | 比 rainbow 快约 7 倍（6.0s vs 0.85s 一圈）、亮一档 |
 | 沿身体跑的一道亮带 | `sword` | 28°×i | 颜色模式与扫法解耦 |
 | 稀疏星点 / 找人的信号 | `twinklestar(A)` | 无（随机） | **常态全灭**，只随机命中才亮 |
-| 流星 / 沿链条依次爆闪 | `marisa_twinkle(position)` | position = 0,2,4,6,9,13,16,19,24,29 | 按时间轴爆闪，0~29 只要 0.6s |
-| 技能蓄力 → 释放 | `masterspark` + `masterspark_charge()` | 0~10 | **三段式**：0.6s 蓄力 → 20 帧脉冲 → `hakkero` 单灯超亮 |
+| 流星 / 沿链条依次爆闪 | `marisa_twinkle(position)` | 0005 `2,4,6,9,13,16,19,24,29` / 0006 `0,3,6,7,9,12,16,18,21,23,25,27,29` | 按时间轴爆闪，0~29 只要 0.6s |
+| 技能蓄力 → 释放 | `masterspark` + `masterspark_charge()` | 0~10 | **三段式**：0.6s 蓄力 → 20 帧脉冲 → `hakkero` 单灯超亮。**只有 0005 case0 与 0006 case0/case1 有**；`hakkero=true` 只有 0006 真传了 |
 | 电平表 / 进度 / 吞吐指示 | `lvmeter` + `lvmeter_input(v)` | 固定阈值表 | 位置越高越红；故意喂超量程做削顶指示 |
 | 灭 | `mute` | — | H=S=V=0 |
 
@@ -76,7 +82,10 @@ description: Design and implement MoePCB-style LED animation for the MoePCB boar
 | `references/orchestration.md` | 要设计整帧的编排结构、查 7 块板的对照、换算帧数到秒 |
 | `references/cirno-porting.md` | 实际动手改 `led_animation.c`；含本板缺口清单、坑、自检清单 |
 
-原始参考（本地，可能未 clone）：`docs/ref/MoePCB/src/MoePCB.cpp`（样式数学）、`docs/ref/MoePCB/src/MoePCB.h`、`docs/ref/MoePCB/examples/`（11 个示例）。
+原始参考（本地，可能未 clone）：`docs/ref/MoePCB/` —— 本文档全部数值、行号与坑位都对着
+**revision `a6a9e36`（2023-10-17，上游 main）** 核对过（`git -C docs/ref/MoePCB log -1`）。
+`docs/ref/` 被 `.gitignore` 排除，所以改完样式跑一次 `make -C firmware check-moepcb-ref`：
+它逐条复核这里引用的常量与行号，clone 缺失时跳过，revision 变了会**直接报错**要求重新核对。
 
 ## 移植到本板时的硬约束
 
@@ -85,4 +94,6 @@ description: Design and implement MoePCB-style LED animation for the MoePCB boar
   只在"算颜色"阶段做别的事。
 - 亮度表保持 4 档整数表，**不要引入浮点插值**（QingKe V4 无 FPU）。
 - 非阻塞计时必须置 `STK_CTLR` 的 `STRE`（bit3），否则 `CNTIF` 只置位一次会永久停在第一帧。
-- 见 `references/cirno-porting.md` 的坑位清单——里面三个官方示例本身就有 bug，不要照抄。
+- `references/cirno-porting.md` 的「官方示例本身的 bug」是**必读**：官方有多处"作者想写的"和
+  "类型/写法实际允许的"不一致（写反的分支、`uint8` 截断、宏名撞车、定义了却不调用的任务函数），
+  **照抄注释而不是照抄代码就会踩进去**；还原的是官方**实际行为**。
