@@ -10,8 +10,8 @@
 #include "moepcb_ble_profile.h"
 #include "moepcb_ble_transport.h"
 #include "moepcb_ble_wch.h"
-#ifdef MOEPCB_BLE_OBSERVER
-#include "moepcb_ble_observer.h"
+#ifdef MOEPCB_BLE_PEERSCAN
+#include "moepcb_ble_peerscan.h"
 #endif
 
 /* Crash-record hook (firmware/dap/moepcb_fault_report.h). Declared weak on
@@ -626,6 +626,20 @@ int MoEPCB_BleWchRuntimeInit(void)
             ble_diag_fail(MOEPCB_BLE_STAGE_ROLE_FAIL, (int32_t)status);
             return -1;
         }
+#ifdef MOEPCB_BLE_PEERSCAN
+        /* Observe target only, and the placement is load-bearing: the Central
+         * role has to be initialized *after* this call claims the shared
+         * `gapRole_TaskID` (so GAPRole_CentralInit() skips the stack service
+         * registrations instead of repeating them) and *before* the Peripheral
+         * role is started, because GAPRole_RegisterCentralTaskID() only
+         * promotes to Peripheral+Central (profileRole 12) when that slot is
+         * already taken, and because the start call hands profileRole to
+         * GAP_DeviceInit(). Called in the other order the scan is configured
+         * but the dual-mode init never happens. A failure here only disables
+         * the scan; the DAP/advertising path stays up and the status is in
+         * the 0x16 readout. */
+        MoEPCB_BlePeerScanRoleInit();
+#endif
         /* Match the WCH Peripheral/BLE_UART example: register the broadcaster
          * callback before loading advertising data and starting the role. */
         GAPRole_BroadcasterSetCB(&g_broadcaster_callbacks);
@@ -728,12 +742,12 @@ int MoEPCB_BleWchRuntimeInit(void)
             ble_diag_fail(MOEPCB_BLE_STAGE_EVENT_FAIL, (int32_t)status);
             return -1;
         }
-#ifdef MOEPCB_BLE_OBSERVER
-        /* Observe target only: add the scan-only Observer role on top of the
-         * Peripheral role, so this image advertises (and can hold a NUS link)
-         * while it also receives peer advertisements. Read the result with
+#ifdef MOEPCB_BLE_PEERSCAN
+        /* Observe target only: add peer scanning on top of the Peripheral role,
+         * so this image advertises (and can hold a NUS link) while it also
+         * receives peer advertisements. Read the result with
          * `ble_diag_read.py --observe`. */
-        (void)MoEPCB_BleObserverStart();
+        (void)MoEPCB_BlePeerScanStart();
 #endif
         ble_diag_stage(MOEPCB_BLE_STAGE_QUEUED);
         return 0;

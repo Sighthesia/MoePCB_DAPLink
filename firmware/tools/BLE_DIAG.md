@@ -82,7 +82,7 @@ os.close(fd)"
 2026-10-18 的 70 B PONG 只到 3/4 分片，就是靠「`tx_frames` 增加、12..14 全 0」
 把范围收窄到 transport 队头分片被栈 busy 拒绝。
 
-## Observer（扫描）遥测（0x16）
+## 对端扫描遥测（0x16，Central 角色）
 
     python3 firmware/tools/ble_diag_read.py --observe
 
@@ -91,18 +91,30 @@ os.close(fd)"
 （弱符号缺失，和 0x15 的约定一样）。
 
 它回答的是「同一镜像能不能既被连接、又在扫描」：Peripheral 角色照常广播/连接，
-Observer 角色另外收对端广播。前四个字段是 WCH `bStatus_t`（0 = SUCCESS），
-用来定位第二个角色是在哪一步被拒：
+另一个角色另外收对端广播。这个角色**是 Central，不是 Observer**：
+
+- Observer 版实测被库拒绝（`init_status=0x18 bleInvalidRange`），且连带把 Peripheral
+  的启动拖成 `0x02 INVALIDPARAMETER`、空口彻底消失。原因是 `role.o` 只有一个
+  `gapRole_TaskID` 槽，Peripheral / Broadcaster / Observer 共用。
+- Central 有自己的槽，`GAPRole_RegisterCentralTaskID()` 在 Peripheral 已占槽时把镜像
+  升为 master+slave（`profileRole=12`），`GAP_DeviceInit()` 有对应分支同时建两套
+  device manager——与 vendor `CentPeri` 例程同构。
+
+完整机制、顺序约束与实测记录见 `docs/BENCH_LOG.md` 2026-10-18 末两条。
+
+**前四个字段是状态字**：`0` = SUCCESS，`0xFFFFFFFF` = 该步**从未走到**
+（哨兵，不是成功），`0xFFFFFFF0` 只出现在 `queue_status`，表示
+`TMOS_ProcessEventRegister()` 没拿到 task。`bStatus_t` 只有一字节，撞不上这两个值。
 
 | 索引 | 字段 | 含义 |
 |---|---|---|
-| 0 | init_status | `GAPRole_ObserverInit()` |
-| 1 | device_start_status | `GAPRole_ObserverStartDevice()` |
-| 2 | queue_status | `tmos_set_event()`；`FFFFFFFF` = 没拿到 TMOS task |
-| 3 | disc_start_status | `GAPRole_ObserverStartDiscovery()` 最近一次 |
-| 4 | init_done_events | `GAP_DEVICE_INIT_DONE_EVENT` 次数 |
+| 0 | init_status | `GAPRole_CentralInit()` |
+| 1 | device_start_status | `GAPRole_CentralStartDevice()`（master+slave 时**早返回 0 即成功**） |
+| 2 | queue_status | `tmos_set_event()`；`FFFFFFF0` = 没拿到 TMOS task |
+| 3 | disc_start_status | `GAPRole_CentralStartDiscovery()` 最近一次 |
+| 4 | init_done_events | 本模块收到的 `GAP_DEVICE_INIT_DONE_EVENT` 次数（经 Peripheral task 转发） |
 | 5 | device_info_events | `GAP_DEVICE_INFO_EVENT` 次数（**每收到一条广播/扫描响应 +1**） |
-| 6 | discovery_events | `GAP_DEVICE_DISCOVERY_EVENT` 次数（扫描一轮结束） |
+| 6 | discovery_events | `GAP_DEVICE_DISCOVERY_EVENT` 次数（扫描一轮结束，随即重新开扫） |
 | 7 | other_events | 其余 GAP opcode |
 | 8 | last_rssi | uint8，主机按 int8 还原（>127 减 256） |
 | 9 | last_addr_type | 0 public / 1 random |
@@ -112,19 +124,23 @@ Observer 角色另外收对端广播。前四个字段是 WCH `bStatus_t`（0 = 
 
 判读：
 
-- `init_status != 0`：栈不接受第二个角色，`--observe` 会把返回码翻成名字
-  （如 `0x11 bleAlreadyInRequestedMode`）。此时**不要**再解释 4..14，它们没意义。
-- `init_status=0` 但 `device_info_events` 停 0：扫描开了却没收到任何广播 ——
-  先确认附近确实有 BLE 设备（主机 `bleak` 扫一遍作对照），再怀疑「Observer 广播收、
-  Peripheral 广播发」这类射频分时问题。
+- `init_status != 0`：栈不接受这个角色，`--observe` 会把返回码翻成名字
+  （如 `0x18 bleInvalidRange`）。此时**不要**再解释 4..14，它们没意义。
+- `init_status=0` 但 `device_info_events` 停 0：先看 `queue_status`（没 task 就永远
+  不会开扫）与 `disc_start_status`（非 0 = 开扫被拒）；两者都 0 才轮到「附近确实
+  没有 BLE 设备」，用主机 `bleak` 扫一遍作对照。
 - `device_info_events` 涨而 0x12/0x15 仍正常：共存在固件层面成立。
+- 4..7 有两条投递路径：扫描结果直投 Central task，init-done 经 Peripheral task 转发。
+  所以 `init_done_events` 停 0 而 `device_info_events` 在涨并不矛盾——后者的开扫走的是
+  500 ms 兜底事件（`MoEPCB_BlePeerScanStart()` 里那一枪），不依赖 init-done。
 - 地址字节序**未上机确认**：主机扫描器打印的 48 位地址是这 6 字节的**反序**。
   对已知对端对照一次再下结论（`docs/BENCH_LOG.md` 记录对照结果）。
 
 上面这些判据已经编成一条命令
 （`firmware/tools/ble_observe_accept.py`，见 `BLE_WIRELESS.md` 的 Task 9 节）：
 它把 0x12/0x15/0x16 的三次读数、主机扫描、NUS PING/PONG 和「连着时再读一次
-0x16」串起来，逐条打印 PASS/FAIL 和它判的那个数。手动复核仍用
+0x16」串起来，逐条打印 PASS/FAIL 和它判的那个数（判据名
+`peerscan_accepted` / `peerscan_rx`）。手动复核仍用
 `ble_diag_read.py --observe` / `--link`。
 
 ## 阶段码

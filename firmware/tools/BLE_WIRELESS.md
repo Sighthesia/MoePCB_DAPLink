@@ -497,46 +497,59 @@ placeholder; a soft reset (`--fault-clear`) was observed leaving the board
 advertising in state but silent on air until a power cycle (not retested after
 these fixes).
 
-## Task 9 Observer co-existence experiment (build done, hardware pending)
+## Task 9 peer-scan co-existence experiment (Central-role image, hardware pending)
 
 The interactive LED effect wants the board to know when a peer MoEPCB board is
 near. That needs one image to be a Peripheral (advertise, serve NUS, hold one
-link) *and* an Observer (receive peer advertisements with address and RSSI) at
-the same time. Whether the WCH V1.4 library accepts two roles in one image is
-the open question; no vendor example combines Peripheral and Observer.
+link) *and* to receive peer advertisements with address and RSSI at the same
+time.
 
-New target, byte-for-byte the VCP/runtime image plus the Observer role:
+The Observer role was tried first and **fails on hardware**: `GAPRole_ObserverInit()`
+returns `bleInvalidRange` (0x18), and the Peripheral start that followed returned
+`INVALIDPARAMETER` (0x02), so the board stopped advertising entirely. Cause
+(read from `role.o` in `libwchble.a`): one `gapRole_TaskID` byte is shared by the
+Peripheral, Broadcaster and Observer roles. The image therefore uses the
+**Central** role for scanning: it has its own `gapCentralTaskID` slot, and
+`GAPRole_RegisterCentralTaskID()` promotes a Peripheral+Central image to
+master+slave (`gapRole_profileRole = 12`), which `GAP_DeviceInit()` has a case
+for. That is the pairing vendor `EVT/EXAM/BLE/CentPeri` uses. Details and the
+load-bearing init order are in `docs/BENCH_LOG.md` (2026-10-18, last two
+entries) and in the header comment of `moepcb_ble_peerscan.h`.
+
+New target, byte-for-byte the VCP/runtime image plus the Central-role scan:
 
     make -C firmware usb-dap-native-runtime-observe
     wchisp flash firmware/build/cirno_usb_dap_native_runtime_observe.bin
 
-Files: `firmware/dap/moepcb_ble_observer.c/.h` (role binding + counters, own
+Files: `firmware/dap/moepcb_ble_peerscan.c/.h` (role binding + counters, own
 TMOS task, no blocking work) and the readout in `DAP_vendor.c` (vendor
 `0x80/0x16`, decoded by `ble_diag_read.py --observe`, see `BLE_DIAG.md`).
-The runtime only calls `MoEPCB_BleObserverStart()` under `-DMOEPCB_BLE_OBSERVER`,
-so the shipped runtime image keeps its role set.
+The runtime only calls `MoEPCB_BlePeerScanRoleInit()` / `MoEPCB_BlePeerScanStart()`
+under `-DMOEPCB_BLE_PEERSCAN`, so the shipped runtime image keeps its role set.
 
-Cost, measured from the two `.elf` files (`-Os`): +10632 bytes flash
-(186060 -> 196692) and +68 bytes RAM (data+bss 22584 -> 22652) against
-`usb-dap-native-runtime-vcp`. Flash headroom stays ~58 KB of 256 KB.
+Cost, measured from the two `.elf` files (`-Os`): +20972 bytes flash
+(186140 -> 207112) and +84 bytes RAM (data+bss 22584 -> 22668) against
+`usb-dap-native-runtime-vcp`. Flash headroom stays ~54 KB of 256 KB.
+Most of the growth is the LL scan path that `--gc-sections` now pulls in;
+`central.o` / `gap_central.o` were already linked in the Peripheral image.
 
-Acceptance (needs the BOOT0 re-plug to enter `4348:55e0`; not yet run). One
-command drives the whole chain and prints the number it judged for each
-claim:
+Acceptance (needs the BOOT0 re-plug to enter `4348:55e0`; **not yet run against
+this image**). One command drives the whole chain and prints the number it
+judged for each claim:
 
     python3 firmware/tools/ble_observe_accept.py            # hardware
     python3 firmware/tools/ble_observe_accept.py --json
     python3 firmware/tools/ble_observe_accept.py --backend mock   # verdict layer only
 
 It reads 0x12/0x15/0x16 over USB around a host scan, a NUS PING/PONG exchange,
-and a second Observer window taken *while the link is up*, then judges:
+and a second scan snapshot taken *while the link is up*, then judges:
 
 | check | claim | fails when |
 |---|---|---|
 | `role_started` | the Peripheral bring-up still completes | no 0x12 reply, or stage != `0x14 STARTED` |
-| `observer_accepted` | the stack accepted the second role | `init_status` != SUCCESS, `device_start_status`/`queue_status`/`disc_start_status` != 0 |
+| `peerscan_accepted` | the stack accepted the scanning role | `init_status` != SUCCESS, or `device_start_status`/`queue_status`/`disc_start_status` != 0 (`0xFFFFFFFF` = step never reached) |
 | `advertising` | the host scan sees `MoEPCB-XXXX` with RSSI | no matching advertisement |
-| `observer_rx` | the Observer receives peers | `device_info_events` did not climb over the idle window |
+| `peerscan_rx` | peer advertisements are received | `device_info_events` did not climb over the idle window |
 | `nus_link` | NUS is not regressed | no PONG, or a PONG whose payload differs from the PING |
 | `scan_during_link` | scanning survives a connection | `device_info_events` stood still while connected |
 | `link_counters` | the link carried the exchange | rx/tx never moved, or any rx/tx/transport drop is non-zero |
@@ -545,25 +558,26 @@ Every row prints the raw numbers behind it, so a PASS can be re-read with
 `ble_diag_read.py --observe` / `--link` on the same board rather than
 re-running it. A missing reply is a `FAIL`, never a silent pass; a check whose
 evidence window does not exist (no snapshot while connected) is `SKIP` and the
-run still exits non-zero if anything failed. The report ends with the
-Observer's last peer (`last_rssi` / `last_addr_bytes` / `last_adv_data`), which
-is what the byte-order cross-check in `BLE_DIAG.md` needs, so that comparison
-takes no second command. The verdict layer is pure and
+run still exits non-zero if anything failed. The report ends with the scanner's
+last peer (`last_rssi` / `last_addr_bytes` / `last_adv_data`), which is what the
+byte-order cross-check in `BLE_DIAG.md` needs, so that comparison takes no
+second command. The verdict layer is pure and
 `firmware/tools/test_ble_observe_accept.py` drives both it and the hardware
-runner (fake probe + fake radio, 40 cases), so a defect that would print PASS
+runner (fake probe + fake radio, 42 cases), so a defect that would print PASS
 is caught without a board.
 
 Behind the one command, the manual steps remain:
 
 1. Flash the observe image; `ble_diag_read.py` must still reach `0x14 STARTED`
    and `ble_diag_read.py --observe` must show `init_status SUCCESS` — a
-   rejected second role is the first thing to rule out.
+   rejected role is the first thing to rule out, and the Observer attempt shows
+   it can take advertising down with it.
 2. Advertising not starved: scan from the host (`moepcb_ble_console.py
    --backend bleak --scan`, or a phone) and see `MoEPCB-XXXX` with RSSI.
 3. NUS not regressed: run the 2026-10-18 acceptance table against this image
    and compare `ble_diag_read.py --link` counters.
-4. Observer receives peers: `--observe` `device_info_events` must climb, with a
-   plausible `last_rssi`/`last_addr_bytes`; compare the address against a known
+4. Peer advertisements arrive: `--observe` `device_info_events` must climb, with
+   a plausible `last_rssi`/`last_addr_bytes`; compare the address against a known
    peer to settle the byte order noted in `BLE_DIAG.md`.
 5. Coexistence under traffic: during an active NUS connection, confirm
    `device_info_events` still climbs (scanning is not stopped by the link).

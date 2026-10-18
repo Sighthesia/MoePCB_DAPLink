@@ -343,7 +343,7 @@ def read_link(response):
     return None
 
 
-OBSERVER_FIELDS = [
+PEER_SCAN_FIELDS = [
     "init_status", "device_start_status", "queue_status", "disc_start_status",
     "init_done_events", "device_info_events", "discovery_events", "other_events",
     "last_rssi", "last_addr_type", "last_addr_low", "last_addr_high",
@@ -351,14 +351,20 @@ OBSERVER_FIELDS = [
 ]
 
 # The four leading fields are bStatus_t values (0 == SUCCESS). The index order
-# must match enum { MOEPCB_BLE_OBS_* } in firmware/dap/moepcb_ble_observer.h.
-OBSERVER_STATUS_FIELDS = ("init_status", "device_start_status",
-                          "queue_status", "disc_start_status")
+# must match enum { MOEPCB_BLE_SCAN_* } in firmware/dap/moepcb_ble_peerscan.h.
+PEER_SCAN_STATUS_FIELDS = ("init_status", "device_start_status",
+                           "queue_status", "disc_start_status")
 
-OBSERVER_QUEUE_NO_TASK = 0xFFFFFFFF
+# queue_status only: tmos_set_event() was never reached because the TMOS task
+# could not be registered. Distinct from NOT_ATTEMPTED on purpose.
+PEER_SCAN_QUEUE_NO_TASK = 0xFFFFFFF0
+
+# Every status word starts as this; a word that still holds it was never
+# reached, so an unreached step can never be read as SUCCESS.
+PEER_SCAN_NOT_ATTEMPTED = 0xFFFFFFFF
 
 
-def read_observer(response):
+def read_peer_scan(response):
     """Decode the 0x16 payload: magic 0x5C + 15 uint32 LE."""
     if response is None:
         return None
@@ -374,23 +380,25 @@ def read_observer(response):
     return None
 
 
-def describe_observer(values):
-    """Render the 0x16 words. `values` is the 15-word list from read_observer."""
-    obs = dict(zip(OBSERVER_FIELDS, values))
+def describe_peer_scan(values):
+    """Render the 0x16 words. `values` is the 15-word list from read_peer_scan."""
+    obs = dict(zip(PEER_SCAN_FIELDS, values))
     lines = []
-    for name in OBSERVER_STATUS_FIELDS:
+    for name in PEER_SCAN_STATUS_FIELDS:
         value = obs[name]
         if value == 0:
             text = "SUCCESS"
-        elif name == "queue_status" and value == OBSERVER_QUEUE_NO_TASK:
+        elif name == "queue_status" and value == PEER_SCAN_QUEUE_NO_TASK:
             text = "FAILED (no TMOS task)"
+        elif value == PEER_SCAN_NOT_ATTEMPTED:
+            text = "not attempted (step never reached)"
         else:
             text = f"0x{value:02X}"
             name_of = STATUS.get(value & 0xFF)
             if name_of:
                 text += f"  {name_of}"
         lines.append(f"{name:20s} {text}")
-    for name in OBSERVER_FIELDS[4:8]:
+    for name in PEER_SCAN_FIELDS[4:8]:
         lines.append(f"{name:20s} {obs[name]}")
 
     rssi = obs["last_rssi"]
@@ -468,7 +476,7 @@ def main():
                         help="read link/transport counters (0x15) after the "
                              "current boot")
     parser.add_argument("--observe", action="store_true",
-                        help="read the Observer-role telemetry (0x16) from the "
+                        help="read the peer-scan telemetry (0x16) from the "
                              "observe image (usb-dap-native-runtime-observe)")
     args = parser.parse_args()
 
@@ -501,15 +509,15 @@ def main():
         response = read_report(path, args.timeout, command=0x16)
         if args.raw and response is not None:
             print(response.hex())
-        values = read_observer(response)
+        values = read_peer_scan(response)
         if values is None:
-            sys.exit(f"{path}: no observer telemetry "
+            sys.exit(f"{path}: no peer-scan telemetry "
                      f"({'timeout' if response is None else 'not an observe image'})")
-        for line in describe_observer(values):
+        for line in describe_peer_scan(values):
             print(line)
         if values[0] != 0:
-            print("note    Observer init was rejected: the stack did not accept "
-                  "a second role next to the Peripheral role")
+            print("note    the Central-role scan was not initialized: this build "
+                  "has no peer scan next to the Peripheral role")
         return
 
     if args.fault:

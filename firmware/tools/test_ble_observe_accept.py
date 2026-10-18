@@ -1,4 +1,4 @@
-"""Host-side tests for the Observer co-existence acceptance verdicts.
+"""Host-side tests for the peer-scan co-existence acceptance verdicts.
 
 The harness (`ble_observe_accept.py`) is useless if a bad hardware run can
 still print PASS, so every check is exercised here on synthetic samples: one
@@ -37,12 +37,19 @@ def words(**overrides):
 
 
 def good_sample(**overrides):
-    """A sample where every measured check passes."""
+    """A sample where every measured check passes.
+
+    ``scan_status``, if given, is written into all three scan snapshots. The
+    firmware latches the four role status words once and never rewrites them,
+    so a defect has to be present in every snapshot - a later snapshot still
+    claiming SUCCESS would just contradict it.
+    """
+    status = overrides.pop("scan_status", {})
     sample = accept.Sample(
         stage=accept.STAGE_STARTED,
-        observer_before=words(OBS_DEVICE_INFO_EVENTS=0),
-        observer_idle=words(OBS_DEVICE_INFO_EVENTS=17),
-        observer_link=words(OBS_DEVICE_INFO_EVENTS=23),
+        scan_before=words(SCAN_DEVICE_INFO_EVENTS=0, **status),
+        scan_idle=words(SCAN_DEVICE_INFO_EVENTS=17, **status),
+        scan_link=words(SCAN_DEVICE_INFO_EVENTS=23, **status),
         link_before=[0] * 15,
         link_after=words(LINK_RX_FRAMES=1, LINK_TX_FRAMES=1),
         scan_matched=True,
@@ -69,8 +76,8 @@ class GoodRunTests(unittest.TestCase):
         checks = accept.evaluate(good_sample())
 
         self.assertEqual([c.name for c in checks],
-                         ["role_started", "observer_accepted", "advertising",
-                          "observer_rx", "nus_link", "scan_during_link",
+                         ["role_started", "peerscan_accepted", "advertising",
+                          "peerscan_rx", "nus_link", "scan_during_link",
                           "link_counters"])
         self.assertTrue(all(c.ok is True for c in checks),
                         [(c.name, c.ok, c.detail) for c in checks])
@@ -93,30 +100,54 @@ class SingleDefectTests(unittest.TestCase):
                          [(c.name, c.ok, c.detail) for c in checks])
 
     def test_second_role_rejected(self):
-        sample = good_sample(
-            observer_before=words(OBS_INIT_STATUS=0x11))
-        self.assert_only_fails("observer_accepted", sample)
+        sample = good_sample(scan_status={"SCAN_INIT_STATUS": 0x11})
+        self.assert_only_fails("peerscan_accepted", sample)
         detail = verdict(accept.evaluate(sample),
-                         "observer_accepted").detail
+                         "peerscan_accepted").detail
         self.assertIn("bleAlreadyInRequestedMode", detail)
 
     def test_second_role_without_a_tmos_task(self):
         sample = good_sample(
-            observer_before=words(OBS_QUEUE_STATUS=accept.OBSERVER_QUEUE_NO_TASK))
-        self.assert_only_fails("observer_accepted", sample)
+            scan_status={"SCAN_QUEUE_STATUS": accept.PEER_SCAN_QUEUE_NO_TASK})
+        self.assert_only_fails("peerscan_accepted", sample)
 
     def test_discovery_never_started(self):
         sample = good_sample(
-            observer_before=words(OBS_DISC_START_STATUS=0x12))
-        self.assert_only_fails("observer_accepted", sample)
+            scan_status={"SCAN_DISC_START_STATUS": 0x12})
+        self.assert_only_fails("peerscan_accepted", sample)
+
+    def test_a_late_role_start_still_passes(self):
+        # The scan is started from a queued TMOS event and its discovery opens
+        # asynchronously, so a healthy image's very first snapshot can still
+        # read "not attempted". Only the latest snapshot may be judged.
+        sample = good_sample()
+        sample.scan_before = words(
+            SCAN_DEVICE_INFO_EVENTS=0,
+            SCAN_DEVICE_START_STATUS=accept.PEER_SCAN_NOT_ATTEMPTED,
+            SCAN_DISC_START_STATUS=accept.PEER_SCAN_NOT_ATTEMPTED)
+        # A healthy later snapshot, as the real firmware would have written it.
+        sample.scan_link = words(SCAN_DEVICE_INFO_EVENTS=23)
+
+        self.assertIs(verdict(accept.evaluate(sample),
+                              "peerscan_accepted").ok, True)
+
+    def test_a_step_never_reached_does_not_read_as_success(self):
+        # Same defect as the 2026-10-18 run: the status word was never written
+        # but the old firmware left it at 0, which read as SUCCESS.
+        sample = good_sample(scan_status={
+            "SCAN_DISC_START_STATUS": accept.PEER_SCAN_NOT_ATTEMPTED})
+        self.assert_only_fails("peerscan_accepted", sample)
+        detail = verdict(accept.evaluate(sample),
+                         "peerscan_accepted").detail
+        self.assertIn("discovery=not attempted", detail)
 
     def test_advertising_not_found_by_the_host_scan(self):
         self.assert_only_fails("advertising",
                                good_sample(scan_matched=False))
 
-    def test_observer_received_nothing(self):
-        sample = good_sample(observer_idle=words(OBS_DEVICE_INFO_EVENTS=0))
-        self.assert_only_fails("observer_rx", sample)
+    def test_scan_received_nothing(self):
+        sample = good_sample(scan_idle=words(SCAN_DEVICE_INFO_EVENTS=0))
+        self.assert_only_fails("peerscan_rx", sample)
 
     def test_no_pong_answered(self):
         self.assert_only_fails("nus_link", good_sample(pong=None))
@@ -131,7 +162,7 @@ class SingleDefectTests(unittest.TestCase):
 
     def test_scanning_stopped_when_connected(self):
         sample = good_sample(
-            observer_link=words(OBS_DEVICE_INFO_EVENTS=17))
+            scan_link=words(SCAN_DEVICE_INFO_EVENTS=17))
         self.assert_only_fails("scan_during_link", sample)
 
     def test_link_never_carried_a_frame(self):
@@ -159,18 +190,18 @@ class MissingTelemetryTests(unittest.TestCase):
     """A missing answer is never a pass.
 
     An absent 0x16 reply is not "no data to judge": it is the positive
-    observation that the running image does not expose the Observer role, so
+    observation that the running image does not expose the peer scan, so
     the check that asked for it fails.  Checks whose *evidence window* is
     unusable for another reason (no snapshot while connected) stay skipped.
     """
 
     def test_not_an_observe_image(self):
-        sample = good_sample(observer_before=None, observer_idle=None,
-                             observer_link=None)
+        sample = good_sample(scan_before=None, scan_idle=None,
+                             scan_link=None)
         checks = accept.evaluate(sample)
 
-        self.assertFalse(verdict(checks, "observer_accepted").ok)
-        self.assertIsNone(verdict(checks, "observer_rx").ok)
+        self.assertFalse(verdict(checks, "peerscan_accepted").ok)
+        self.assertIsNone(verdict(checks, "peerscan_rx").ok)
         self.assertIsNone(verdict(checks, "scan_during_link").ok)
 
     def test_no_diag_reply_at_all(self):
@@ -181,7 +212,7 @@ class MissingTelemetryTests(unittest.TestCase):
         # Nothing answered, so the image under test is not identified at all.
         self.assertFalse(verdict(checks, "role_started").ok)
         self.assertFalse(verdict(checks, "advertising").ok)
-        self.assertFalse(verdict(checks, "observer_accepted").ok)
+        self.assertFalse(verdict(checks, "peerscan_accepted").ok)
 
     def test_missing_link_counters_is_a_skip(self):
         sample = good_sample(link_before=None, link_after=None)
@@ -219,12 +250,12 @@ class DriftGateTests(unittest.TestCase):
                          self._define(VENDOR_SOURCE, "BLE_DIAG_STAGE"))
         self.assertEqual(accept.CMD_LINK,
                          self._define(VENDOR_SOURCE, "BLE_DIAG_LINK_STATS"))
-        self.assertEqual(accept.CMD_OBSERVER,
-                         self._define(VENDOR_SOURCE, "BLE_DIAG_OBSERVER"))
+        self.assertEqual(accept.CMD_PEER_SCAN,
+                         self._define(VENDOR_SOURCE, "BLE_DIAG_PEER_SCAN"))
 
     def test_the_sub_commands_are_distinct(self):
         self.assertEqual(len({accept.CMD_STAGE, accept.CMD_LINK,
-                              accept.CMD_OBSERVER}), 3)
+                              accept.CMD_PEER_SCAN}), 3)
 
     def test_link_frame_types_match_the_protocol_header(self):
         self.assertEqual(accept.TYPE_PING,
@@ -264,11 +295,11 @@ class ReportTests(unittest.TestCase):
 
     def test_the_report_shows_the_last_peer_for_the_byte_order_check(self):
         words_ = observed_words(23, rssi=-54, address=b"\xe0\x4e\x7a\x1c\xf9\x3d")
-        sample = good_sample(observer_link=words_)
+        sample = good_sample(scan_link=words_)
 
         _, text = self._report(sample, accept.evaluate(sample))
 
-        self.assertIn("last peer seen by the Observer:", text)
+        self.assertIn("last peer seen by the scanner:", text)
         self.assertIn("last_rssi", text)
         self.assertIn("last_addr_bytes", text)
         self.assertIn("e0 4e 7a 1c f9 3d", text)
@@ -281,7 +312,7 @@ class ReportTests(unittest.TestCase):
         self.assertNotIn("last peer seen", text)
 
     def test_skips_are_reported_as_skips_not_failures(self):
-        sample = good_sample(observer_idle=None, observer_link=None)
+        sample = good_sample(scan_idle=None, scan_link=None)
         code, text = self._report(sample, accept.evaluate(sample))
         self.assertEqual(code, 0)
         self.assertIn("SKIP", text)
@@ -314,10 +345,10 @@ class FakeProbe:
     """
 
     def __init__(self, stage=accept.STAGE_STARTED,
-                 observer=None, link=None, silent=False):
+                 peerscan=None, link=None, silent=False):
         self.silent = silent
         self.stage = stage
-        self.observer = list(observer or [])
+        self.peerscan = list(peerscan or [])
         self.link = list(link or [])
         self.reads = []
 
@@ -327,8 +358,8 @@ class FakeProbe:
             return None
         if command == accept.CMD_STAGE:
             return stage_report(self.stage)
-        if command == accept.CMD_OBSERVER:
-            return words_report(0x5C, self._next(self.observer))
+        if command == accept.CMD_PEER_SCAN:
+            return words_report(0x5C, self._next(self.peerscan))
         if command == accept.CMD_LINK:
             return words_report(0x5B, self._next(self.link))
         raise AssertionError(f"unexpected command 0x{command:02X}")
@@ -417,11 +448,11 @@ def harness_args(**overrides):
 
 def observed_words(device_info_events, rssi=None, address=None):
     value = [0] * 15
-    value[accept.OBS_DEVICE_INFO_EVENTS] = device_info_events
+    value[accept.SCAN_DEVICE_INFO_EVENTS] = device_info_events
     if rssi is not None:
-        value[accept.diag.OBSERVER_FIELDS.index("last_rssi")] = rssi & 0xFF
+        value[accept.diag.PEER_SCAN_FIELDS.index("last_rssi")] = rssi & 0xFF
     if address is not None:
-        low = accept.diag.OBSERVER_FIELDS.index("last_addr_low")
+        low = accept.diag.PEER_SCAN_FIELDS.index("last_addr_low")
         value[low] = int.from_bytes(address[:4], "little")
         value[low + 1] = int.from_bytes(address[4:], "little")
     return value
@@ -484,7 +515,7 @@ class HardwareRunnerTests(unittest.TestCase):
         self.advertise()
         self.echo_pong()
         probe = FakeProbe(
-            observer=[observed_words(0), observed_words(17, rssi=-54),
+            peerscan=[observed_words(0), observed_words(17, rssi=-54),
                       observed_words(23, rssi=-54)],
             link=[link_words(0, 0), link_words(1, 1)])
 
@@ -505,43 +536,47 @@ class HardwareRunnerTests(unittest.TestCase):
         self.advertise()
         self.echo_pong()
         probe = FakeProbe(
-            observer=[observed_words(0), observed_words(17),
+            peerscan=[observed_words(0), observed_words(17),
                       observed_words(23)],
             link=[link_words(0, 0), link_words(1, 1)])
 
         self.run_harness(probe)
 
-        self.assertEqual(probe.reads, [accept.CMD_STAGE, accept.CMD_OBSERVER,
-                                       accept.CMD_LINK, accept.CMD_OBSERVER,
-                                       accept.CMD_OBSERVER, accept.CMD_LINK])
+        self.assertEqual(probe.reads, [accept.CMD_STAGE, accept.CMD_PEER_SCAN,
+                                       accept.CMD_LINK, accept.CMD_PEER_SCAN,
+                                       accept.CMD_PEER_SCAN, accept.CMD_LINK])
 
     def test_a_probe_that_never_answers_is_reported_as_no_telemetry(self):
         sample = self.run_harness(FakeProbe(silent=True))
         checks = accept.evaluate(sample)
 
         self.assertFalse(verdict(checks, "role_started").ok)
-        self.assertFalse(verdict(checks, "observer_accepted").ok)
-        self.assertIsNone(verdict(checks, "observer_rx").ok)
+        self.assertFalse(verdict(checks, "peerscan_accepted").ok)
+        self.assertIsNone(verdict(checks, "peerscan_rx").ok)
         self.assertIn("answered none of 0x12/0x15/0x16", sample.notes[0])
 
-    def test_a_probe_that_accepts_only_the_first_role_fails_observer(self):
+    def test_a_probe_that_accepts_only_the_first_role_fails_peerscan(self):
         self.advertise()
         self.echo_pong()
-        rejected = observed_words(0)
-        rejected[accept.OBS_INIT_STATUS] = 0x11   # bleAlreadyInRequestedMode
+
+        def rejected(device_info_events):
+            value = observed_words(device_info_events)
+            value[accept.SCAN_INIT_STATUS] = 0x11  # bleAlreadyInRequestedMode
+            return value
+
         probe = FakeProbe(
-            observer=[rejected, observed_words(0), observed_words(0)],
+            peerscan=[rejected(0), rejected(17), rejected(23)],
             link=[link_words(0, 0), link_words(1, 1)])
 
         sample = self.run_harness(probe)
 
         self.assertTrue(verdict(accept.evaluate(sample),
-                                "observer_accepted").ok is False)
+                                "peerscan_accepted").ok is False)
 
     def test_a_link_that_never_answers_fails_the_nus_check(self):
         self.advertise()          # no echo_pong: the peer is silent
         probe = FakeProbe(
-            observer=[observed_words(0), observed_words(17),
+            peerscan=[observed_words(0), observed_words(17),
                       observed_words(23)],
             link=[link_words(0, 0), link_words(1, 0)])
 
@@ -556,7 +591,7 @@ class HardwareRunnerTests(unittest.TestCase):
         self.echo_pong(payload=b"HELLO")
 
         sample = self.run_harness(FakeProbe(
-            observer=[observed_words(0), observed_words(17),
+            peerscan=[observed_words(0), observed_words(17),
                       observed_words(23)],
             link=[link_words(0, 0), link_words(1, 1)]))
 
@@ -566,21 +601,21 @@ class HardwareRunnerTests(unittest.TestCase):
     def test_a_board_that_is_not_on_the_air_fails_advertising(self):
         # Nothing advertises: no scan match, so the link phase never runs.
         probe = FakeProbe(
-            observer=[observed_words(0), observed_words(0)],
+            peerscan=[observed_words(0), observed_words(0)],
             link=[link_words(0, 0), link_words(0, 0)])
 
         sample = self.run_harness(probe)
         checks = accept.evaluate(sample)
 
         self.assertIs(verdict(checks, "advertising").ok, False)
-        self.assertIs(verdict(checks, "observer_rx").ok, False)
+        self.assertIs(verdict(checks, "peerscan_rx").ok, False)
         self.assertEqual(FakeClient.written, [])
 
     def test_scanning_that_stops_at_connect_fails_the_coexistence_check(self):
         self.advertise()
         self.echo_pong()
         probe = FakeProbe(
-            observer=[observed_words(0), observed_words(17),
+            peerscan=[observed_words(0), observed_words(17),
                       observed_words(17)],
             link=[link_words(0, 0), link_words(1, 1)])
 
@@ -594,7 +629,7 @@ class HardwareRunnerTests(unittest.TestCase):
     def test_a_connect_failure_is_reported_with_its_cause(self):
         self.advertise()
         probe = FakeProbe(
-            observer=[observed_words(0), observed_words(17)],
+            peerscan=[observed_words(0), observed_words(17)],
             link=[link_words(0, 0), link_words(0, 0)])
 
         async def refuse(self_):
@@ -610,7 +645,7 @@ class HardwareRunnerTests(unittest.TestCase):
         self.advertise()
         self.echo_pong()
         probe = FakeProbe(
-            observer=[observed_words(0), observed_words(17),
+            peerscan=[observed_words(0), observed_words(17),
                       observed_words(23)],
             link=[link_words(0, 0), link_words(1, 1, LINK_TX_DROPPED=1)])
 

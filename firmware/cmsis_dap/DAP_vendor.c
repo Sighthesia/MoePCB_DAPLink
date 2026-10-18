@@ -55,8 +55,8 @@ extern uint32_t MoEPCB_BleWchDiagUpdates(void) __attribute__((weak));
 extern int32_t MoEPCB_BleWchState(void) __attribute__((weak)); /* moepcb_ble_state_t */
 /* 链路计数器由 wireless link 模块提供（moepcb_wireless_link.c）。 */
 extern uint32_t MoEPCB_WirelessLinkDiag(uint8_t index) __attribute__((weak));
-/* Observer（扫描）角色遥测只在 observe 镜像里存在（moepcb_ble_observer.c）。 */
-extern uint32_t MoEPCB_BleObserverDiag(uint8_t index) __attribute__((weak));
+/* 对端扫描遥测只在 observe 镜像里存在（moepcb_ble_peerscan.c）。 */
+extern uint32_t MoEPCB_BlePeerScanDiag(uint8_t index) __attribute__((weak));
 
 /* Crash/hang record (firmware/dap/moepcb_fault_report.c). Same weak-symbol
  * arrangement: images that do not carry the record module answer with a
@@ -179,7 +179,7 @@ file to the MDK-ARM project under the file group Configuration.
 #define BLE_FAULT_RECORD             0x13U   /* 读崩溃/卡死记录（见 moepcb_fault_report.h） */
 #define BLE_FAULT_RECORD_CLEAR       0x14U   /* 清记录并重启回正常路径 */
 #define BLE_DIAG_LINK_STATS          0x15U   /* 读链路/传输计数器（见 moepcb_wireless_link.c） */
-#define BLE_DIAG_OBSERVER            0x16U   /* 读 Observer 角色遥测（见 moepcb_ble_observer.c） */
+#define BLE_DIAG_PEER_SCAN           0x16U   /* 读对端扫描遥测（见 moepcb_ble_peerscan.c） */
 
 static uint8_t touch_diag_available(void)
 {
@@ -614,19 +614,20 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
           }
           break;
 
-        case BLE_DIAG_OBSERVER:
-          /* Observer（扫描）角色的状态与计数，用于回答「同一镜像能否既被连接
-           * 又在扫描」。负载：magic 0x5C + 15 个 u32 LE（索引表见
-           * moepcb_ble_observer.h）。observe 镜像以外的镜像里
-           * MoEPCB_BleObserverDiag() 为弱符号 0，回一个 0 字节。 */
+        case BLE_DIAG_PEER_SCAN:
+          /* 对端扫描（Central 角色 discovery）的状态与计数，用于回答
+           * 「同一镜像能否既在广播/被连接、又收到对端广播」。负载：
+           * magic 0x5C + 15 个 u32 LE（索引表见 moepcb_ble_peerscan.h）。
+           * observe 镜像以外的镜像里
+           * MoEPCB_BlePeerScanDiag() 为弱符号 0，回一个 0 字节。 */
           num += 1U << 16;
-          if (MoEPCB_BleObserverDiag != 0)
+          if (MoEPCB_BlePeerScanDiag != 0)
           {
             uint8_t index;
             response[0] = 0x5CU;
             for (index = 0U; index < 15U; index++)
             {
-              uint32_t value = MoEPCB_BleObserverDiag(index);
+              uint32_t value = MoEPCB_BlePeerScanDiag(index);
               response[1U + index * 4U] = (uint8_t)(value & 0xFFU);
               response[2U + index * 4U] = (uint8_t)((value >> 8) & 0xFFU);
               response[3U + index * 4U] = (uint8_t)((value >> 16) & 0xFFU);

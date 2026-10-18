@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""One-command acceptance for the Observer co-existence image.
+"""One-command acceptance for the peer-scan co-existence image.
 
 The question (`firmware/tools/BLE_WIRELESS.md`, "Task 9"): can one firmware be
-a Peripheral (advertise, serve NUS, hold one link) and an Observer (receive
-peer advertisements) at the same time?  This drives the whole evidence chain
+a Peripheral (advertise, serve NUS, hold one link) and a Central-role
+scan (receive peer advertisements) at the same time?  This drives the whole evidence chain
 and prints a PASS/FAIL table; every number it judged is printed, so a verdict
 can be re-read from the same output instead of re-run.
 
@@ -53,7 +53,7 @@ except Exception:  # pragma: no cover - direct script execution
 # moepcb_wireless_link.h) are written out.
 CMD_STAGE = 0x12
 CMD_LINK = 0x15
-CMD_OBSERVER = 0x16
+CMD_PEER_SCAN = 0x16
 
 STAGE_STARTED = next(stage for stage, label in diag.STAGES.items()
                      if label.startswith("STARTED"))
@@ -69,14 +69,15 @@ LINK_TRANSPORT_DROPS = tuple(index for index, name
                              in enumerate(diag.LINK_COUNTERS)
                              if name.startswith("transport_"))
 
-_OBS = {name: index for index, name in enumerate(diag.OBSERVER_FIELDS)}
-OBS_INIT_STATUS = _OBS["init_status"]
-OBS_DEVICE_START_STATUS = _OBS["device_start_status"]
-OBS_QUEUE_STATUS = _OBS["queue_status"]
-OBS_DISC_START_STATUS = _OBS["disc_start_status"]
-OBS_DEVICE_INFO_EVENTS = _OBS["device_info_events"]
+_SCAN_INDEX = {name: index for index, name in enumerate(diag.PEER_SCAN_FIELDS)}
+SCAN_INIT_STATUS = _SCAN_INDEX["init_status"]
+SCAN_DEVICE_START_STATUS = _SCAN_INDEX["device_start_status"]
+SCAN_QUEUE_STATUS = _SCAN_INDEX["queue_status"]
+SCAN_DISC_START_STATUS = _SCAN_INDEX["disc_start_status"]
+SCAN_DEVICE_INFO_EVENTS = _SCAN_INDEX["device_info_events"]
 
-OBSERVER_QUEUE_NO_TASK = diag.OBSERVER_QUEUE_NO_TASK
+PEER_SCAN_QUEUE_NO_TASK = diag.PEER_SCAN_QUEUE_NO_TASK
+PEER_SCAN_NOT_ATTEMPTED = diag.PEER_SCAN_NOT_ATTEMPTED
 
 TYPE_PING = 0x01
 TYPE_PONG = 0x02
@@ -91,9 +92,9 @@ class Sample:
     """Raw observations; the only input to `evaluate()`."""
 
     stage: Optional[int] = None
-    observer_before: Optional[List[int]] = None
-    observer_idle: Optional[List[int]] = None
-    observer_link: Optional[List[int]] = None
+    scan_before: Optional[List[int]] = None
+    scan_idle: Optional[List[int]] = None
+    scan_link: Optional[List[int]] = None
     link_before: Optional[List[int]] = None
     link_after: Optional[List[int]] = None
     scan_matched: bool = False
@@ -122,7 +123,7 @@ class Check:
 def _fmt_events(words: Optional[List[int]]) -> str:
     if words is None:
         return "?"
-    return str(words[OBS_DEVICE_INFO_EVENTS])
+    return str(words[SCAN_DEVICE_INFO_EVENTS])
 
 
 def _fmt_stage(stage: Optional[int]) -> str:
@@ -148,26 +149,34 @@ def evaluate(sample: Sample) -> List[Check]:
                             + ("" if sample.stage == STAGE_STARTED
                                else f", expected {_fmt_stage(STAGE_STARTED)}")))
 
-    # 2. The stack accepted the second role. The four statuses come from the
-    #    first snapshot, i.e. before any scanning window.
-    statuses = sample.observer_before
+    # 2. The stack accepted the second role. Judged from the latest snapshot:
+    #    the Central role is started from a queued TMOS event and its discovery
+    #    opens asynchronously, so the very first snapshot can legitimately still
+    #    read "not attempted" on a healthy image.
+    statuses = sample.scan_link or sample.scan_idle or sample.scan_before
     if statuses is None:
-        checks.append(Check("observer_accepted", False,
+        checks.append(Check("peerscan_accepted", False,
                             "no 0x16 reply: not the observe image"))
     else:
-        init = statuses[OBS_INIT_STATUS]
-        start = statuses[OBS_DEVICE_START_STATUS]
-        queue = statuses[OBS_QUEUE_STATUS]
-        disc = statuses[OBS_DISC_START_STATUS]
+        init = statuses[SCAN_INIT_STATUS]
+        start = statuses[SCAN_DEVICE_START_STATUS]
+        queue = statuses[SCAN_QUEUE_STATUS]
+        disc = statuses[SCAN_DISC_START_STATUS]
         ok = (init == 0 and start == 0 and queue == 0 and disc == 0)
-        detail = (f"init={init} device_start={start} queue={queue} "
-                  f"discovery={disc}")
-        if queue == OBSERVER_QUEUE_NO_TASK:
-            detail += " (no TMOS task)"
-        elif init != 0:
+
+        def _status(name, value):
+            if value == PEER_SCAN_NOT_ATTEMPTED:
+                return f"{name}=not attempted"
+            if name == "queue" and value == PEER_SCAN_QUEUE_NO_TASK:
+                return f"{name}=no TMOS task"
+            return f"{name}={value}"
+
+        detail = " ".join((_status("init", init), _status("device_start", start),
+                           _status("queue", queue), _status("discovery", disc)))
+        if init != 0:
             name = diag.STATUS.get(init & 0xFF)
             detail += f" (init rejected: {name or hex(init)})"
-        checks.append(Check("observer_accepted", ok, detail))
+        checks.append(Check("peerscan_accepted", ok, detail))
 
     # 3. Advertising is not starved: a scan from the host saw this device.
     if sample.scan_matched:
@@ -180,15 +189,15 @@ def evaluate(sample: Sample) -> List[Check]:
                             f"host scan did not find the NUS service "
                             f"({seen} advertisements seen)"))
 
-    # 4. The Observer actually receives peer advertisements.
-    before = sample.observer_before
-    idle = sample.observer_idle
+    # 4. The scan actually receives peer advertisements.
+    before = sample.scan_before
+    idle = sample.scan_idle
     if before is None or idle is None:
-        checks.append(Check("observer_rx", None,
-                            "Observer telemetry unavailable"))
+        checks.append(Check("peerscan_rx", None,
+                            "peer-scan telemetry unavailable"))
     else:
-        delta = idle[OBS_DEVICE_INFO_EVENTS] - before[OBS_DEVICE_INFO_EVENTS]
-        checks.append(Check("observer_rx", delta > 0,
+        delta = idle[SCAN_DEVICE_INFO_EVENTS] - before[SCAN_DEVICE_INFO_EVENTS]
+        checks.append(Check("peerscan_rx", delta > 0,
                             f"{_fmt_events(before)} -> {_fmt_events(idle)} "
                             f"device info events"))
 
@@ -208,15 +217,15 @@ def evaluate(sample: Sample) -> List[Check]:
         checks.append(Check("nus_link", ok, detail))
 
     # 6. Scanning survives the connection: events keep arriving while linked.
-    if idle is None or sample.observer_link is None:
+    if idle is None or sample.scan_link is None:
         checks.append(Check("scan_during_link", None,
-                            "no Observer snapshot while connected"))
+                            "no peer-scan snapshot while connected"))
     else:
-        delta = (sample.observer_link[OBS_DEVICE_INFO_EVENTS]
-                 - idle[OBS_DEVICE_INFO_EVENTS])
+        delta = (sample.scan_link[SCAN_DEVICE_INFO_EVENTS]
+                 - idle[SCAN_DEVICE_INFO_EVENTS])
         checks.append(Check("scan_during_link", delta > 0,
                             f"{_fmt_events(idle)} -> "
-                            f"{_fmt_events(sample.observer_link)} events while "
+                            f"{_fmt_events(sample.scan_link)} events while "
                             f"connected"))
 
     # 7. Link counters moved and nothing was dropped (judged from 0x15).
@@ -306,11 +315,11 @@ async def _run_hardware(args) -> Sample:
     if sample.stage is not None and sample.stage != STAGE_STARTED:
         # Still worth reporting: the observe image may be failing bring-up.
         sample.notes.append(f"{path}: stage {_fmt_stage(sample.stage)}")
-    sample.observer_before = _read_diag_words(
-        path, args.timeout, CMD_OBSERVER, diag.read_observer)
+    sample.scan_before = _read_diag_words(
+        path, args.timeout, CMD_PEER_SCAN, diag.read_peer_scan)
     sample.link_before = _read_diag_words(
         path, args.timeout, CMD_LINK, diag.read_link)
-    if (sample.stage is None and sample.observer_before is None
+    if (sample.stage is None and sample.scan_before is None
             and sample.link_before is None):
         sample.notes.append(
             f"{path} answered none of 0x12/0x15/0x16: wrong hidraw node, "
@@ -345,10 +354,10 @@ async def _run_hardware(args) -> Sample:
         sample.scan_name = best.name
         sample.scan_rssi = best.rssi
 
-    # Idle Observer window: no host link, only the board's own scanning.
+    # Idle scan window: no host link, only the board's own scanning.
     await asyncio.sleep(args.observe_wait)
-    sample.observer_idle = _read_diag_words(
-        path, args.timeout, CMD_OBSERVER, diag.read_observer)
+    sample.scan_idle = _read_diag_words(
+        path, args.timeout, CMD_PEER_SCAN, diag.read_peer_scan)
 
     if sample.scan_matched:
         if console.LINKREF is None:
@@ -382,10 +391,10 @@ async def _run_hardware(args) -> Sample:
                 pong = _find_pong(frames)
                 if pong is not None:
                     sample.pong = bytes(pong.payload)
-                # Observer window with the link up: the interesting case.
+                # Scan window with the link up: the interesting case.
                 await asyncio.sleep(args.observe_wait)
-                sample.observer_link = _read_diag_words(
-                    path, args.timeout, CMD_OBSERVER, diag.read_observer)
+                sample.scan_link = _read_diag_words(
+                    path, args.timeout, CMD_PEER_SCAN, diag.read_peer_scan)
             except Exception as exc:
                 if sample.connect_error is None:
                     sample.connect_error = f"link exchange failed: {exc}"
@@ -408,18 +417,18 @@ def _mock_sample(payload: bytes) -> Sample:
     """A synthetic all-good sample: the self-check for the verdict layer."""
     words = [0] * 15
     idle = list(words)
-    idle[OBS_DEVICE_INFO_EVENTS] = 17
+    idle[SCAN_DEVICE_INFO_EVENTS] = 17
     link = list(words)
-    link[OBS_DEVICE_INFO_EVENTS] = 23
+    link[SCAN_DEVICE_INFO_EVENTS] = 23
     link_before = [0] * 15
     link_after = list(link_before)
     link_after[LINK_RX_FRAMES] = 1
     link_after[LINK_TX_FRAMES] = 1
     return Sample(
         stage=STAGE_STARTED,
-        observer_before=words,
-        observer_idle=idle,
-        observer_link=link,
+        scan_before=words,
+        scan_idle=idle,
+        scan_link=link,
         link_before=link_before,
         link_after=link_after,
         scan_matched=True,
@@ -432,7 +441,7 @@ def _mock_sample(payload: bytes) -> Sample:
 
 
 def _last_peer_lines(words: Optional[List[int]]) -> List[str]:
-    """The Observer's most recent peer, rendered by the shared decoder.
+    """The scanner's most recent peer, rendered by the shared decoder.
 
     Printed on every run so the byte-order cross-check of BLE_DIAG.md can be
     done from this output alone (compare `last_addr_bytes` / `last_adv_data`
@@ -440,12 +449,12 @@ def _last_peer_lines(words: Optional[List[int]]) -> List[str]:
     """
     if words is None:
         return []
-    return [line for line in diag.describe_observer(words)
+    return [line for line in diag.describe_peer_scan(words)
             if line.startswith("last")]
 
 
 def _print_report(sample: Sample, checks: List[Check], backend: str) -> int:
-    print(f"Observer co-existence acceptance ({backend})")
+    print(f"Peer-scan co-existence acceptance ({backend})")
     failures = 0
     skipped = 0
     for check in checks:
@@ -462,12 +471,12 @@ def _print_report(sample: Sample, checks: List[Check], backend: str) -> int:
         print(f"  note  {note}")
 
     # Last peer seen, from the snapshot taken with the link up when there was
-    # one: after the exchange the Observer is at its most informative.
-    for snapshot in (sample.observer_link, sample.observer_idle,
-                     sample.observer_before):
+    # one: after the exchange the scanner is at its most informative.
+    for snapshot in (sample.scan_link, sample.scan_idle,
+                     sample.scan_before):
         lines = _last_peer_lines(snapshot)
         if lines:
-            print("last peer seen by the Observer:")
+            print("last peer seen by the scanner:")
             for line in lines:
                 print(f"  {line}")
             break
@@ -502,7 +511,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--scan-timeout", type=float, default=10.0,
                         help="host scan window, seconds")
     parser.add_argument("--observe-wait", type=float, default=5.0,
-                        help="Observer accumulation window, seconds")
+                        help="scan accumulation window, seconds")
     parser.add_argument("--response-timeout", type=float, default=5.0)
     parser.add_argument("--rssi-min", type=int, default=None)
     parser.add_argument("--payload", default="hello",
