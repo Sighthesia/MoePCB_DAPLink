@@ -776,6 +776,10 @@ FAIL（2 处改动 → 2 条用例 FAIL）。**本轮仍无硬件结论**：这�
 
 ## 2026-10-18 Observer 上机否决（0x18），改用 Central 角色重建镜像（新镜像**未上机**）
 
+> **本节结尾的「全部待测」已被下一条取代**（Central 版随后上机，7/7 PASS）。
+> 这里的 Observer 否决证据、镜像尺寸和 SHA 仍然有效；涉及 Central 版「未上机」的
+> 措辞按下一条读。
+
 上一节的 Observer 镜像终于上了机（BOOT0 重插、`wchisp flash`），结果是否决。
 2026-10-18 本轮复读（`ble_diag_read.py` / `--observe` / `--fault` / `--link`
 与 `ble_observe_accept.py`，板子仍是那张旧 Observer 镜像）：
@@ -873,19 +877,20 @@ libwchble 对象，`central.o` / `gap_central.o` **原来就已经被链进来**
 行，并已用临时把判据改成 `if False:` 确认它会 FAIL）、
 `test_ble_observe_accept.py` 42 例全过。
 
-⚠️ **Central 版仍无硬件结论。** 本轮读的板子跑的是**旧的 Observer 镜像**：
-0x16 的 `device_start_status`/`queue_status`/`disc_start_status` 全是 `0`
-（旧版初值），新版这里必然是 `FFFFFFFF`（未走到），这就是区分两版的现成判据。
+⚠️ **Central 版当时仍无硬件结论**（下一条记录已经补上）。本轮读的板子跑的是
+**旧的 Observer 镜像**：0x16 的 `device_start_status`/`queue_status`/`disc_start_status`
+全是 `0`（旧版初值），新版这里必然是 `FFFFFFFF`（未走到），这就是区分两版的现成判据。
 探针这轮也恢复了（`dap_probe.py --swd` 7/7 + SWD 自检 5 项全应答、`--fault`
 心跳持续增长），但**进不了 `4348:55e0`**：`wchisp info` 报
 `No WCH ISP USB device found`，需按住 BOOT0 重新上电才能烧。因此
-Central 版是否被库接受、能否在连着 NUS 时继续扫到对端、地址字节序如何，全部待测。
+Central 版是否被库接受、能否在连着 NUS 时继续扫到对端、地址字节序如何，当时全部待测。
 烧录后先看这一条：`--observe` 里三个状态变成 `SUCCESS` 而不是 `0xFFFFFFFF`，
 就说明新镜像在跑。验收命令不变：
 
     python3 firmware/tools/ble_observe_accept.py
 
-（本轮已在旧镜像上跑过一次：6/6 判据 FAIL、退出码 1，这份失败记录属于 Observer 版。）
+（本轮已在旧镜像上跑过一次：6/6 判据 FAIL、退出码 1，这份失败记录属于 Observer 版。
+下一轮同一命令在同一镜像上 7/7 PASS。）
 
 ## 2026-10-18 Central 版上机验收：Peripheral + 对端扫描共存 **7/7 PASS**
 
