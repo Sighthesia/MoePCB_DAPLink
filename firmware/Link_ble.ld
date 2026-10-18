@@ -143,6 +143,19 @@ SECTIONS
         _ebss = .;
     } > RAM
 
+    /* Crash forensics (firmware/dap/moepcb_fault_report.c) survives a reset by
+     * living outside the startup's BSS clear range (_sbss.._ebss). It is
+     * NOLOAD: nothing is written to flash for it, and nothing initialises it
+     * at boot - that is the whole point. */
+    .noinit (NOLOAD) :
+    {
+        . = ALIGN(4);
+        KEEP(*(.noinit))
+        KEEP(*(.noinit.*))
+        . = ALIGN(4);
+        PROVIDE(_enoinit = .);
+    } > RAM
+
     PROVIDE(_end = _ebss);
     PROVIDE(end = .);
 
@@ -157,5 +170,6 @@ SECTIONS
 
     ASSERT(_data_lma < ORIGIN(BLE_ROM), "application flash overlaps BLE ROM")
     ASSERT(_ebss <= _susrstack, "BLE application RAM overflow")
+    ASSERT(_enoinit <= _susrstack, ".noinit overlaps the stack")
     ASSERT((_data_lma & 3) == 0, ".data load address is not 4-byte aligned")
 }

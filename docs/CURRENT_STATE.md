@@ -3,10 +3,11 @@
 > **本文件是当前状态的唯一真相源。** 任何与本文件冲突的记述都是历史归档或已作废结论。
 > 排障历史在 `docs/ARCHIVE/`，**不可作为当前结论引用**。
 
-- 最后更新：2026-10-08
-- 变更原因：**pyocd 速率单位 bug 被发现并修正**（`-f` 单位 Hz，历史 `-f 1` 实跑 1Hz）；
-  正确单位重测后 pyOCD 1–1000kHz 全过；VCP（DMA 分支镜像）硬件验收通过，
-  DAP 无退化。详见 §2、§7.1、`docs/BENCH_LOG.md`。
+- 最后更新：2026-10-18
+- 变更原因：**BLE 合并镜像（USB+BLE 单镜像）排查**：NUS 服务声明 UUID 长度修复后
+  板子仍进不了主循环（USB 挂着但拿不到描述符、灯带不亮），已加入崩溃/卡死记录
+  （`.noinit` + IWDG + report 模式）准备取证，**尚未上机读数**。详见 §7.3 与
+  [`firmware/tools/BLE_DIAG.md`](../firmware/tools/BLE_DIAG.md)。
 
 ---
 
@@ -174,8 +175,10 @@ pyOCD 的 UID 无序列号后由端口推导，换口就变，每次 `pyocd list
   而本探针的 SWD 通路依赖那些位，所以刻意不碰。
 - 配置描述符从 64 字节（2 接口）变成 130 字节（3 接口 + 1 个 IAD），
   EP5/EP6/EP7 是这块硬件最后三个端点，用完没有余量。
-- 描述符改动全部在 `#ifdef REIMU_CDC_VCP` 内。**主运行镜像
-  `cirno_usb_dap_native_runtime.bin` 一个字节都没变**（与 HEAD 对比 sha256 全等），
+- 描述符改动全部在 `#ifdef REIMU_CDC_VCP` 内。主运行镜像
+  `cirno_usb_dap_native_runtime.bin` 的**描述符与初始化顺序仍与基线一致**；
+  2026-10-18 起它多了两条 DAP 厂商子命令（0x13/0x14 崩溃记录，见 §7.3），
+  体积从 23020 → 22944 B（只影响 `DAP_vendor.c`，未链故障模块、无 IWDG）。
   VCP 镜像出问题直接烧回它即可。
 - 「DAP 不会退化」目前是**推理**：接口 0 仍是 HID、产品字符串 `"CMSIS-DAP"` 未变，
   多出的 CDC 接口 pyocd/OpenOCD 都应忽略。⚠️ pyocd 默认优先选 v2，
@@ -209,6 +212,29 @@ pyOCD 的 UID 无序列号后由端口推导，换口就变，每次 `pyocd list
 - 也可能是 SWD 线接触、目标状态等暂态因素
 - ⚠️ **2026-10-06 更新**：§7.1 测到的 1 kHz 阈值与这条很可能**是同一类问题**（SWD 电气裕量），
   但**没有证据**说明 7.2 那次暂态就是 7.1 的表现，不许合并成一条结论。
+
+### 7.3 BLE 合并镜像（USB + BLE 单镜像）—— **未上机验收，排查中**
+
+`usb-dap-native-runtime-vcp` 现在带 `-DMOEPCB_BLE_RUNTIME`：同一个镜像里既有
+CMSIS-DAP（HID + v2）、CDC 虚拟串口，也有 WCH BLE v1.4 Peripheral（NUS）。
+**这个合并形态从未通过验收。**
+
+| 项 | 状态 |
+|---|---|
+| 编译 / 静态检查 | ✅ 五个相关 target 里四个能链（`ble-central` 是设计上的 `BLOCKED` 占位） |
+| NUS 服务注册 | ⏳ 修的是服务声明的 UUID 长度（`a4f0ae0`），**硬件未复验** |
+| 合并镜像进主循环 | ❌ **未通过**：NUS 修复后板子 USB 挂着但拿不到描述符、灯带一帧不亮 |
+| 崩溃/卡死定位 | ⏳ 已加崩溃记录 + IWDG + report 模式，**待上机读数** |
+
+- 结论边界：**「灯带一帧不亮」只能说明 CPU 没跑完 BLE 初始化或第一轮主循环**，
+  **不能**据此声称根因在 BLE 库 / LL 初始化 / PA 控件中的哪一个。
+- 手段：复位不清的 RAM 记录（`.noinit`）+ IWDG + report 模式，
+  `python3 firmware/tools/ble_diag_read.py --fault`（读）、`--fault-clear`（清并回正常路径）。
+  布局与判读表见 [`firmware/tools/BLE_DIAG.md`](../firmware/tools/BLE_DIAG.md)。
+- BLE 镜像里主序已改为 **USB 先于 BLE 启动**（非 BLE 镜像顺序未动），
+  用来区分「USB 没枚举」与「枚举后没人服务」。
+- 排查历史（阶段码 0x0F → NUS 长度 bug 的机制、libwchble.a 反汇编依据）见
+  `a4f0ae0` 提交信息与 `BLE_DIAG.md` 的判读表。
 
 ---
 

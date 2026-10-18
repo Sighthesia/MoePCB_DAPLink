@@ -11,6 +11,11 @@
 #include "moepcb_ble_transport.h"
 #include "moepcb_ble_wch.h"
 
+/* Crash-record hook (firmware/dap/moepcb_fault_report.h). Declared weak on
+ * purpose: the USB-free diagnostic images compile this file without the
+ * record module and must keep linking. */
+extern void MoEPCB_FaultReportNoteStage(uint8_t stage) __attribute__((weak));
+
 /* WCH V1.4 runtime binding. This file is compiled only by BLE runtime
  * targets; host tests and ordinary/VCP images never include the SDK header. */
 
@@ -100,6 +105,17 @@ static void ble_diag_mark(uint8_t stage, int32_t detail)
     g_ble_diag_stage = stage;
     g_ble_diag_detail = detail;
     g_ble_diag_updates++;
+
+    /* Mirror the stage into the reset-surviving crash record
+     * (firmware/dap/moepcb_fault_report.c) so a crash *or* a hang can be
+     * reported with the stage this boot reached: BSS is zeroed on every boot,
+     * the record deliberately is not. Weak so the USB-free images that carry
+     * this file without the record module (ble-peripheral-pa-test) still
+     * link - they read the stage from PC0..PC3 instead. */
+    if (MoEPCB_FaultReportNoteStage != 0)
+    {
+        MoEPCB_FaultReportNoteStage(stage);
+    }
 
 #ifdef MOEPCB_BLE_DIAG_GPIO
     {

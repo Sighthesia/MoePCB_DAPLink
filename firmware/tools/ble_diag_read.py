@@ -18,6 +18,30 @@ Response payload (framed by the magic byte, see DAP_vendor.c):
     [4..7]   detail   int32 LE, raw code the stage rejected (0 = accepted)
     [8..11]  updates  uint32 LE, how many stage records were made
 
+The same image also answers vendor sub-command 0x80 / 0x13 with a crash record
+that survives the reset (firmware/dap/moepcb_fault_report.c). When the board
+dies without ever reaching the main loop - USB attached but the host gets no
+descriptor, WS2812 strip dark - 0x12 above cannot be answered by the running
+image, because the running image *is* the one that died. The record is written
+before the reboot and read after it:
+
+    python3 firmware/tools/ble_diag_read.py --fault
+    python3 firmware/tools/ble_diag_read.py --fault --elf firmware/build/cirno_usb_dap_native_runtime_vcp.elf
+    python3 firmware/tools/ble_diag_read.py --fault-clear   # clear + reboot into BLE
+
+Fault payload (40 bytes, see moepcb_fault_report.h):
+
+    [0..3]   0x424C4544 magic ("BLED"), 0 = no record was ever written
+    [4..7]   kind   0 none / 1 HardFault / 2 IWDG (main loop stopped) / 3 NMI
+    [8..11]  fingerprint  build stamp of the image that wrote the record
+    [12..15] mcause  raw mcause CSR
+    [16..19] mepc    faulting PC (symbolized when --elf is given)
+    [20..23] mtval   raw mtval CSR
+    [24..27] heartbeat  completed main-loop iterations before the failure
+    [28..31] stage   last BLE bring-up stage reached
+    [32..35] boots   boots this record has survived (staleness check)
+    [36..39] resets  packed reset-cause flags of the boot being reported
+
 hidraw writes must be 65 bytes: a zero Report ID plus one 64-byte DAP packet.
 """
 
@@ -58,6 +82,154 @@ STAGES = {
 
 STATES = ["OFFLINE", "INITIALIZING", "ADVERTISING", "SCANNING",
           "CONNECTING", "CONNECTED", "ERROR"]
+
+# --- crash record (vendor sub-command 0x13) -------------------------------
+
+FAULT_MAGIC = 0x424C4544  # 'BLED', written by the record latch
+FAULT_KINDS = {
+    0: "NONE      no failure latched",
+    1: "HARDFAULT HardFault_Handler latched the CSRs and rebooted",
+    2: "WATCHDOG  IWDG fired: the main loop stopped without faulting",
+    3: "NMI       NMI_Handler latched the CSRs and rebooted",
+}
+RESET_FLAGS = [
+    (0, "POR"), (1, "PIN"), (2, "SFTRST"), (3, "IWDGRST"),
+    (4, "WWDGRST"), (5, "LPWR"),
+]
+# QV4/RISC-V exception codes (mcause with the interrupt bit clear).
+MCAUSE_EXC = {
+    0: "instruction address misaligned", 1: "instruction access fault",
+    2: "illegal instruction", 3: "breakpoint",
+    4: "load address misaligned", 5: "load access fault",
+    6: "store address misaligned", 7: "store access fault",
+    8: "ecall from U-mode", 9: "ecall from S-mode", 11: "ecall from M-mode",
+}
+
+
+def load_symbols(path):
+    """Minimal ELF32 symbol reader: [(addr, size, name)] sorted by address.
+
+    Deliberately toolchain-free: the point of --fault is to work on the host
+    that flashed the board, which may not have the RISC-V nm on PATH.
+    """
+    import struct
+
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except OSError as exc:
+        print(f"elf: {exc}")
+        return []
+    if data[:4] != b"\x7fELF" or data[4] != 1:
+        print(f"elf: {path} is not a 32-bit ELF")
+        return []
+
+    (shoff,) = struct.unpack_from("<I", data, 0x20)
+    shentsize, shnum, _shstrndx = struct.unpack_from("<HHH", data, 0x2E)
+    sections = []
+    for index in range(shnum):
+        fields = struct.unpack_from("<IIIIIIIIII", data, shoff + index * shentsize)
+        sections.append({
+            "type": fields[1], "offset": fields[4], "size": fields[5],
+            "link": fields[6], "entsize": fields[9],
+        })
+
+    symbols = []
+    for section in sections:
+        if section["type"] != 2:  # SHT_SYMTAB
+            continue
+        strtab = sections[section["link"]]
+        entsize = section["entsize"] or 16
+        for index in range(section["size"] // entsize):
+            off = section["offset"] + index * entsize
+            name_off, value, size, info, _other, shndx = struct.unpack_from(
+                "<IIIBBH", data, off)
+            if value == 0 or shndx == 0 or (info & 0xF) not in (1, 2):
+                continue  # skip undefined / non code+data symbols
+            start = strtab["offset"] + name_off
+            end = data.index(b"\x00", start)
+            symbols.append((value, size, data[start:end].decode("utf-8", "replace")))
+    symbols.sort()
+    return symbols
+
+
+def symbolize(symbols, addr):
+    """`name+0xNN` for the symbol containing addr, or None."""
+    import bisect
+
+    if not symbols:
+        return None
+    addresses = [symbol[0] for symbol in symbols]
+    index = bisect.bisect_right(addresses, addr) - 1
+    if index < 0:
+        return None
+    start, size, name = symbols[index]
+    if size and addr >= start + size:
+        return None
+    return f"{name}+0x{addr - start:x}"
+
+
+def read_fault(response):
+    """Decode the 40-byte crash record; None when there is no record.
+
+    Like decode() above, the record is located by its own magic rather than
+    trusted to sit at a fixed offset, so a transport that prepends a byte
+    cannot silently shift the fields.
+    """
+    if response is None:
+        return None
+    for offset in range(4):
+        if len(response) < offset + 40:
+            break
+        if int.from_bytes(response[offset:offset + 4], "little") != FAULT_MAGIC:
+            continue
+        body = response[offset:offset + 40]
+        words = [int.from_bytes(body[i * 4:i * 4 + 4], "little") for i in range(10)]
+        return {
+            "kind": words[1], "fingerprint": words[2], "mcause": words[3],
+            "mepc": words[4], "mtval": words[5], "heartbeat": words[6],
+            "stage": words[7], "boots": words[8], "resets": words[9],
+        }
+    return None
+
+
+def describe_fault(record, symbols):
+    lines = []
+    kind = record["kind"]
+    lines.append(f"kind      {kind}  {FAULT_KINDS.get(kind, 'UNKNOWN')}")
+
+    if kind in (1, 3):
+        code = record["mcause"] & 0xFF
+        lines.append(f"mcause    0x{record['mcause']:08X}  "
+                     f"{MCAUSE_EXC.get(code, 'code ' + hex(code))}")
+        where = symbolize(symbols, record["mepc"])
+        lines.append(f"mepc      0x{record['mepc']:08X}  {where or '(no --elf)'}")
+        lines.append(f"mtval     0x{record['mtval']:08X}")
+    else:
+        # A stopped loop has no CSR to latch; mepc/mcause are stale by design.
+        lines.append("mcause    -         (not latched: nothing faulted)")
+        lines.append("mepc      -         (the loop never took a trap)")
+
+    label = STAGES.get(record["stage"], "UNKNOWN")
+    lines.append(f"stage     0x{record['stage']:02X}  {label}")
+    lines.append(f"heartbeat {record['heartbeat']} main-loop iterations completed")
+    lines.append(f"boots     {record['boots']}   fingerprint 0x{record['fingerprint']:08X}")
+
+    names = [name for bit, name in RESET_FLAGS if record["resets"] & (1 << bit)]
+    lines.append(f"resets    0x{record['resets']:02X}  {', '.join(names) or 'none'}")
+
+    if record["boots"] > 1:
+        lines.append("note      this record predates the current boot: it survives "
+                     "resets until a power cycle or --fault-clear")
+    if kind == 2:
+        lines.append("note      the loop stopped but the CPU did not fault: look at "
+                     "`stage` for the last step that ran, and at firmware/dap/"
+                     "moepcb_ble_wch_runtime.c for what that stage calls")
+    if record["heartbeat"] == 0 and kind == 2:
+        lines.append("note      heartbeat 0: the bring-up never completed a full "
+                     "main-loop pass, so the stop is inside BLE/init, not the loop")
+    return lines
+
 
 # WCH bStatus_t values that show up in `detail`.
 STATUS = {
@@ -116,10 +288,10 @@ def find_hidraw():
     return None
 
 
-def read_report(path, timeout):
+def read_report(path, timeout, command=0x12):
     fd = os.open(path, os.O_RDWR)
     try:
-        packet = bytes([0x80, 0x12]).ljust(REPORT_SIZE, b"\x00")
+        packet = bytes([0x80, command]).ljust(REPORT_SIZE, b"\x00")
         os.write(fd, b"\x00" + packet)  # 65 bytes: Report ID + packet
         ready, _, _ = select.select([fd], [], [], timeout)
         if not ready:
@@ -192,11 +364,51 @@ def main():
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)
     parser.add_argument("--raw", action="store_true",
                         help="also print the raw 64-byte response")
+    parser.add_argument("--fault", action="store_true",
+                        help="read the reset-surviving crash/hang record (0x13) "
+                             "instead of the live stage (0x12)")
+    parser.add_argument("--fault-clear", action="store_true",
+                        help="clear the crash record and reboot into the normal "
+                             "BLE path (0x14)")
+    parser.add_argument("--elf", help="image to symbolize the faulting PC "
+                                      "against (default: the built VCP image)")
     args = parser.parse_args()
 
     path = args.device or find_hidraw()
     if path is None:
         sys.exit("no 1a86:8019 hidraw device found; is the probe plugged in?")
+
+    if args.fault_clear:
+        response = read_report(path, args.timeout, command=0x14)
+        if response is None:
+            sys.exit(f"{path}: no response to 0x14 (no record support, or the "
+                     "board is not running the merged image)")
+        accepted = response[1] if len(response) > 1 else None
+        print(f"fault clear: {'accepted, rebooting' if accepted else 'NOT supported'}")
+        return
+
+    if args.fault:
+        elf = args.elf or os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "..", "build", "cirno_usb_dap_native_runtime_vcp.elf")
+        symbols = load_symbols(elf) if args.elf or os.path.exists(elf) else []
+        for index in range(args.loop):
+            if index:
+                import time
+                time.sleep(args.interval)
+            response = read_report(path, args.timeout, command=0x13)
+            if args.raw and response is not None:
+                print(response.hex())
+            record = read_fault(response)
+            if record is None:
+                print(f"{path}: no crash record "
+                      f"({'timeout' if response is None else 'record never written'})")
+                continue
+            for line in describe_fault(record, symbols):
+                print(line)
+            if index + 1 < args.loop:
+                print()
+        return
 
     for index in range(args.loop):
         if index:

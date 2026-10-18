@@ -25,6 +25,7 @@
 #include "moepcb_ble_profile.h"
 #include "moepcb_ble_central.h"
 #include "moepcb_wireless_link.h"
+#include "moepcb_fault_report.h"
 #endif
 #include "DAP_config.h"
 #include "DAP.h"
@@ -85,22 +86,49 @@ volatile uint8_t HID_Set_Report_Flag = SET_REPORT_DEAL_OVER;
 int main(void)
 {
     uint8_t dap_started = 0;
+#ifdef MOEPCB_BLE_RUNTIME
+    uint8_t fault_report_mode;
+#endif
 
     SystemCoreClockUpdate();
 #ifdef MOEPCB_BLE_RUNTIME
-    /* WCH BLE bring-up uses Delay_Us during crystal/RTC initialization. Keep
-     * the same precondition as the verified BLE-only entry point. */
-    Delay_Init();
-    /* BLE is a BLE-only build concern; ordinary runtime images do not see it.
-     * The wireless link owns the single transport RX consumer, so the
-     * Central RX callback stays detached in link builds (see
-     * moepcb_wireless_link.h): CentralService's drain is then a no-op and
-     * frames are never split between two consumers. */
-    (void)MoEPCB_BleWchInit();
-    (void)MoEPCB_WirelessLinkInit();
+    /* Crash forensics first: on the boot after the BLE bring-up killed the
+     * board this returns non-zero and the bring-up is skipped entirely, so
+     * the record stays readable over USB (vendor command 0x80/0x13). See
+     * firmware/dap/moepcb_fault_report.h. */
+    fault_report_mode = (uint8_t)MoEPCB_FaultReportInit();
 #endif
+    /* USB comes up before the BLE bring-up in BLE images. The bring-up is the
+     * one step that has been observed to stop the board dead, and when it runs
+     * first there is no way to tell "USB never enumerated" apart from
+     * "enumeration was never serviced": both leave a device that pulls D+ up
+     * and then ignores the host. Coming up first pins the failure to the BLE
+     * side. Non-BLE images keep their original order unchanged (this block is
+     * the only place the order differs, and they do not compile it). */
     USBFS_RCC_Init();
     USBFS_Device_Init(ENABLE);
+
+#ifdef MOEPCB_BLE_RUNTIME
+    if (!fault_report_mode)
+    {
+        /* Independent watchdog before the risky step: a hang in the bring-up
+         * or in the main loop then reboots into the report path instead of
+         * sitting there looking like a dead USB port. */
+        MoEPCB_FaultReportArmWatchdog();
+
+        /* WCH BLE bring-up uses Delay_Us during crystal/RTC initialization.
+         * Keep the same precondition as the verified BLE-only entry point. */
+        Delay_Init();
+        /* BLE is a BLE-only build concern; ordinary runtime images do not see
+         * it. The wireless link owns the single transport RX consumer, so the
+         * Central RX callback stays detached in link builds (see
+         * moepcb_wireless_link.h): CentralService's drain is then a no-op and
+         * frames are never split between two consumers. */
+        (void)MoEPCB_BleWchInit();
+        (void)MoEPCB_WirelessLinkInit();
+        MoEPCB_FaultReportFeedWatchdog();
+    }
+#endif
 
 #if !defined(REIMU_RT_NO_DAP)
     /* The LED animation must not depend on USB enumeration: gating it behind
@@ -117,6 +145,15 @@ int main(void)
      * costs the first couple of animation frames. */
     Touch_Input_Init();
     Touch_Input_Calibrate();
+#ifdef MOEPCB_BLE_RUNTIME
+    if (fault_report_mode)
+    {
+        /* Visible marker for "this board is serving a crash report, not
+         * running BLE": one activity burst on the strip at boot. The record
+         * itself is read over USB (vendor command 0x80/0x13). */
+        LED_Activity_Event();
+    }
+#endif
 #endif
 
 #ifdef REIMU_CDC_VCP
@@ -130,12 +167,27 @@ int main(void)
     while (1)
     {
 #ifdef MOEPCB_BLE_RUNTIME
+        if (fault_report_mode)
+        {
+            /* Report mode: no BLE, no watchdog, just the DAP/USB side staying
+             * alive so the record can be read. The record is only dropped by a
+             * power cycle or by an explicit clear. */
+            if (MoEPCB_FaultReportClearPending())
+            {
+                /* Let the response for the clear command leave USB first. */
+                reimu_rt_blink_spin(4000000U);
+                NVIC_SystemReset();
+            }
+        }
+        else
+        {
         /* Fixed event budget; callbacks run here, never from BLE IRQ context.
          * Role service first (Central scan-retry gate / Peripheral
          * re-advertise countdown), then the wireless link (transport RX
          * drain through the frame parser, bounded dispatch, TX streaming).
          * Touch/LED/DAP-fill/UART-bridge keep their existing non-BLE paths
          * below and are never called from any BLE callback. */
+        MoEPCB_FaultReportHeartbeat();
         MoEPCB_BleWchService((uint16_t)MOEPCB_BLE_SERVICE_BUDGET);
 #if (MOEPCB_BLE_ROLE == MOEPCB_BLE_ROLE_CENTRAL)
         MoEPCB_BleCentralService((uint16_t)MOEPCB_BLE_SERVICE_BUDGET);
@@ -143,6 +195,10 @@ int main(void)
         MoEPCB_BleProfileAdvRetryTick();
 #endif
         MoEPCB_WirelessLinkService((uint16_t)MOEPCB_BLE_SERVICE_BUDGET);
+        /* The loop completed a full pass: kick the watchdog, which is what
+         * makes a stopped loop (not a fault) show up as a reset + report. */
+        MoEPCB_FaultReportFeedWatchdog();
+        }
 #endif
 #if !defined(REIMU_RT_NO_DAP)
         /* Same level as the animation service and never in an interrupt: an

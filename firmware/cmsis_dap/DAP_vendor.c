@@ -27,6 +27,7 @@
 
 #include "DAP_config.h"
 #include "DAP.h"
+#include "moepcb_fault_report.h"
 
 /* Touch telemetry is present only in the runtime image. Keep these weak so
  * every other image that shares DAP_vendor.c still links without pulling the
@@ -52,6 +53,12 @@ extern uint8_t MoEPCB_BleWchDiagStage(void) __attribute__((weak));
 extern int32_t MoEPCB_BleWchDiagDetail(void) __attribute__((weak));
 extern uint32_t MoEPCB_BleWchDiagUpdates(void) __attribute__((weak));
 extern int32_t MoEPCB_BleWchState(void) __attribute__((weak)); /* moepcb_ble_state_t */
+
+/* Crash/hang record (firmware/dap/moepcb_fault_report.c). Same weak-symbol
+ * arrangement: images that do not carry the record module answer with a
+ * single 0 byte instead of a payload. */
+extern uint32_t MoEPCB_FaultReportSnapshot(uint8_t *out) __attribute__((weak));
+extern void MoEPCB_FaultReportRequestClear(void) __attribute__((weak));
 
 static uint8_t ble_diag_available(void)
 {
@@ -165,6 +172,8 @@ file to the MDK-ARM project under the file group Configuration.
 #define SWDIO_DIAG_DROP_STATUS      0x10U   /* 读回请求/响应丢包计数 —— 改 DAP_PACKET_COUNT 的判据 */
 #define TOUCH_DIAG_SNAPSHOT          0x11U   /* 读三路触摸遥测快照 */
 #define BLE_DIAG_STAGE               0x12U   /* 读 BLE 启动阶段码（见 moepcb_ble_wch.h） */
+#define BLE_FAULT_RECORD             0x13U   /* 读崩溃/卡死记录（见 moepcb_fault_report.h） */
+#define BLE_FAULT_RECORD_CLEAR       0x14U   /* 清记录并重启回正常路径 */
 
 static uint8_t touch_diag_available(void)
 {
@@ -570,6 +579,50 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
           ble_diag_snapshot(response);
           response += 12U;
           num += 12U;
+          break;
+
+        case BLE_FAULT_RECORD:
+          /* 复位后仍可读的崩溃/卡死记录（.noinit，见 moepcb_fault_report.h）。
+           * 负载 40 字节，布局：
+           *   magic, kind, fingerprint, mcause, mepc, mtval  u32 LE
+           *   heartbeat, stage, boots, resets                 u32 LE
+           * 记录没被写过（或本镜像不带记录模块）时回一个 0 字节。
+           * 同样纯内存读，不进 BLE 路径：正是「主循环死了」时唯一能问的东西。 */
+          num += 1U << 16;
+          {
+            uint32_t n = 0U;
+            if (MoEPCB_FaultReportSnapshot != 0)
+            {
+              n = MoEPCB_FaultReportSnapshot(response);
+              if (n > MOEPCB_FAULT_PAYLOAD_LEN)
+              {
+                n = (uint32_t)MOEPCB_FAULT_PAYLOAD_LEN;
+              }
+            }
+            if (n == 0U)
+            {
+              response[0] = 0U;
+              n = 1U;
+            }
+            response += n;
+            num += n;
+          }
+          break;
+
+        case BLE_FAULT_RECORD_CLEAR:
+          /* 只置标志：真正的清记录+重启在主循环里做，否则应答还没发出去
+           * 板子就已经复位了。应答 [0x80, 1] 表示请求已被接受。 */
+          num += 1U << 16;
+          if (MoEPCB_FaultReportRequestClear != 0)
+          {
+            MoEPCB_FaultReportRequestClear();
+            *response++ = 1U;
+          }
+          else
+          {
+            *response++ = 0U;
+          }
+          num++;
           break;
 
         default:

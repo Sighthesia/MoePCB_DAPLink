@@ -464,12 +464,15 @@ USB_DAP_NATIVE_RUNTIME_VCP_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_vcp
 usb-dap-native-runtime-vcp: $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).hex $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).bin
 
 $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf: $(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(BLE_ADAPTER_SOURCES) $(DAP_DIR)/moepcb_ble_irq.c \
+                                           $(DAP_DIR)/moepcb_fault_report.c \
                                            $(SRC)/Peripheral/src/ch32v20x_flash.c \
                                            $(SRC)/Peripheral/src/ch32v20x_rtc.c \
                                            $(SRC)/Peripheral/src/ch32v20x_pwr.c \
                                            $(SRC)/Peripheral/src/ch32v20x_bkp.c \
+                                           $(SRC)/Peripheral/src/ch32v20x_iwdg.c \
                                            $(DEBUG)/debug.c $(STARTUP) \
                                            $(USB_DAP_NATIVE_RUNTIME_HEADERS) $(DAP_DIR)/uart_dma.h \
+                                           $(DAP_DIR)/moepcb_fault_report.h \
                                            $(BLE_SCHEDULER_SOURCE) $(BLE_LINKER_SCRIPT) Makefile | \
                                            $(BUILD) check-ble-sdk
 	$(CC) $(CPPFLAGS) $(BLE_SDK_CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) \
@@ -478,10 +481,12 @@ $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf: $(filter-out $(DAP_DIR)/dap_util.c,$(U
 		$(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
 		$(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(BLE_ADAPTER_SOURCES) \
 		$(DAP_DIR)/moepcb_ble_irq.c \
+		$(DAP_DIR)/moepcb_fault_report.c \
 		$(SRC)/Peripheral/src/ch32v20x_flash.c \
 		$(SRC)/Peripheral/src/ch32v20x_rtc.c \
 		$(SRC)/Peripheral/src/ch32v20x_pwr.c \
-		$(SRC)/Peripheral/src/ch32v20x_bkp.c $(DEBUG)/debug.c \
+		$(SRC)/Peripheral/src/ch32v20x_bkp.c \
+		$(SRC)/Peripheral/src/ch32v20x_iwdg.c $(DEBUG)/debug.c \
 		$(BLE_SCHEDULER_SOURCE) $(STARTUP) -nostdlib \
 		-T$(BLE_LINKER_SCRIPT) $(BLE_SDK_LDFLAGS) \
 		-Wl,--gc-sections,-Map=$(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).map -o $@
@@ -519,16 +524,20 @@ BLE_SELFTEST_SOURCES := $(DAP_DIR)/moepcb_ble_link_selftest_main.c \
 # needs it: the BLE bring-up calls Delay_Us() while bringing up the crystal and
 # the RTC. debug.c also defines Delay_Us(), so dap_util.c's copy has to go -
 # exactly the filter-out the VCP target already applies. Without both halves
-# these two targets do not link (Delay_Init undefined).
+# these two targets do not link (Delay_Init undefined), which predates the
+# crash-record work.
 BLE_RUNTIME_BLE_SOURCES := $(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
                            $(BLE_ADAPTER_SOURCES) \
-                           $(DAP_DIR)/moepcb_ble_irq.c
+                           $(DAP_DIR)/moepcb_ble_irq.c \
+                           $(DAP_DIR)/moepcb_fault_report.c
 BLE_RUNTIME_BLE_HARDWARE_SOURCES := $(SRC)/Peripheral/src/ch32v20x_flash.c \
                                     $(SRC)/Peripheral/src/ch32v20x_rtc.c \
                                     $(SRC)/Peripheral/src/ch32v20x_pwr.c \
                                     $(SRC)/Peripheral/src/ch32v20x_bkp.c \
+                                    $(SRC)/Peripheral/src/ch32v20x_iwdg.c \
                                     $(DEBUG)/debug.c
-BLE_RUNTIME_BLE_HEADERS := $(USB_DAP_NATIVE_RUNTIME_HEADERS) $(BLE_ADAPTER_HEADERS)
+BLE_RUNTIME_BLE_HEADERS := $(USB_DAP_NATIVE_RUNTIME_HEADERS) $(BLE_ADAPTER_HEADERS) \
+                           $(DAP_DIR)/moepcb_fault_report.h
 BLE_PA_TEST_SOURCES := $(DAP_DIR)/moepcb_ble_pa_test_main.c \
                        $(BLE_ADAPTER_SOURCES) \
                        $(DAP_DIR)/moepcb_ble_irq.c \

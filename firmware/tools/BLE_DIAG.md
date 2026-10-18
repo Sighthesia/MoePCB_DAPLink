@@ -81,6 +81,70 @@ os.close(fd)"
 | 0x13 | START_FAIL | `GAPRole_PeripheralStartDevice()` 返回非 SUCCESS |
 | 0x14 | STARTED | 启动被接受（此时才是真的进了广播） |
 
+## 崩溃/卡死记录（0x13 / 0x14）
+
+上面的阶段码由**正在运行**的镜像回答。如果镜像死在 BLE 启动里，就没人回答它了 ——
+实测症状：USB 挂着但主机拿不到描述符、灯带一帧不亮、hidraw 全部超时。
+「灯带一帧不亮」只说明 CPU 没跑完初始化或第一轮主循环，**说明不了它是在哪一步死的**。
+
+所以镜像自己在**死之前**把现场写进一段复位不清的 RAM（`.noinit` 段，
+`firmware/dap/moepcb_fault_report.c`），复位后新的一轮引导发现记录还在，就**整段跳过 BLE 启动**
+（report 模式），只用 USB 把记录吐出来 —— 这样同一个记录可以反复读，不必让板子再一次
+穿过杀死它的那条路径。
+
+```text
+请求  [0x80, 0x13]        读记录
+应答  [0x80, <40 字节负载>]
+请求  [0x80, 0x14]        清记录并重启回正常路径
+应答  [0x80, 0x01]        接受（0x00 = 本镜像没有记录模块）
+```
+
+负载布局（40 字节，`moepcb_fault_report.h`）：
+
+| 偏移 | 字段 | 含义 |
+|---|---|---|
+| 0..3 | `magic` | `0x424C4544`（"BLED"）；**全 0 = 从未写过记录** |
+| 4..7 | `kind` | 0 无 / 1 `HardFault` / 2 `IWDG`（主循环停住）/ 3 `NMI` |
+| 8..11 | `fingerprint` | 写这条记录的镜像指纹（换镜像后旧记录会被丢弃） |
+| 12..15 | `mcause` | 原始 `mcause` CSR（仅 kind 1/3 有效） |
+| 16..19 | `mepc` | 出错的那条指令地址（仅 kind 1/3 有效） |
+| 20..23 | `mtval` | 原始 `mtval` CSR |
+| 24..27 | `heartbeat` | 挂掉前完成的**主循环轮数** |
+| 28..31 | `stage` | 死时最后进入的 BLE 启动阶段（同上表） |
+| 32..35 | `boots` | 这条记录已经被读了几轮引导 |
+| 36..39 | `resets` | 本轮引导的复位原因位（POR/PIN/SFTRST/IWDGRST/…） |
+
+两个覆盖手段：
+
+- **HardFault/NMI**：handler 先把 `mcause`/`mepc`/`mtval` 落进记录再 `NVIC_SystemReset()`。
+- **卡死（无异常、纯死循环）**：异常 handler 挂不上，所以另引 IWDG（LSI 时钟，超时
+  **≫ 任何合法的一轮主循环**），在 BLE 启动**之前**武装、主循环每轮喂一次。它一旦触发，
+  下一轮引导读到 `RCC_FLAG_IWDGRST`，报 `kind=2`。
+
+```bash
+python3 firmware/tools/ble_diag_read.py --fault                  # 读记录
+python3 firmware/tools/ble_diag_read.py --fault --elf firmware/build/cirno_usb_dap_native_runtime_vcp.elf
+python3 firmware/tools/ble_diag_read.py --fault-clear            # 清掉，重启回 BLE 路径
+```
+
+`--elf` 会在主机本地解析 ELF 符号表（不依赖 RISC-V `nm` 在 PATH 里），把 `mepc`
+翻成 `函数名+偏移`，例如 `Calibration_LSI+0x42`。
+
+**怎么读**：
+
+| 记录 | 结论 |
+|---|---|
+| `kind=1` + `mepc` | 真异常。`mepc` 就是出错指令，`mcause` 低 8 位是异常类型（5 load access fault / 7 store access fault / 2 illegal instruction / 4/6 未对齐访问…） |
+| `kind=2` + `stage` + `heartbeat=0` | 没异常，是死循环，且连一轮主循环都没跑完 → 死点就在 `stage` 那一步（或它调进去的库函数）里 |
+| `kind=2` + `heartbeat>0` | 主循环跑过若干轮后停住 → 看 `stage` 与那几轮里做了什么（DAP/触摸/UART/`TMOS_SystemProcess`） |
+| `magic=0` | 没有记录：要么本镜像没链记录模块，要么它压根没死过（USB 超时是别的原因） |
+| `boots` 一直涨 | 记录在反复被读，说明板子还停在 report 模式（`--fault-clear` 才能回正常路径） |
+
+边界：**记录只回答「哪一步/哪条指令」，不回答「为什么」。** 尤其 `kind=2` 时
+`mcause`/`mepc` 是空的（没有异常就没有 CSR 可落），别把那两个字段的 0 当成结论。
+另外若死循环里 `mstatus.MIE=0`（关中断），IWDG 照样会复位，但记录里除了 `stage`
+不会有更多信息 —— 这也是一种结论。
+
 ## 判读
 
 - `0x0F NUS_SVC_FAIL` + `detail 0x02 INVALIDPARAMETER`（**2026-10-17 实际抓到的一次**）：
@@ -97,6 +161,8 @@ os.close(fd)"
 - `0x12 QUEUED` 长期不变：TMOS 没在跑，检查主循环是否还调用 `MoEPCB_BleWchService()`。
 - 脚本 **超时**（USB 已枚举、DAP 不答）：基本可以判定卡在 `TMOS_SystemProcess()` 里没返回 ——
   主循环把 BLE 服务排在 DAP 服务之前，TMOS 不返回，DAP 命令就永远轮不到。
+  **但这条只在「镜像还活着」时成立**：如果连 USB 枚举都不完整、命令一律无应答，说明镜像是死在
+  启动里（不是卡在循环里），用 `--fault` 读崩溃记录（见上节），`0x12` 不会有答案。
 - 阶段码会因 `MoEPCB_BleWchService()` 的有限重试而刷新；`updates` 明显增长说明在反复重试初始化。
 
 ## 注意
@@ -104,5 +170,7 @@ os.close(fd)"
 - 之前 `GAPRole_SetParameter()` / `GAP_SetParamValue()` 的返回值被丢弃，初始化失败也会被
   记成 `ADVERTISING`。现在这些检查是硬失败：失败即返回 -1，并留下阶段码。这条改动同时
   存在于 `usb-dap-native-runtime-vcp` 与 `ble-peripheral-pa-test`。
-- 纯 USB 镜像（`usb-dap-native-runtime`、`daplink` 等）也带这条命令，但 `flags=0`、
-  `stage=0x00`：它们没链 BLE runtime，不是故障。
+- 纯 USB 镜像（`usb-dap-native-runtime`、`daplink` 等）也带这两条命令，但 `flags=0`、
+  `stage=0x00`，`0x13` 回空（没有记录模块）、`0x14` 回 `0x00`：它们没链 BLE runtime，不是故障。
+- BLE 镜像里 **USB 初始化排在 BLE 启动之前**（本轮为了让「USB 没枚举」和「枚举后没人服务」
+  能区分开而调整的顺序），且 report 模式下一段跳过 BLE 启动。非 BLE 镜像的初始化顺序没动。
