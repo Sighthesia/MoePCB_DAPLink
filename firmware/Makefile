@@ -515,12 +515,19 @@ BLE_SELFTEST_SOURCES := $(DAP_DIR)/moepcb_ble_link_selftest_main.c \
                         $(BLE_ADAPTER_SOURCES) \
                         $(EXAMPLE)/system_ch32v20x.c \
                         $(SRC)/Peripheral/src/ch32v20x_rcc.c
-BLE_RUNTIME_BLE_SOURCES := $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(BLE_ADAPTER_SOURCES) \
+# BLE-only images need debug.c for Delay_Init(), the same way the VCP rule
+# needs it: the BLE bring-up calls Delay_Us() while bringing up the crystal and
+# the RTC. debug.c also defines Delay_Us(), so dap_util.c's copy has to go -
+# exactly the filter-out the VCP target already applies. Without both halves
+# these two targets do not link (Delay_Init undefined).
+BLE_RUNTIME_BLE_SOURCES := $(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
+                           $(BLE_ADAPTER_SOURCES) \
                            $(DAP_DIR)/moepcb_ble_irq.c
 BLE_RUNTIME_BLE_HARDWARE_SOURCES := $(SRC)/Peripheral/src/ch32v20x_flash.c \
                                     $(SRC)/Peripheral/src/ch32v20x_rtc.c \
                                     $(SRC)/Peripheral/src/ch32v20x_pwr.c \
-                                    $(SRC)/Peripheral/src/ch32v20x_bkp.c
+                                    $(SRC)/Peripheral/src/ch32v20x_bkp.c \
+                                    $(DEBUG)/debug.c
 BLE_RUNTIME_BLE_HEADERS := $(USB_DAP_NATIVE_RUNTIME_HEADERS) $(BLE_ADAPTER_HEADERS)
 BLE_PA_TEST_SOURCES := $(DAP_DIR)/moepcb_ble_pa_test_main.c \
                        $(BLE_ADAPTER_SOURCES) \
