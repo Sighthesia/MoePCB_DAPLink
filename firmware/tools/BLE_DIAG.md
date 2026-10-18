@@ -135,10 +135,17 @@ os.close(fd)"
   没有 BLE 设备」，用主机 `bleak` 扫一遍作对照。
 - `device_info_events` 涨而 0x12/0x15 仍正常：共存在固件层面成立。
 - 4..7 有两条投递路径：扫描结果直投 Central task，init-done 经 Peripheral task 转发。
-  所以 `init_done_events` 停 0 而 `device_info_events` 在涨并不矛盾——后者的开扫走的是
-  500 ms 兜底事件（`MoEPCB_BlePeerScanStart()` 里那一枪），不依赖 init-done。
-- 地址字节序**未上机确认**：主机扫描器打印的 48 位地址是这 6 字节的**反序**。
-  对已知对端对照一次再下结论（`docs/BENCH_LOG.md` 记录对照结果）。
+  2026-10-18 上机实测 `init_done_events` **整场为 0**，而 `discovery_events` 恰好
+  1.00/s、`device_info_events` 约 43–47/s —— 开扫走的是 `MoEPCB_BlePeerScanStart()`
+  里 500 tick（约 0.31 s）那一枪，init-done 那条路在本库上没有生效。该兜底是**承重的**，
+  不是冗余。（未区分：init-done 从未离开 Peripheral task，还是被投到本 task 后
+  被 `SYS_EVENT_MSG` 的排空吃掉了。）
+- 地址字节序**已上机确认**（2026-10-18）：`last_addr_bytes` 是**栈序**，主机扫描器
+  打印的 48 位地址是这 6 字节的反序。同一时间窗内主机与固件各记一遍，按反序匹配上
+  **54/59** 个地址、按正序 **0** 个；广播数据前 8 字节与主机 `manufacturer_data`
+  逐字节一致 3/3（对照组：同一时间窗内主机侧 139 个设备，故不是"随便都能对上"）。
+  注意 `last_addr_bytes` 偏大：它是「最后一个 event」的快照，不等于最新一条。
+
 
 上面这些判据已经编成一条命令
 （`firmware/tools/ble_observe_accept.py`，见 `BLE_WIRELESS.md` 的 Task 9 节）：

@@ -4,10 +4,10 @@
 > 排障历史在 `docs/ARCHIVE/`，**不可作为当前结论引用**。
 
 - 最后更新：2026-10-18
-- 变更原因：**BLE 合并镜像（USB+BLE 单镜像）排查**：NUS 服务声明 UUID 长度修复后
-  板子仍进不了主循环（USB 挂着但拿不到描述符、灯带不亮），已加入崩溃/卡死记录
-  （`.noinit` + IWDG + report 模式）准备取证，**尚未上机读数**。详见 §7.3 与
-  [`firmware/tools/BLE_DIAG.md`](../firmware/tools/BLE_DIAG.md)。
+- 变更原因：**对端扫描（Peripheral + Central 共存）上机验收 7/7 PASS** ——
+  同一镜像既广播/被 NUS 连接、又持续收对端广播（连接期间扫描速率 47.7/s vs 空闲
+  46.0/s）。Observer 版否决、Central 版通过的完整证据见 §7.4 与
+  [`docs/BENCH_LOG.md`](BENCH_LOG.md) 2026-10-18 末两条。
 
 ---
 
@@ -286,14 +286,16 @@ WCH 的 `interrupt("WCH-Interrupt-fast")` 属性，于是 vendor/BLE 库的
 - 排查历史（阶段码 0x0F → NUS 长度 bug 的机制、libwchble.a 反汇编依据）见
   `a4f0ae0` 提交信息与 `BLE_DIAG.md` 的判读表。
 
-### 7.4 对端扫描（Peripheral + Central 共存）—— **镜像已建，未上机**
+### 7.4 对端扫描（Peripheral + Central 共存）—— **2026-10-18 上机 7/7 PASS**
 
 交互灯效想知道「附近有没有另一块 MoEPCB」，需要一个镜像同时**广播/被连接**和
 **收对端广播**。目标 `usb-dap-native-runtime-observe`（VCP 镜像 + 扫描角色）。
+**结论：共存成立**（同一镜像既广播/被 NUS 连接，又持续收对端广播，连接期间扫描不降速）。
+镜像 `207436` B，抹时间戳 SHA `e6625d9f…126efa43f`，`--fault` 指纹 `0xCF59D41C`。
 
-- Observer 角色**已上机否决**（2026-10-18，板子仍是该旧镜像）：`stage=0x13 START_FAIL` /
+- Observer 角色**已上机否决**（2026-10-18）：`stage=0x13 START_FAIL` /
   `detail=0x02 INVALIDPARAMETER`、0x16 `init_status=0x18 bleInvalidRange`，
-  **固件自报 `state=2 ADVERTISING` 而空口 0 条 `MoEPCB-`**（主机两轮扫描各 45 s、73/25 条广播无一匹配），
+  **固件自报 `state=2 ADVERTISING` 而空口 0 条 `MoEPCB-`**，
   `ble_observe_accept.py` 6/6 FAIL。原因（`role.o` 逆向，已读码未单步）：
   Peripheral/Broadcaster/Observer 共用一个 `gapRole_TaskID` 槽。
   ⚠️ 旧镜像的三个状态字读出 `0` 是**假成功**（初值为 0），别当证据。
@@ -303,11 +305,19 @@ WCH 的 `interrupt("WCH-Interrupt-fast")` 属性，于是 vendor/BLE 库的
   反序不会崩，但会「配好却从未初始化」，表现为永远扫不到东西。
 - 读数：`python3 firmware/tools/ble_diag_read.py --observe`（vendor 0x16，15 个 u32）；
   状态字用哨兵 `0xFFFFFFFF` 表示「该步从未走到」，不会与 `SUCCESS(0)` 混淆。
-  **判据：看到 `FFFFFFFF` 才说明新镜像在跑；看到 `0` 还是旧镜像。**
-- 验收：`python3 firmware/tools/ble_observe_accept.py`（7 条判据）。
-- ⚠️ **Central 版未上机**：探针已恢复正常（`dap_probe.py --swd` 7/7、心跳在涨），
-  但 `wchisp info` 报 `No WCH ISP USB device found`，需按住 BOOT0 重新上电才能烧录。
-  不得据此声称共存成立。机制与构建数字见 [`docs/BENCH_LOG.md`](BENCH_LOG.md) 2026-10-18 末条。
+  **判据：看到 `FFFFFFFF` 才说明新版在跑；看到 `0` 还是旧 Observer 镜像。**
+- 验收：`python3 firmware/tools/ble_observe_accept.py`（7 条判据，两轮全 PASS）。
+- 实测速率：空闲 43–46 device-info/s、`discovery_events` 1.00/s（设计值 1 s 一轮）；
+  NUS 连着时 47.7/s（比值 1.04，**扫描不受连接影响**）。
+  ⚠️ 5 Hz 连发 PING 时读到 1.38 倍**上升**，**无机制解释，不作结论**。
+- ⚠️ `init_done_events` 整场为 0：开扫走的是 `MoEPCB_BlePeerScanStart()` 里
+  500 tick 一次性兜底，**不是** init-done 事件。该兜底承重，删了会静默停扫。
+- 地址字节序已确认：`last_addr_bytes` 为**栈序**（主机打印的反序），
+  同窗对照 54/59 反序命中、正序 0；广播前 8 字节与 `manufacturer_data` 相同 3/3。
+- ⚠️ 本轮未测：SWD/烧录通路（`openocd` 三档全 `cannot read IDR`、`pyocd` `No ACK`；
+  按纪律不据此说探针坏，`dap_probe.py --swd` 7/7）、广播间隔实测 ≈1 s 而设定 100 ms
+  （**原因未定位**）、MTU 仍 23。
+- 机制与全部数字见 [`docs/BENCH_LOG.md`](BENCH_LOG.md) 2026-10-18 末条。
 
 ---
 

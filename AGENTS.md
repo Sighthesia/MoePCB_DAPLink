@@ -62,7 +62,7 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=$TC <target>
 `daplink` / `usb-dap-native` / `usb-hid-probe`（其他诊断镜像）、
 `usb-dap-native-runtime-vcp`（**主运行镜像 + CDC-ACM 虚拟串口**，桥 USART1，见「虚拟串口」节），
 `usb-dap-native-runtime-observe`（VCP 镜像 + **对端扫描**（Central 角色），读数见 `BLE_DIAG.md` 0x16 节；
-Observer 角色已被库否决 `0x18`，勿回退），
+Observer 角色已被库否决 `0x18`，勿回退；共存已上机 7/7 PASS，扫描不受 NUS 连接影响），
 `swd-selftest` / `swd-selftest-reimu`（SWD 上电自检，PB13/PB15 与 PA5/PA7 两版）、
 `touch-selftest` / `touch-selftest-baseline`（触摸阈值 / 基线自检）、
 `check-ble-irq`（对已构建的 BLE 镜像跑向量表 `mret` 闸门，见下）。

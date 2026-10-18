@@ -497,7 +497,7 @@ placeholder; a soft reset (`--fault-clear`) was observed leaving the board
 advertising in state but silent on air until a power cycle (not retested after
 these fixes).
 
-## Task 9 peer-scan co-existence experiment (Central-role image, hardware pending)
+## Task 9 peer-scan co-existence experiment (Central-role image, hardware PASS)
 
 The interactive LED effect wants the board to know when a peer MoEPCB board is
 near. That needs one image to be a Peripheral (advertise, serve NUS, hold one
@@ -533,9 +533,9 @@ Cost, measured from the two `.elf` files (`-Os`): +20972 bytes flash
 Most of the growth is the LL scan path that `--gc-sections` now pulls in;
 `central.o` / `gap_central.o` were already linked in the Peripheral image.
 
-Acceptance (needs the BOOT0 re-plug to enter `4348:55e0`; **not yet run against
-this image**). One command drives the whole chain and prints the number it
-judged for each claim:
+Acceptance (BOOT0 re-plug into `4348:55e0`; **run on hardware, 7/7 PASS** —
+see the result block at the end of this section). One command drives the whole
+chain and prints the number it judged for each claim:
 
     python3 firmware/tools/ble_observe_accept.py            # hardware
     python3 firmware/tools/ble_observe_accept.py --json
@@ -581,3 +581,26 @@ Behind the one command, the manual steps remain:
    peer to settle the byte order noted in `BLE_DIAG.md`.
 5. Coexistence under traffic: during an active NUS connection, confirm
    `device_info_events` still climbs (scanning is not stopped by the link).
+
+**Result (2026-10-18, hardware): 7/7 PASS, run twice.** Coexistence holds —
+the Central-role scan runs next to advertising *and* next to a live NUS link.
+Measured on the board, `ble_diag_read.py --observe`, `device_info_events`
+(= 0x16 word 5):
+
+| window | device-info rate | discovery-done rate |
+|---|---|---|
+| idle, 20 s | 46.0/s | 0.99/s |
+| NUS link up, PING answered, 20 s | 47.7/s | 1.04/s |
+| NUS link up, 5 Hz 60-byte PING stream, 20 s | 63.5/s | — |
+
+The scan rate does not drop when a link exists (the climb during the traffic
+window is *not* explained: more traffic does not create more peer
+advertisements, so treat 1.38x as an unexplained positive, not as a gain).
+`init_done_events` stayed **0** for every window, so the fallback timer, not the
+device-init-done event, is what opens discovery on this library — see
+`moepcb_ble_peerscan.h`.
+
+Byte order is settled: `last_addr_bytes` is stack order, i.e. the reverse of what
+a host scanner prints. 54/59 distinct peer addresses matched across a shared
+20 s window when compared reversed and **0** when compared in order; the first
+8 advertisement bytes matched the host's `manufacturer_data` byte for byte 3/3.

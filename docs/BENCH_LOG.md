@@ -886,3 +886,82 @@ Central 版是否被库接受、能否在连着 NUS 时继续扫到对端、地�
     python3 firmware/tools/ble_observe_accept.py
 
 （本轮已在旧镜像上跑过一次：6/6 判据 FAIL、退出码 1，这份失败记录属于 Observer 版。）
+
+## 2026-10-18 Central 版上机验收：Peripheral + 对端扫描共存 **7/7 PASS**
+
+镜像 `firmware/build/cirno_usb_dap_native_runtime_observe.bin`，207436 bytes，
+抹掉编译时间戳后的 SHA-256
+`e6625d9f29fd8afd1ce5368ad9bb7f2f881dd20b2aefb1f7ab78054126efa43f`
+（与上一节同一个 bin，本轮只是终于烧上去了）。`wchisp flash` →
+`Firmware size: 207872` / `Erased 204 code flash sectors` / `Verify OK` /
+`Device reset`；烧完 `lsusb` 回到 `1a86:8019 Cirno CMSIS-DAP`。
+
+身份绑定（避免"烧的是不是这一版"变成猜测）：`--fault` 读出的
+`fingerprint 0xCF59D41C` 等于对镜像内嵌的 `Oct 18 2026 19:05:01`
+做 FNV-1a（`0x811c9dc5` 起步、`*16777619`）的结果，同一个字符串就能对上。
+新版判据也成立：三状态字 `SUCCESS` 而不是 `FFFFFFFF`/`0`。
+
+**验收命令 `ble_observe_accept.py`：7/7 PASS，跑了两轮。**
+
+| 判据 | 第 1 轮打印的数 | 第 2 轮 |
+|---|---|---|
+| `role_started` | `stage 0x14 STARTED` | 同 |
+| `peerscan_accepted` | `init=0 device_start=0 queue=0 discovery=0` | 同 |
+| `advertising` | `MoEPCB-4EE0 rssi -52 dBm` | `-56 dBm` |
+| `peerscan_rx` | `4195 -> 4875` device-info | `8315 -> 9001` |
+| `nus_link` | `PING 5 B -> PONG 5 B` | 同 |
+| `scan_during_link` | `4875 -> 5750`（连着时仍在涨） | `9001 -> 9884` |
+| `link_counters` | `rx 0->1 tx 0->1 drops 0` | `rx 1->2 tx 1->2 drops 0` |
+
+即：**同一镜像既广播/可连接、又同时在收对端广播**，"加第二角色会把广播拖死"
+这一 Observer 版的病在 Central 版上没有复现。0x12 全程 `0x14 STARTED` / `state=2`，
+`--fault` `kind=0 NONE`、`boots=1`、`resets=0x05 POR,SFTRST`，心跳持续增长到
+6.2e7。
+
+扫描速率（`--observe` 的 `device_info_events` 前后差 ÷ 窗口）：
+
+| 窗口 | device-info | discovery-done | 备注 |
+|---|---|---|---|
+| 空闲 20 s | 46.0/s | 0.99/s | |
+| NUS 连着、PONG 已回，20 s | 47.7/s | 1.04/s | 比值 1.04 |
+| NUS 连着 + 5 Hz 60 B PING 连发，20 s | 63.5/s | — | 比值 1.38，**未解释** |
+| 空闲 60 s（复测） | 43.5/s | 1.00/s | 与 20 s 窗口一致 |
+
+`discovery_events` 恒为 1.00/s 是因为 `TGAP_DISC_SCAN=1600`（1600 × 625 µs = 1 s）
+且每轮结束立刻重开，属设计值；`device_info_events` ≈ 43–47/s 是空中真实广播量
+（本机 `bleak` 同窗口 139 个设备、中位 7 次/分，我们的板子 57 次/分）。
+**连通时扫描速率不降**这一条成立；那 1.38 倍的**上升**没有对得上的机制
+（多的是链路流量，不是对端广播），只记为观察，不作为结论。
+
+`init_done_events` **整场为 0**，而 `discovery_events` 以 1.00/s 在涨 ——
+说明开扫走的不是 `GAP_DEVICE_INIT_DONE_EVENT`（那两条投递路径的逆向结论因此
+只对一半），而是 `MoEPCB_BlePeerScanStart()` 里 500 tick 的一次性兜底。
+未区分：init-done 从未离开 Peripheral task，还是被投到本 task 后让
+`SYS_EVENT_MSG` 的排空吃掉了。**该兜底是承重的，删掉会静默停扫。**
+已写进 `moepcb_ble_peerscan.c/.h` 的注释。
+
+地址字节序（上一节遗留的未测项）**已确认**：同一 20 s 窗口内主机与固件各记一遍，
+按"6 字节反序"匹配上 **54/59** 个不同地址、按正序 **0** 个；广播数据前 8 字节与
+主机 `manufacturer_data` 逐字节相同 **3/3**。`last_addr_bytes` 偏大是因为它是
+"最后一个 event"的快照，不等于最新一条。注：`bleak` 的 `AdvertisementData`
+没有 `.data`，也没有 `BLEDevice.rssi`，取值要用 `adv.manufacturer_data` /
+`adv.rssi`（本轮两次踩到，属主机侧脚本错误，不是固件问题）。
+
+顺带复测的旧未定位项：`--fault-clear`（`NVIC_SystemReset()`）之后本轮**正常**——
+`stage=0x14`、`state=2`、主机 20 s 内看到 28 次 `MoEPCB-`、扫描计数照涨
+（+920 events / +20 disco）。上一轮"重启后空口不可见"没复现，仍未定位，
+不得据此声称已修。
+
+⚠️ **本轮不能顺带声称的东西**：
+
+- SWD/烧录通路未测：`openocd` 在 `adapter speed 1/10/100` 全部
+  `cannot read IDR`，`pyocd -f 1kHz -M attach` 报 `No ACK`。按纪律这属于
+  "基准没恢复就不做对比实验"，且**不得**据此说探针坏了——`dap_probe.py --swd`
+  7/7 + SWD 自检 5 项全应答，DAP 层是好的；target 侧这轮没接/没电未确认。
+- 广播间隔未达设定值：固件写 `BLE_ADV_INTERVAL=160`（100 ms，主循环里
+  `GAP_SetParamValue(TGAP_DISC_ADV_INT_MIN/MAX)` 成功，0x12 停在 `0x14`），
+  但主机侧实测 57–63 次/分（≈1 s 一次），与 80–100 次/分不符，
+  **原因未定位**（主机侧同窗口内别的设备最高也只到 100 次/分，所以不能排除
+  是主机扫描 duty cycle 的锅）。不写进 CURRENT_STATE 的结论。
+- MTU 仍未协商（23），>100 B 帧、多从机、低功耗场景未测。
+
