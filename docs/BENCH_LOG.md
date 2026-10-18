@@ -641,3 +641,37 @@ vendor 源码镜像 `wch-broadcaster-at2401c` 改用
 `GAPROLE_STARTED` 之后 `heartbeat` 持续增长、灯带不停帧，且 `--fault` 不再出现
 `mcause=2 / mepc=0xBEEF0080`。修复后 `BB_IRQHandler` 从 4 字节裸尾跳变成 132 字节包装体
 （`nm -S` 实测；净增约 128 字节代码）。
+
+> 本节结论已于同日**上机复验通过**，见紧随其后的「2026-10-18 上机复验」一节。
+
+## 2026-10-18 上机复验：修复后合并镜像不再崩溃（PASS）
+
+镜像 `firmware/build/cirno_usb_dap_native_runtime_vcp.bin`，
+SHA-256 `376c29086dc6c246cfce495199af7ad4963afdea99f7c2da3ae7d1f4fb712626`
+（`BB_IRQHandler` = 132 字节包装体，`check_irq_mret.py` PASS）。
+烧录：芯片进 `4348:55e0` 后 `wchisp -v flash ...bin` → `Verify OK` / `Device reset`。
+
+| # | 观测 | 读数 |
+|---|---|---|
+| 1 | 复位后枚举 | `1a86:8019 QinHeng Electronics Cirno CMSIS-DAP` + `/dev/ttyACM0`（USB 活着） |
+| 2 | 启动阶段码（修复前 `0x14` 后 11 轮即死） | `stage=0x14 STARTED`、`state=2 ADVERTISING`、`detail=0`、`runtime_present=yes` |
+| 3 | 崩溃记录 | `kind=0 NONE`（无记录）、`resets=0x05 POR,SFTRST`、`fingerprint 0xB84FDC50` |
+| 4 | 存活计数 | `heartbeat` **3385826**（t≈15 s）→ **6157050**（t≈45 s），持续增长 |
+| 5 | 空中可见性（hci0，`bluetoothctl` 20 s） | `NEW Device E0:4E:7A:1C:F9:3D MoEPCB-4EE0` |
+| 6 | DAP 层未退化 | `dap_probe.py --swd`：`DAP_Info` 7/7（FW `V2.1.2`、caps `0x1100`、packet 64）、`DAP_Connect(SWD)→0201`、`SWJ_Clock→1100`、`SWJ_Sequence→1200`、`SWJ_Pins→10a3`、`Disconnect→0300` |
+| 7 | 灯带（**人眼判读，非仪器读数**） | 正常流动（用户确认；修复前是"一帧不亮"） |
+
+对照（同一台面，修复前镜像的旧记录）：`kind=1 HARDFAULT`、`mcause=0x2`、
+`mepc=0xBEEF0080`、`stage=0x14`、`heartbeat=11`、`boots=2`。
+即 `heartbeat` 11 → 3.4e6 起，是同一路径同一判据下的复现/消除对照。
+
+边界：
+
+- 本轮的「修好了」只针对**基带中断入口**这一条。`heartbeat` 增长与 DAP 应答
+  证明主循环没停；`ADVERTISING` + 空中可见证明 GAP 起的路径通；灯带正常流动
+  （用户目视确认，见上表 #7）说明修复前的「一帧不亮」也随之消失。
+- 未复验：**连接与 NUS 数据收发**（GATT client 连接、`6E400002/3` 读写通知）
+  仍未测；`ble-peripheral-pa-test` 与 MoEPCB Broadcaster 镜像本轮未烧录
+  （它们只是共享同一座 `mret` 桥，闸门 PASS，无上机读数）。
+- 探测到的 `E0:4E:7A:1C:F9:3D` 与已知 UID `3D-F9-1C-7A-4E-E0-A7-53` 前 6 字节逆序一致。
+- 复验期间未接 target；与 SWD 通路的对照见 §3/§4 的台面基线，本轮未重测 SWD 目标读数。
