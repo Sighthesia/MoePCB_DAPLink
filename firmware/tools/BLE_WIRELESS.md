@@ -398,6 +398,7 @@ disconnect flush + re-flag.
     make -C firmware test-moepcb-wireless-link
     python3 -m unittest discover -s firmware/tools -p 'test_*.py' -v
     python3 firmware/tools/moepcb_ble_console.py --help
+    python3 firmware/tools/ble_observe_accept.py --backend mock   # no hardware
 
 Optional dependency: `bleak` (for the optional real backend).  It is never
 installed implicitly.  With `--backend auto`, a missing adapter yields a
@@ -519,7 +520,40 @@ Cost, measured from the two `.elf` files (`-Os`): +10632 bytes flash
 (186060 -> 196692) and +68 bytes RAM (data+bss 22584 -> 22652) against
 `usb-dap-native-runtime-vcp`. Flash headroom stays ~58 KB of 256 KB.
 
-Acceptance (needs the BOOT0 re-plug to enter `4348:55e0`; not yet run):
+Acceptance (needs the BOOT0 re-plug to enter `4348:55e0`; not yet run). One
+command drives the whole chain and prints the number it judged for each
+claim:
+
+    python3 firmware/tools/ble_observe_accept.py            # hardware
+    python3 firmware/tools/ble_observe_accept.py --json
+    python3 firmware/tools/ble_observe_accept.py --backend mock   # verdict layer only
+
+It reads 0x12/0x15/0x16 over USB around a host scan, a NUS PING/PONG exchange,
+and a second Observer window taken *while the link is up*, then judges:
+
+| check | claim | fails when |
+|---|---|---|
+| `role_started` | the Peripheral bring-up still completes | no 0x12 reply, or stage != `0x14 STARTED` |
+| `observer_accepted` | the stack accepted the second role | `init_status` != SUCCESS, `device_start_status`/`queue_status`/`disc_start_status` != 0 |
+| `advertising` | the host scan sees `MoEPCB-XXXX` with RSSI | no matching advertisement |
+| `observer_rx` | the Observer receives peers | `device_info_events` did not climb over the idle window |
+| `nus_link` | NUS is not regressed | no PONG, or a PONG whose payload differs from the PING |
+| `scan_during_link` | scanning survives a connection | `device_info_events` stood still while connected |
+| `link_counters` | the link carried the exchange | rx/tx never moved, or any rx/tx/transport drop is non-zero |
+
+Every row prints the raw numbers behind it, so a PASS can be re-read with
+`ble_diag_read.py --observe` / `--link` on the same board rather than
+re-running it. A missing reply is a `FAIL`, never a silent pass; a check whose
+evidence window does not exist (no snapshot while connected) is `SKIP` and the
+run still exits non-zero if anything failed. The report ends with the
+Observer's last peer (`last_rssi` / `last_addr_bytes` / `last_adv_data`), which
+is what the byte-order cross-check in `BLE_DIAG.md` needs, so that comparison
+takes no second command. The verdict layer is pure and
+`firmware/tools/test_ble_observe_accept.py` drives both it and the hardware
+runner (fake probe + fake radio, 40 cases), so a defect that would print PASS
+is caught without a board.
+
+Behind the one command, the manual steps remain:
 
 1. Flash the observe image; `ble_diag_read.py` must still reach `0x14 STARTED`
    and `ble_diag_read.py --observe` must show `init_status SUCCESS` — a

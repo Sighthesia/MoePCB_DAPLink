@@ -756,3 +756,16 @@ SHA-256：
 `firmware/tools/test_ble_diag_read.py`（10 个用例，含「解码器字段顺序必须与
 `moepcb_ble_observer.h` 枚举一致、字段数必须等于 `*_DIAG_COUNT`」的漂移闸门；
 已用临时改枚举顺序确认它确实会 FAIL）。
+
+上机验收脚本 `firmware/tools/ble_observe_accept.py` 也一并落地并离线自检：
+它把 0x12/0x15/0x16 读数、主机扫描、NUS PING/PONG、「连着时再读一次 0x16」
+串成 7 条判据（`role_started` / `observer_accepted` / `advertising` /
+`observer_rx` / `nus_link` / `scan_during_link` / `link_counters`），每条打印
+它判的那个数；缺应答记 FAIL 而非静默通过，证据窗口不存在的记 SKIP 且仍以非零
+退出码收场。`firmware/tools/test_ble_observe_accept.py` 40 个用例覆盖判据层
+（每个缺陷只让它自己那条变红）与硬件编排层（假探针 + 假电台）。编排层当场抓到
+两个真实缺陷：参考 `Frame` 的字段是 `frame_type` 而非 `type`（原来会让
+`nus_link` 报「link exchange failed」），以及 `addCleanup(mock.patch.dict, …)`
+不会真的装上假 `bleak`。漂移闸门已用临时改 `CMD_OBSERVER`/`TYPE_PONG` 确认会
+FAIL（2 处改动 → 2 条用例 FAIL）。**本轮仍无硬件结论**：这一节的全部数字都来自
+离线的假探针，上机要等 BOOT0 重插后按 Task 9 节跑 `ble_observe_accept.py`。

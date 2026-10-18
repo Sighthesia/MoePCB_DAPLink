@@ -55,6 +55,7 @@ animation service.
 - [x] Task 7 host protocol tests, `moepcb_ble_console.py` (mock default, optional bleak explicit), `test_ble_reconnect.py` (36 tests, 1 skipped real-backend; no hardware PASS claims)
 - [x] Task 8 host/static verification only (2026-10-14, BENCH_LOG entry): host tests and mock flows PASS; local WCH package gate and `ble-link-selftest` now PASS; runtime/radio ACs remain open
 - [x] BLE linker/self-test boundary: `Link_ble.ld`, scheduler, startup, full WCH symbol pulls, map assertions, and freestanding `memcpy` link successfully; no runtime/radio claim
+- [x] Observer co-existence image built (`usb-dap-native-runtime-observe`, +10632 B flash / +68 B RAM); acceptance harness `firmware/tools/ble_observe_accept.py` + 38 offline cases (verdict layer and hardware orchestration with a fake probe/radio); hardware acceptance still open
 - [ ] Write BLE runtime driver and role/GATT integration
 - [ ] Implement and test MoEPCB wireless framing
 - [ ] Build firmware and run host-side parser tests

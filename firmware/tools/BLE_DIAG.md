@@ -121,6 +121,12 @@ Observer 角色另外收对端广播。前四个字段是 WCH `bStatus_t`（0 = 
 - 地址字节序**未上机确认**：主机扫描器打印的 48 位地址是这 6 字节的**反序**。
   对已知对端对照一次再下结论（`docs/BENCH_LOG.md` 记录对照结果）。
 
+上面这些判据已经编成一条命令
+（`firmware/tools/ble_observe_accept.py`，见 `BLE_WIRELESS.md` 的 Task 9 节）：
+它把 0x12/0x15/0x16 的三次读数、主机扫描、NUS PING/PONG 和「连着时再读一次
+0x16」串起来，逐条打印 PASS/FAIL 和它判的那个数。手动复核仍用
+`ble_diag_read.py --observe` / `--link`。
+
 ## 阶段码
 
 | 码 | 名字 | 含义 |
