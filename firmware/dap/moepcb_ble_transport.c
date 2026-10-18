@@ -63,10 +63,16 @@ static void kick_tx(void)
         return;
     }
     head = &g_tx_queue[g_tx_head];
+    /* Mark the chunk in flight *before* calling the backend.  The WCH V1.4
+     * adapter reports completion synchronously from inside that call; if
+     * the flag is still clear, OnNotifyComplete sees an "idle" queue and
+     * re-enters kick_tx, sending the same bytes again until the stack's
+     * notification buffers run out -- and leaves the chunk stuck. */
+    g_tx_in_flight = 1U;
     accepted = g_backend(g_conn_handle, head->data, head->len);
-    if (accepted == 0)
+    if (accepted != 0)
     {
-        g_tx_in_flight = 1U;
+        g_tx_in_flight = 0U;
     }
     /* Nonzero: stack busy -- head stays queued, no retry loop here. */
 }

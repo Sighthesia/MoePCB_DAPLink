@@ -18,6 +18,7 @@
 #define HANDLE 0x0042U
 
 static int g_backend_busy;
+static int g_backend_complete_sync;
 static unsigned g_backend_calls;
 static uint8_t g_log[8192];
 static uint16_t g_log_lens[128];
@@ -39,7 +40,17 @@ static int fake_backend(uint16_t conn_handle, const uint8_t *data,
             g_log[g_log_total++] = data[i];
         }
     }
-    return g_backend_busy ? 1 : 0;
+    if (g_backend_busy)
+    {
+        return 1;
+    }
+    if (g_backend_complete_sync)
+    {
+        /* Mimic the WCH V1.4 adapter: completion is reported from inside
+         * the send call, before the transport caller regains control. */
+        MoEPCB_BleTransportOnNotifyComplete(conn_handle, 0U);
+    }
+    return 0;
 }
 
 static void log_reset(void)
@@ -237,6 +248,13 @@ int main(void)
     assert(g_log[0] == MOEPCB_LINK_SOF_0 && g_log[1] == MOEPCB_LINK_SOF_1);
     assert(g_log[3] == MOEPCB_LINK_TYPE_PING);
     assert((g_log[4] & MOEPCB_LINK_FLAG_CONNECTION_RESET) != 0U);
+    /* The stamped flag must not invalidate the CRC. */
+    {
+        uint16_t crc = MoEPCB_LinkCrc16(&g_log[2],
+                                        (uint16_t)(g_log_total - 4U));
+        assert(crc == (uint16_t)(g_log[g_log_total - 2U] |
+                                 ((uint16_t)g_log[g_log_total - 1U] << 8)));
+    }
     assert(g_log[5] == 0U);
     drain_transport();
     /* Second frame is unflagged. */
@@ -573,7 +591,31 @@ int main(void)
                                        &seq) == MOEPCB_WIRELESS_LINK_OK);
         MoEPCB_WirelessLinkService(4U);
         assert((g_log[4] & MOEPCB_LINK_FLAG_CONNECTION_RESET) != 0U);
+        {
+            uint16_t crc = MoEPCB_LinkCrc16(&g_log[2],
+                                            (uint16_t)(g_log_total - 4U));
+            assert(crc == (uint16_t)(g_log[g_log_total - 2U] |
+                                     ((uint16_t)g_log[g_log_total - 1U] << 8)));
+        }
         drain_transport();
+        test_disconnect();
+    }
+
+    /* 15: synchronous notify completion must not re-send the same chunk. */
+    {
+        uint8_t payload[4] = {1U, 2U, 3U, 4U};
+
+        test_connect();
+        MoEPCB_WirelessLinkService(4U);
+        log_reset();
+        g_backend_complete_sync = 1;
+        assert(MoEPCB_WirelessLinkSend(MOEPCB_LINK_TYPE_EVENT, 0U, payload,
+                                       4U, &seq) == MOEPCB_WIRELESS_LINK_OK);
+        MoEPCB_WirelessLinkService(4U);
+        assert(g_backend_calls == 1U);
+        assert(g_log_calls == 1U);
+        assert(MoEPCB_BleTransportTxPendingCount() == 0U);
+        g_backend_complete_sync = 0;
         test_disconnect();
     }
 

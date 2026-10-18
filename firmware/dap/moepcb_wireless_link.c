@@ -131,15 +131,29 @@ static int tx_enqueue_raw_ex(const uint8_t *data, uint16_t len, uint8_t is_retry
     slot->sent = 0U;
     slot->is_retry = is_retry;
     slot->generation = is_retry ? g_pending_generation : 0U;
-    if (g_need_reset && len >= 5U)
+    if (g_need_reset && len >= 10U)
     {
         /* The flags field is the fifth frame byte (index 4).  Reflect the
          * stamped bit into the caller-owned buffer as well so cached or
          * pending templates carry the same flag and remain byte-identical
          * on retransmission; only the successfully queued slot cleared
-         * the pending state. */
+         * the pending state.
+         *
+         * The frame (and its CRC) was encoded before this stamp, so the
+         * CRC must be recomputed over the modified body.  Otherwise the
+         * first frame of every connection carries flags 0x80 with a CRC
+         * over flags 0x00 and any conforming peer drops it. */
+        uint8_t *caller_data = (uint8_t *)(uintptr_t)data;
+        uint16_t crc;
+
         slot->data[4] |= MOEPCB_LINK_FLAG_CONNECTION_RESET;
-        ((uint8_t *)(uintptr_t)data)[4] |= MOEPCB_LINK_FLAG_CONNECTION_RESET;
+        caller_data[4] |= MOEPCB_LINK_FLAG_CONNECTION_RESET;
+        crc = MoEPCB_LinkCrc16(&slot->data[2], (uint16_t)(len - 4U));
+        slot->data[len - 2U] = (uint8_t)(crc & 0xFFU);
+        slot->data[len - 1U] = (uint8_t)(crc >> 8);
+        crc = MoEPCB_LinkCrc16(&caller_data[2], (uint16_t)(len - 4U));
+        caller_data[len - 2U] = (uint8_t)(crc & 0xFFU);
+        caller_data[len - 1U] = (uint8_t)(crc >> 8);
         g_need_reset = 0U;
     }
     g_tx_count++;

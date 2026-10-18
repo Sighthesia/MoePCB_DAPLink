@@ -265,6 +265,15 @@ static void ble_state_changed(gapRole_States_t state, gapRoleEvent_t *event)
         MoEPCB_BleTransportOnDisconnect(handle);
         g_peripheral_conn_handle = 0U;
         MoEPCB_BleProfileOnDisconnect();
+        /* The WCH V1.4 Peripheral example restarts advertising from the
+         * link-terminated event (Peripheral_LinkTerminated); the stack does
+         * not resume it on its own.  Without this the board stays silent
+         * after the first disconnect. */
+        {
+            uint8_t advertising = TRUE;
+            (void)GAPRole_SetParameter(GAPROLE_ADVERT_ENABLED,
+                                       sizeof(advertising), &advertising);
+        }
         queue_event(MOEPCB_BLE_EVENT_DISCONNECTED, event->gap.hdr.status,
                     handle, NULL, 0U);
     }
