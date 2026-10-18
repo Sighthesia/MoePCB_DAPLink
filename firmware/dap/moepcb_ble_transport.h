@@ -45,6 +45,10 @@ typedef int (*moepcb_ble_notify_backend_t)(uint16_t conn_handle,
 
 void MoEPCB_BleTransportSetNotifyBackend(moepcb_ble_notify_backend_t backend);
 
+/* Periodic retry for a chunk the stack rejected as busy; call from the
+ * main loop after WirelessLinkService. */
+void MoEPCB_BleTransportService(void);
+
 /* Connection lifecycle, driven by the future GAP event binding. */
 void MoEPCB_BleTransportOnConnect(uint16_t conn_handle);
 void MoEPCB_BleTransportOnDisconnect(uint16_t conn_handle);

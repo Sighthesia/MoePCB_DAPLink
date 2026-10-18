@@ -82,6 +82,17 @@ void MoEPCB_BleTransportSetNotifyBackend(moepcb_ble_notify_backend_t backend)
     g_backend = backend;
 }
 
+/*
+ * Retry the head chunk after a transient stack-busy result.  The WCH V1.4
+ * notification path can reject a chunk (one TX event per connection) while
+ * the link has already handed over the whole frame; without this periodic
+ * kick the rejected chunk would sit in the queue forever.
+ */
+void MoEPCB_BleTransportService(void)
+{
+    kick_tx();
+}
+
 void MoEPCB_BleTransportOnConnect(uint16_t conn_handle)
 {
     g_connected = 1U;

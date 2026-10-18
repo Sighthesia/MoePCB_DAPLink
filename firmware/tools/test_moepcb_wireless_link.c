@@ -619,6 +619,28 @@ int main(void)
         test_disconnect();
     }
 
+    /* 16: a stack-busy head chunk is retried by the service kick. */
+    {
+        uint8_t payload[2] = {9U, 8U};
+
+        test_connect();
+        MoEPCB_WirelessLinkService(4U);
+        log_reset();
+        g_backend_busy = 1;
+        assert(MoEPCB_WirelessLinkSend(MOEPCB_LINK_TYPE_EVENT, 0U, payload,
+                                       2U, &seq) == MOEPCB_WIRELESS_LINK_OK);
+        MoEPCB_WirelessLinkService(4U);
+        assert(g_backend_calls == 1U);
+        assert(MoEPCB_BleTransportTxPendingCount() == 1U);
+        g_backend_busy = 0;
+        g_backend_complete_sync = 1;
+        MoEPCB_BleTransportService();
+        assert(g_backend_calls == 2U);
+        assert(MoEPCB_BleTransportTxPendingCount() == 0U);
+        g_backend_complete_sync = 0;
+        test_disconnect();
+    }
+
     printf("moepcb_wireless_link host tests: PASS\n");
     return 0;
 }

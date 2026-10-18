@@ -25,6 +25,7 @@
 #include "moepcb_ble_profile.h"
 #include "moepcb_ble_central.h"
 #include "moepcb_wireless_link.h"
+#include "moepcb_ble_transport.h"
 #include "moepcb_fault_report.h"
 #endif
 #include "DAP_config.h"
@@ -195,6 +196,10 @@ int main(void)
         MoEPCB_BleProfileAdvRetryTick();
 #endif
         MoEPCB_WirelessLinkService((uint16_t)MOEPCB_BLE_SERVICE_BUDGET);
+        /* Retry a chunk the stack rejected as busy.  The link hands a whole
+         * frame to the transport once; without this kick a rejected tail
+         * chunk would never be retried. */
+        MoEPCB_BleTransportService();
         /* The loop completed a full pass: kick the watchdog, which is what
          * makes a stopped loop (not a fault) show up as a reset + report. */
         MoEPCB_FaultReportFeedWatchdog();
