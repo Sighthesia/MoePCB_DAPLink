@@ -5,8 +5,9 @@
 The project-owned BLE boundary is now paired with a WCH V1.4 Peripheral
 runtime adapter. The local CH32V20x EVT package passes the minimum symbol and
 ELF/ABI checks. The Peripheral image links BLE initialization, TMOS servicing,
-GATT registration, advertising setup, and the BB/LLE interrupt boundary;
-radio discovery remains a separate hardware acceptance step.
+GATT registration, advertising setup, and the BB/LLE interrupt boundary.
+Discovery, connection, NUS RX/TX, duplicate handling and reconnect passed on
+hardware on 2026-10-18 (see `docs/BENCH_LOG.md`).
 
 The package gate is:
 
@@ -75,13 +76,14 @@ Ordinary `usb-dap-native-runtime` and
 `usb-dap-native-runtime-vcp` targets remain independent of this boundary;
 USART1/PA9/PA10 ownership is unchanged.
 
-## Task 4 boundary (Peripheral GATT UART runtime; radio acceptance pending)
+## Task 4 boundary (Peripheral GATT UART runtime; hardware acceptance passed 2026-10-18)
 
 Task 4 keeps the profile/transport API project-owned while the BLE-only WCH
 runtime binding performs GATT registration, advertising start/stop, and the
 radio notify handoff. The Peripheral image links and contains the stable
 `MoEPCB-XXXX` identity plus the NUS-compatible service UUID; phone/computer
-discovery and connection are still hardware acceptance items.
+discovery, connection and NUS RX/TX passed with a host GATT client on
+2026-10-18 (`docs/BENCH_LOG.md`).
 
 ### UUID decision (brief Step 1)
 
@@ -470,8 +472,26 @@ Proven and re-verified in this environment:
   fail closed (exit 2, no image); no guessed WCH symbols in project
   sources; ordinary/VCP dry-runs carry zero BLE tokens.
 
-Still BLOCKED: WCH runtime adapter initialization, Peripheral/Central BLE
-images, `.elf`-based descriptor checks, two-board link, RSSI/MTU/recovery
-measurements. The external EVT package and local RISC-V toolchain are present;
-the BLE linker self-test is proven, but AC-01 through AC-07 and AC-09 remain
-unchecked until radio behavior is implemented and measured.
+## 2026-10-18 link acceptance (supersedes the "Still BLOCKED" radio items)
+
+The merged `usb-dap-native-runtime-vcp` image now passes on hardware: GATT
+discovery, PING/PONG (5 B and 100 B / 6 ATT chunks), duplicate replay, unknown
+COMMAND rejection, disconnect/reconnect, and advertising recovery. Full
+command/output record is in `docs/BENCH_LOG.md` ("2026-10-18 NUS 连接与收发上机验收").
+
+Three link bugs had to be fixed first, each enough to make NUS look "not
+connected":
+
+* the connection-reset flag was stamped after encoding, invalidating the CRC
+  of the first response frame;
+* the transport marked a chunk in flight *after* the synchronous WCH notify
+  completion, so completion re-entered `kick_tx` and duplicated/stuck it;
+* a chunk rejected as busy by the stack had no retry, so the tail of a
+  multi-chunk response was never sent.
+
+Counters are available over USB with `ble_diag_read.py --link` (vendor 0x15,
+see `BLE_DIAG.md`). Still open: `MTU` stays 23 (no exchange) and frames larger
+than 100 B are untested; the Central/discovery image is still the `BLOCKED`
+placeholder; a soft reset (`--fault-clear`) was observed leaving the board
+advertising in state but silent on air until a power cycle (not retested after
+these fixes).

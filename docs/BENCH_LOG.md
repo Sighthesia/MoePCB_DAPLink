@@ -675,3 +675,49 @@ SHA-256 `376c29086dc6c246cfce495199af7ad4963afdea99f7c2da3ae7d1f4fb712626`
   （它们只是共享同一座 `mret` 桥，闸门 PASS，无上机读数）。
 - 探测到的 `E0:4E:7A:1C:F9:3D` 与已知 UID `3D-F9-1C-7A-4E-E0-A7-53` 前 6 字节逆序一致。
 - 复验期间未接 target；与 SWD 通路的对照见 §3/§4 的台面基线，本轮未重测 SWD 目标读数。
+
+## 2026-10-18 NUS 连接与收发上机验收（6/6 PASS）
+
+镜像 `firmware/build/cirno_usb_dap_native_runtime_vcp.bin`，SHA-256
+`d7f474d044bee02a84621aa3ad5f72eaa40bc81cbf6308202dc7e3fd9fb87327`（含 `5f816ec`）。
+主机：本机 Realtek `hci0` + bleak（临时 venv，不作为项目依赖）；探针
+`E0:4E:7A:1C:F9:3D`（`MoEPCB-4EE0`），RSSI `-54 dBm`。烧录 `Verify OK` / `Device reset`
+（wchisp，按住 BOOT0=U9 重新上电进入 `4348:55e0`）。
+
+| # | 用例 | 实测 |
+|---|---|---|
+| 1 | GATT 发现 | NUS 服务 1 个、RX/TX 各 1 个、CCCD 可写；`MTU=23` |
+| 2 | PING/PONG 5 B | PONG 回显 `hello`，只到达 1 次（修复后无重复） |
+| 3 | 重复 PING | 同 seq 重发 → 缓存 PONG 重放 |
+| 4 | 未知 COMMAND | 回 `ERROR`，payload `01 10 02` |
+| 5 | 100 B PING（6 分片） | PONG 100 B 完整；输入写间隔 30 ms 亦通过 |
+| 6 | 断开重连 | 断开后重新可见，重连 PING 通过 |
+
+计数判据（`python3 firmware/tools/ble_diag_read.py --link`，vendor 0x15）：
+验收后 `rx_frames=5`、`tx_frames=5`；追加一轮 30 ms/100 B 后均为 6。
+`duplicates=1`、`unknown_types=1`；
+`rx_dropped=transport_rx_dropped=transport_tx_dropped=transport_tx_errors=0`；
+`parser_crc_errors=parser_length_errors=parser_version_errors=0`。
+
+三处根因（都可单独表现为「NUS 没通」）：
+
+1. **首帧 CRC 失效**：`0x80` 连接代数标志在 `LinkEncode()` 之后才写进 flags，
+   CRC 仍按 `0x00` 计算。抓包实测 PONG 为 `4d50 0102 8007 0500 … f938`，
+   按 flags=0x00 算出的 CRC 正是 `0x38f9`（LE `f9 38`）。修复：写标志后重算
+   两处（队列槽与调用者缓冲）的 CRC。
+2. **同步完成重入**：WCH V1.4 在 `GATT_Notification()` 内同步回调
+   `OnNotifyComplete()`，而 `kick_tx()` 在调用返回后才置 `g_tx_in_flight`；
+   完成路径看到“空闲”又重入 `kick_tx`，同一分片连发（实测 2 次）并把队头卡死。
+   修复：调用前先置 in-flight，失败再清。
+3. **busy 尾片无重试**：70 B PONG（4 个通知）只到 3 个；计数 `rx_frames/tx_frames`
+   均 +1、错误全 0，说明链路已收到并派发，卡在 transport 的队头分片。修复：
+   新增 `MoEPCB_BleTransportService()`，主循环每轮 kick 一次。
+
+边界与未定位项：
+
+- `MTU` 未协商，仍是 23；更大 MTU / 更长帧未测。
+- 修复前 30 ms 写间隔失败的 40 B 帧，修复后 100 B 帧在 30 ms 间隔通过；
+  早先的“输入分片丢失”结论不成立，`transport_rx_dropped` 始终为 0。
+- **未定位**：`--fault-clear`（`NVIC_SystemReset()`）后 `stage=0x14`、`state=2`
+  但空口不可见，重新插拔（POR）后恢复；本轮修复后未复测，不归因于上述三处。
+- 本轮未接 target，SWD 目标读数未重测；DAP 层只验证到枚举和 NUS 连接共存。

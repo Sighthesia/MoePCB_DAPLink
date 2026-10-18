@@ -55,6 +55,33 @@ print(os.read(fd, 64).hex())
 os.close(fd)"
 ```
 
+## 链路/传输计数器（0x15）
+
+    python3 firmware/tools/ble_diag_read.py --link
+
+请求 `[0x80, 0x15]`；应答 `[0x80, 0x5B, 15 × u32 LE]`（61 字节，两个包型都装得下）。
+用于判定「帧没到链路」还是「响应没发出去」：
+
+| 索引 | 字段 | 含义 |
+|---|---|---|
+| 0 | rx_frames | 完整帧进入 dispatch 的次数 |
+| 1 | rx_dropped | 链路 RX 队列满丢帧 |
+| 2 | tx_frames | 完整帧交给 transport 的次数 |
+| 3 | tx_dropped | 链路 TX 队列满丢帧 |
+| 4 | tx_retries | stop-and-wait 重传次数 |
+| 5 | tx_timeouts | 重传耗尽 |
+| 6 | responses | 匹配到 pending 的应答 |
+| 7 | duplicates | 重复/过期帧 |
+| 8 | unknown_types | 未知类型（已回 ERROR） |
+| 9..11 | parser_* | 长度/版本/CRC 错误 |
+| 12 | transport_rx_dropped | transport RX 队列满 |
+| 13 | transport_tx_dropped | transport TX 队列满 |
+| 14 | transport_tx_errors | notify 状态错误 |
+
+判读：`rx_frames` 增加但主机没收到完整应答，先看 13/14；`rx_frames` 不动再看 1/9..11。
+2026-10-18 的 70 B PONG 只到 3/4 分片，就是靠「`tx_frames` 增加、12..14 全 0」
+把范围收窄到 transport 队头分片被栈 busy 拒绝。
+
 ## 阶段码
 
 | 码 | 名字 | 含义 |

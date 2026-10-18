@@ -213,21 +213,40 @@ pyOCD 的 UID 无序列号后由端口推导，换口就变，每次 `pyocd list
 - ⚠️ **2026-10-06 更新**：§7.1 测到的 1 kHz 阈值与这条很可能**是同一类问题**（SWD 电气裕量），
   但**没有证据**说明 7.2 那次暂态就是 7.1 的表现，不许合并成一条结论。
 
-### 7.3 BLE 合并镜像（USB + BLE 单镜像）—— **2026-10-18 上机通过，连接/NUS 未验**
+### 7.3 BLE 合并镜像（USB + BLE 单镜像）—— **2026-10-18 上机通过（含连接/NUS）**
 
 `usb-dap-native-runtime-vcp` 现在带 `-DMOEPCB_BLE_RUNTIME`：同一个镜像里既有
 CMSIS-DAP（HID + v2）、CDC 虚拟串口，也有 WCH BLE v1.4 Peripheral（NUS）。
 2026-10-18 前它一进主循环就死（USB 挂着但拿不到描述符、灯带一帧不亮）；**已修好并上机复验**，
-但**连接与 NUS 数据收发仍未测**。
+同日用主机 GATT client 验过连接、NUS 收发、重复帧、未知命令和断开重连。
 
 | 项 | 状态 |
 |---|---|
 | 编译 / 静态检查 | ✅ 五个相关 target 里四个能链（`ble-central` 是设计上的 `BLOCKED` 占位） |
-| NUS 服务注册 | ⏳ 修的是服务声明的 UUID 长度（`a4f0ae0`），**尚未用 GATT client 验过** |
+| NUS 服务注册 | ✅ GATT client 发现 NUS 服务、RX(0x…02)/TX(0x…03) 与 CCCD；CCCD 可写为 notify |
+| 连接 / NUS 收发 | ✅ PING/PONG 5 B 与 100 B（6 个 ATT 分片）均通过；`MTU=23` |
+| 重复 / 未知帧 | ✅ 重复 PING 走缓存重放；无业务处理器的 COMMAND 回 `ERROR`（`01 10 seq`） |
+| 断开重连 | ✅ 断开后广播恢复，重连后 PING 通过（WCH 栈不会自行恢复广播，已在 link-terminated 里补） |
+| 链路计数诊断 | ✅ `python3 firmware/tools/ble_diag_read.py --link`（vendor 0x15，15 个计数器） |
 | 合并镜像进主循环 | ✅ 2026-10-18 上机：`stage=0x14 STARTED`、`state=2 ADVERTISING`、`heartbeat` 3.39e6→6.16e6 持续增长、`--fault` = `kind=0 NONE`、灯带正常流动（用户目视） |
 | 空中可见性 | ✅ `bluetoothctl`（hci0，20 s）发现 `MoEPCB-4EE0`（`E0:4E:7A:1C:F9:3D`，与 UID 前 6 字节逆序一致） |
 | DAP/SWD 通路 | ✅ 未退化：`dap_probe.py --swd` `DAP_Info` 7/7、`DAP_Connect/SWJ_*` 应答正常 |
 | 崩溃/卡死定位 | ✅ `mcause=2 / mepc=0xBEEF0080` 已解释并消除（基带中断入口从未 `mret`，见下） |
+
+同日修掉的三处链路缺陷（都能单独让 NUS 看起来“没通”）：
+
+1. **首个响应帧 CRC 失效**：连接代数标志 `0x80` 在编码之后才写进 flags，CRC 仍按
+   `0x00` 计算，任何合规 peer 都会丢弃该帧。现在写入标志后重算 CRC（`moepcb_wireless_link.c`）。
+2. **同步 notify 完成重入**：WCH V1.4 在 `GATT_Notification()` 内同步回调完成，
+   而 `kick_tx()` 在回调返回后才置 in-flight，导致同一分片被重复发送、队列永久卡住。
+   现在先置 in-flight 再调用后端（`moepcb_ble_transport.c`）。
+3. **busy 分片无重试**：一帧响应一次性交给 transport，栈按连接事件只接受有限个通知，
+   尾片被拒后没有任何调用再 kick 它。新增 `MoEPCB_BleTransportService()` 在主循环重试
+   （70 B PONG 曾只发出 3/4 个通知）。
+
+边界：`MTU` 仍是 23（未做 MTU exchange）；100 B 帧在 30 ms 写间隔下通过，更大帧未测。
+另有一条**未定位**观察：`--fault-clear`（`NVIC_SystemReset()`）后固件自报 `ADVERTISING`
+但空口不可见，重新插拔（POR）后恢复；修复后未复测，不能归因。
 
 **根因（静态定位 → 上机证实）**：本工具链（`riscv32-esp-elf-gcc 8.4`）**忽略**
 WCH 的 `interrupt("WCH-Interrupt-fast")` 属性，于是 vendor/BLE 库的
