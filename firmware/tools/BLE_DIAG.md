@@ -82,6 +82,45 @@ os.close(fd)"
 2026-10-18 的 70 B PONG 只到 3/4 分片，就是靠「`tx_frames` 增加、12..14 全 0」
 把范围收窄到 transport 队头分片被栈 busy 拒绝。
 
+## Observer（扫描）遥测（0x16）
+
+    python3 firmware/tools/ble_diag_read.py --observe
+
+请求 `[0x80, 0x16]`；应答 `[0x80, 0x5C, 15 × u32 LE]`（61 字节）。**只有
+`usb-dap-native-runtime-observe` 镜像回答**，其余镜像回一个 `0x00`
+（弱符号缺失，和 0x15 的约定一样）。
+
+它回答的是「同一镜像能不能既被连接、又在扫描」：Peripheral 角色照常广播/连接，
+Observer 角色另外收对端广播。前四个字段是 WCH `bStatus_t`（0 = SUCCESS），
+用来定位第二个角色是在哪一步被拒：
+
+| 索引 | 字段 | 含义 |
+|---|---|---|
+| 0 | init_status | `GAPRole_ObserverInit()` |
+| 1 | device_start_status | `GAPRole_ObserverStartDevice()` |
+| 2 | queue_status | `tmos_set_event()`；`FFFFFFFF` = 没拿到 TMOS task |
+| 3 | disc_start_status | `GAPRole_ObserverStartDiscovery()` 最近一次 |
+| 4 | init_done_events | `GAP_DEVICE_INIT_DONE_EVENT` 次数 |
+| 5 | device_info_events | `GAP_DEVICE_INFO_EVENT` 次数（**每收到一条广播/扫描响应 +1**） |
+| 6 | discovery_events | `GAP_DEVICE_DISCOVERY_EVENT` 次数（扫描一轮结束） |
+| 7 | other_events | 其余 GAP opcode |
+| 8 | last_rssi | uint8，主机按 int8 还原（>127 减 256） |
+| 9 | last_addr_type | 0 public / 1 random |
+| 10..11 | last_addr_low/high | 6 字节地址，**栈序**（index 0 在前） |
+| 12 | last_data_len | 广播数据长度 |
+| 13..14 | last_data_low/high | 广播数据前 8 字节（在线 AD 顺序） |
+
+判读：
+
+- `init_status != 0`：栈不接受第二个角色，`--observe` 会把返回码翻成名字
+  （如 `0x11 bleAlreadyInRequestedMode`）。此时**不要**再解释 4..14，它们没意义。
+- `init_status=0` 但 `device_info_events` 停 0：扫描开了却没收到任何广播 ——
+  先确认附近确实有 BLE 设备（主机 `bleak` 扫一遍作对照），再怀疑「Observer 广播收、
+  Peripheral 广播发」这类射频分时问题。
+- `device_info_events` 涨而 0x12/0x15 仍正常：共存在固件层面成立。
+- 地址字节序**未上机确认**：主机扫描器打印的 48 位地址是这 6 字节的**反序**。
+  对已知对端对照一次再下结论（`docs/BENCH_LOG.md` 记录对照结果）。
+
 ## 阶段码
 
 | 码 | 名字 | 含义 |

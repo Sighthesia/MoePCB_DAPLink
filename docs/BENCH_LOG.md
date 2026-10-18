@@ -721,3 +721,38 @@ SHA-256 `376c29086dc6c246cfce495199af7ad4963afdea99f7c2da3ae7d1f4fb712626`
 - **未定位**：`--fault-clear`（`NVIC_SystemReset()`）后 `stage=0x14`、`state=2`
   但空口不可见，重新插拔（POR）后恢复；本轮修复后未复测，不归因于上述三处。
 - 本轮未接 target，SWD 目标读数未重测；DAP 层只验证到枚举和 NUS 连接共存。
+
+## 2026-10-18 Observer 双角色共存镜像（静态/构建证据，**未上机**）
+
+目标：回答「同一镜像能否既做 Peripheral（广播 + NUS 连接）又做 Observer（收对端
+广播 + RSSI）」—— 交互灯效要用的能力，也是本仓库首次把 WCH 两个角色放进一个镜像。
+官方 EVT 没有 Peripheral+Observer 的例子，库是否接受属未测项。
+
+镜像 `firmware/build/cirno_usb_dap_native_runtime_observe.bin`，大小 `197016` bytes，
+SHA-256：
+`2b371f53863d72432d3fff0358f633a1f3a99f8d1e7366b13c122783217466a6`。
+基线 `usb-dap-native-runtime-vcp.bin` 因新增 0x16 子命令重编译，新 SHA-256
+`75150cf1edfc0760c418fa3018fd032773bbb1e0554d11a8f25e4a1b9fa3a52c`
+（旧 `d7f474d0…` 对应 `5f816ec`，不再可复现，见下）；纯 `usb-dap-native-runtime.bin`
+新 SHA-256 `547e7d7de5bb54a26b2697860b6d14acbd1fb0b648da0dcb41948d8eabe85de3`。
+
+| 项 | 实测（`-Os`，工具链 `riscv32-esp-elf-gcc`） |
+|---|---|
+| text | 186060 → **196692**（+10632） |
+| data + bss | 22584 → **22652**（+68） |
+| Flash 占用 | 197016 / 262144（余 ~58 KB） |
+| RAM 占用 | 22652 / 49152（余 ~26 KB，另含 WCH 库 7 KB heap） |
+| USB 描述符 | `check_cfg_desc.py` PASS，4 接口/IAD 未变 |
+| 向量表 `mret` 闸门 | PASS（`check_irq_mret.py`），`BB_IRQHandler` 强定义 PASS |
+| `check-ble-sdk` | PASS（新增 Observer 三个符号进 `ble_symbol_contract.txt`） |
+
+本轮**只有静态/构建证据**：没有进入 `4348:55e0`（应用镜像在跑，`wchisp info`
+找不到 ISP 设备），需要按住 BOOT0 重新上电才能烧录，因此双角色是否被库接受、
+广播是否被扫描饿死、Observer 是否真的收到对端广播，**全部未测**。
+不得据此声称并存成立。验收步骤见 `firmware/tools/BLE_WIRELESS.md`「Task 9」。
+
+主机侧新增可离线验证的部分：
+`firmware/tools/ble_diag_read.py --observe`（0x16 解码）与
+`firmware/tools/test_ble_diag_read.py`（10 个用例，含「解码器字段顺序必须与
+`moepcb_ble_observer.h` 枚举一致、字段数必须等于 `*_DIAG_COUNT`」的漂移闸门；
+已用临时改枚举顺序确认它确实会 FAIL）。

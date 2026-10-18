@@ -462,7 +462,7 @@ Proven and re-verified in this environment:
   `test-moepcb-ble-central`, `test-moepcb-wireless-link` all PASS
   (wireless-link touch-rebuilt; same strict host flags).
 * `python3 -m unittest discover -s firmware/tools -p 'test_*.py'`:
-  36 tests, OK (1 skip = optional real-backend test).
+  46 tests, OK (1 skip = optional real-backend test).
 * `moepcb_ble_console.py` mock flows: `--scan` (2 mock peers),
   `--best --send-type 0x01 --no-subscribe` (connect/write/disconnect),
   `--decode-hex` (COMMAND frame verdict NEW).
@@ -495,3 +495,41 @@ than 100 B are untested; the Central/discovery image is still the `BLOCKED`
 placeholder; a soft reset (`--fault-clear`) was observed leaving the board
 advertising in state but silent on air until a power cycle (not retested after
 these fixes).
+
+## Task 9 Observer co-existence experiment (build done, hardware pending)
+
+The interactive LED effect wants the board to know when a peer MoEPCB board is
+near. That needs one image to be a Peripheral (advertise, serve NUS, hold one
+link) *and* an Observer (receive peer advertisements with address and RSSI) at
+the same time. Whether the WCH V1.4 library accepts two roles in one image is
+the open question; no vendor example combines Peripheral and Observer.
+
+New target, byte-for-byte the VCP/runtime image plus the Observer role:
+
+    make -C firmware usb-dap-native-runtime-observe
+    wchisp flash firmware/build/cirno_usb_dap_native_runtime_observe.bin
+
+Files: `firmware/dap/moepcb_ble_observer.c/.h` (role binding + counters, own
+TMOS task, no blocking work) and the readout in `DAP_vendor.c` (vendor
+`0x80/0x16`, decoded by `ble_diag_read.py --observe`, see `BLE_DIAG.md`).
+The runtime only calls `MoEPCB_BleObserverStart()` under `-DMOEPCB_BLE_OBSERVER`,
+so the shipped runtime image keeps its role set.
+
+Cost, measured from the two `.elf` files (`-Os`): +10632 bytes flash
+(186060 -> 196692) and +68 bytes RAM (data+bss 22584 -> 22652) against
+`usb-dap-native-runtime-vcp`. Flash headroom stays ~58 KB of 256 KB.
+
+Acceptance (needs the BOOT0 re-plug to enter `4348:55e0`; not yet run):
+
+1. Flash the observe image; `ble_diag_read.py` must still reach `0x14 STARTED`
+   and `ble_diag_read.py --observe` must show `init_status SUCCESS` — a
+   rejected second role is the first thing to rule out.
+2. Advertising not starved: scan from the host (`moepcb_ble_console.py
+   --backend bleak --scan`, or a phone) and see `MoEPCB-XXXX` with RSSI.
+3. NUS not regressed: run the 2026-10-18 acceptance table against this image
+   and compare `ble_diag_read.py --link` counters.
+4. Observer receives peers: `--observe` `device_info_events` must climb, with a
+   plausible `last_rssi`/`last_addr_bytes`; compare the address against a known
+   peer to settle the byte order noted in `BLE_DIAG.md`.
+5. Coexistence under traffic: during an active NUS connection, confirm
+   `device_info_events` still climbs (scanning is not stopped by the link).
