@@ -3,13 +3,16 @@
 #include "led_animation.h"
 #include "backlight.h"
 
-/* Five patterns on one runtime selector, the equivalent of the reference's
+/* Six patterns on one runtime selector, the equivalent of the reference's
  * PATTERN_MODE. 0002 Cirduino runs icy sub-mode A, icy sub-mode B and gaming and
- * cycles them on a rising edge of the skirt touch; 0001 Fraduino's primary style
- * is rainbow, and the Reimu-branch walking ripple is kept here as a fifth. The
- * selector is a variable, not a build flag: LED_Animation_SetPattern() changes
- * it live, and CIRNO_BOOT_PATTERN only picks the power-up value so each pattern
- * can be flashed and looked at on its own.
+ * cycles them on a rising edge of the skirt touch; that three-state cycle is
+ * what LED_Animation_NextPattern() reproduces. 0001 Fraduino's primary style is
+ * rainbow and the Reimu-branch walking ripple and 0005's twinklestar are kept
+ * alongside, but those three are reachable only through SetPattern() or
+ * -DCIRNO_BOOT_PATTERN -- they are not on the touch cycle. The selector is a
+ * variable, not a build flag: LED_Animation_SetPattern() changes it live, and
+ * CIRNO_BOOT_PATTERN only picks the power-up value so each pattern can be
+ * flashed and looked at on its own.
  *
  * Colour follows MoePCB's two-layer model: a style only ever writes the
  * commanded H/S/V triple, and LedUpdate() chases the actual values from it
@@ -122,20 +125,21 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
 #define CIRNO_RAINBOW_SAT         255U
 #define CIRNO_RAINBOW_TWINKLE_ODDS 250U
 
-/* Phase step for the flow patterns, in degrees of hue per LED along the chain.
+/* Phase steps for the two flow patterns. They do not share a number in the
+ * library, so they do not share one here either: forcing a single knob on both
+ * is what made gaming disagree with 0002A_Basic.
  *
- * The reference's gaming examples use 20 degrees, which suits their 9..13 LED
- * boards. On 6 LEDs that only covers 120 degrees -- inside the "under 180, so
- * same-hue soft fog" band. 60 degrees covers 300 across this chain, which is
- * the range the paradigm calls best, and it is the setting 0001 Fraduino and
- * 0002 Cirduino use for rainbow on a 6..7 LED board. */
-#define CIRNO_PHASE_STEP_DEG     60U
-
-/* gaming works in the fast counter's own units, which run 0..255 around the
- * wheel rather than 0..360 degrees. Deriving the step from the same knob keeps
- * one number to change instead of two that can disagree. */
-#define CIRNO_GAMING_PHASE_UNITS \
-    ((uint8_t)(((uint32_t)CIRNO_PHASE_STEP_DEG * 255U) / 360U))
+ * rainbow: 60 degrees of hue per LED along the chain, the step 0001 and 0002
+ * pass to rainbow() on their 6..7 LED boards (0, 60, 120, 180, 240, 300).
+ *
+ * gaming: gaming() takes its phase in the fast counter's units, not degrees --
+ * cnt_tmp = gaming_cnt - phase_shift, then map(0..255 -> 0..360). 0002A_Basic
+ * passes 0, 20, 40, 60, 80, 100, i.e. 20 counter units per LED, about 28
+ * degrees each and 141 degrees of wheel across this board's six. That is
+ * exactly the reference's own coverage (its 7 LED board has two LEDs at phase
+ * 0), so it is kept verbatim rather than widened. */
+#define CIRNO_RAINBOW_PHASE_STEP_DEG 60U
+#define CIRNO_GAMING_PHASE_UNITS     20U
 
 /* Probe activity (MoePCB::masterspark, three stages).
  *
@@ -209,6 +213,10 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
  * here -- it is what the chest touch drives. cold / heat / drunk have no input
  * on this board, so they are left out rather than stubbed.
  *
+ * Three parts of the reference's anger are reproduced, because each one is
+ * visible on its own: the hue morph, the hard lift of the actual S/V values,
+ * and pulsation. One part is deliberately not: see the hue note in LedUpdate().
+ *
  * Target -7 is the reference's number for drunk and fury alike, i.e. 353
  * degrees: magenta. */
 #define CIRNO_ANGRY_TARGET_DEG 353U
@@ -232,6 +240,20 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
 #define CIRNO_ANGRY_RISE_STEP  3U
 #define CIRNO_ANGRY_FALL_STEP  6U
 #define CIRNO_ANGRY_FLOOR_STEP 1U
+
+/* pulsation: the brightness tremor the reference runs while anger sits at its
+ * ceiling. Its update() has
+ *   if (250 < FuryGauge) { pulsation += 8; if (160 < pulsation) pulsation = 0; }
+ * and subtracts pulsation from every V_raw afterwards, so a fully angry strip
+ * sawtooths down by up to 160 levels and snaps back: 21 frames, 0.42 s, 2.4 Hz.
+ * The per-frame step is halved here for the same reason every other frame count
+ * is -- this board runs at 100 Hz, so +4 restores the same rate (41 frames,
+ * 0.41 s; the odd frame is the reset test, which the reference pays too). The
+ * 160 ceiling is a level, not a duration, so it is not halved; halving it would
+ * halve the depth of the pulse. */
+#define CIRNO_PULSATION_ARM_GAUGE 250U
+#define CIRNO_PULSATION_STEP      4U
+#define CIRNO_PULSATION_MAX       160U
 
 /* ---- acknowledge() ---------------------------------------------------------- */
 
@@ -353,6 +375,10 @@ static uint8_t brightness;
  * instantly cancelling one. */
 static uint8_t fury_gauge;
 static uint8_t fury_active;
+
+/* The reference's pulsation gauge: a sawtooth subtracted from the actual value
+ * of every LED while anger holds at its ceiling. See CIRNO_PULSATION_*. */
+static uint8_t pulsation;
 
 /* Frames of the acknowledge() sequence still to be drawn, 0 when idle. See
  * CIRNO_ACK_FRAMES for why the initial load is one more than that. */
@@ -692,38 +718,34 @@ static void LedUpdate(void)
     {
         int16_t step_q;
 
-        /* Mood overlay, exactly where MoePCB::update() has it: the style has
-         * already written the commanded H/S/V, and morphing it here rather
-         * than in a style is what lets every pattern inherit the mood for
-         * free. angry is the only one wired up -- the chest touch holds the
-         * chest pad and calls LED_Animation_SetAngry().
+        /* Mood overlay, the hue half. The reference morphs H[] at the top of
+         * its per-LED loop, i.e. on the commanded value, and the hard cut below
+         * carries it out -- so this is the same position and the same layer.
          *
-         * It only ever writes cmd_*, never raw_*. The two-layer model is the
-         * whole mechanism that keeps a global overlay from having to know
-         * about styles, and bypassing the chase here would both break that
-         * and steal the easing from the gauge: the same 1/10 and 1/30 that
-         * soften a sparkle also soften the anger ramp. The reference lifts
-         * S_raw and V_raw directly with max(), which this board deliberately
-         * does not copy.
+         * The saturation and brightness halves are NOT here. The reference
+         * applies those to S_raw / V_raw with max(), which is a lift on the
+         * actual layer, and that is what makes a chest touch land instantly
+         * instead of easing in. Doing it on cmd_* (as this file used to) made
+         * the anger a fade, which is a different effect. The lift therefore
+         * lives further down, after the chase and after a style's snap.
          *
-         * Held off during acknowledge(), because the overlay raises cmd_val
-         * to the gauge and would light the strip right back up out of the
-         * blackout the moment the chest was held across a skirt touch. The
-         * reference never has that conflict: its acknowledge() masks the timer
-         * interrupt, so update() does not run at all while the strip is
-         * blank. */
+         * Deliberate deviation: the reference morphs H[] in place, and its
+         * styles that only write H on a hit (icy, twinklestar) never restore it
+         * -- so one chest touch leaves such a strip permanently magenta. This
+         * file re-derives the hue from the style every frame, so the colour
+         * comes back when the mood settles. Reproducing the accumulation would
+         * mean letting icy stop writing its resting hue, which is the same
+         * behaviour that gives the strip its colour band.
+         *
+         * Held off during acknowledge(), because the lift raises the actual
+         * value and would light the strip right back up out of the blackout the
+         * moment the chest was held across a skirt touch. The reference never
+         * has that conflict: its acknowledge() masks the timer interrupt, so
+         * update() does not run at all while the strip is blank. */
         if ((fury_gauge != 0U) && (ack_frames_left == 0U))
         {
             cmd_hue[i] = MorphHue(cmd_hue[i], CIRNO_ANGRY_TARGET_DEG,
                                   fury_gauge);
-            if (cmd_sat[i] < fury_gauge)
-            {
-                cmd_sat[i] = fury_gauge;
-            }
-            if (cmd_val[i] < fury_gauge)
-            {
-                cmd_val[i] = fury_gauge;
-            }
         }
 
         /* Hue is the one channel the reference cuts rather than eases. */
@@ -759,6 +781,43 @@ static void LedUpdate(void)
             LedSnap(i);
         }
 
+        /* Anger's hard lift, the other half of the overlay and the reason a
+         * chest touch is instant. MoePCB::update() ends its per-LED work with
+         *   S_raw = max(S_raw, FuryGauge);
+         *   V_raw = max(V_raw, FuryGauge) - pulsation;
+         * i.e. it writes the actual layer, after the chase, which is exactly
+         * where this sits -- after the chase and after a style's snap, so a
+         * flare cannot hand back a value below the gauge and make a held chest
+         * flicker.
+         *
+         * pulsation only moves once the gauge is at its ceiling, so the strip
+         * holds full magenta first and starts trembling after it gets there. */
+        if ((fury_gauge != 0U) && (ack_frames_left == 0U))
+        {
+            if (raw_sat[i] < fury_gauge)
+            {
+                raw_sat[i] = fury_gauge;
+            }
+            /* max() first, then subtract -- that order matters. Taking the max
+             * only would leave a LED that is already at 255 (a hakkero pin, a
+             * flare) untouched, and the strip would stop trembling wherever it
+             * happens to be brightest. The reference subtracts from every LED,
+             * so the whole strip sawtooths together. */
+            if (raw_val_half[i] < (uint16_t)fury_gauge * 2U)
+            {
+                raw_val_half[i] = (uint16_t)fury_gauge * 2U;
+            }
+            if (raw_val_half[i] > (uint16_t)pulsation * 2U)
+            {
+                raw_val_half[i] = (uint16_t)(raw_val_half[i] -
+                                             (uint16_t)pulsation * 2U);
+            }
+            else
+            {
+                raw_val_half[i] = 0U;
+            }
+        }
+
         ColorFromHue(raw_hue[i], raw_sat[i],
                      (uint8_t)(raw_val_half[i] / 2U), &red, &green, &blue);
         WS2812_SetPixel(i, red, green, blue);
@@ -784,20 +843,40 @@ static void LedUpdate(void)
         {
             fury_gauge = (uint8_t)(fury_gauge + CIRNO_ANGRY_FLOOR_STEP);
         }
-    }
-    else if (fury_gauge != 0U)
-    {
-        /* The reference's falling arm is "if (0 < FuryGauge - 12) -= 12; if
-         * (0 < FuryGauge) -= 1;", which leaves a gauge of 12 or less to be
-         * walked down by the floor step alone. Kept as-is so the tail of the
-         * fall looks the same as the reference's. */
-        if (fury_gauge > CIRNO_ANGRY_FALL_STEP)
+        /* Tremor, armed only at the ceiling -- the reference's "if (250 <
+         * FuryGauge)" guard. Note it is not reset when the gauge dips back
+         * under 250 while the chest is still held; the reference keeps the last
+         * phase too, and the gauge is back at 255 within a frame. */
+        if (fury_gauge > CIRNO_PULSATION_ARM_GAUGE)
         {
-            fury_gauge = (uint8_t)(fury_gauge - CIRNO_ANGRY_FALL_STEP);
+            pulsation = (uint8_t)(pulsation + CIRNO_PULSATION_STEP);
+            if (pulsation > CIRNO_PULSATION_MAX)
+            {
+                pulsation = 0U;
+            }
         }
-        if (fury_gauge > 0U)
+    }
+    else
+    {
+        /* Releasing the chest clears the tremor immediately, as the reference's
+         * else branch does, so the strip stops trembling on the frame the
+         * finger leaves rather than after the brightness has decayed. */
+        pulsation = 0U;
+
+        if (fury_gauge != 0U)
         {
-            fury_gauge = (uint8_t)(fury_gauge - CIRNO_ANGRY_FLOOR_STEP);
+            /* The reference's falling arm is "if (0 < FuryGauge - 12) -= 12; if
+             * (0 < FuryGauge) -= 1;", which leaves a gauge of 12 or less to be
+             * walked down by the floor step alone. Kept as-is so the tail of the
+             * fall looks the same as the reference's. */
+            if (fury_gauge > CIRNO_ANGRY_FALL_STEP)
+            {
+                fury_gauge = (uint8_t)(fury_gauge - CIRNO_ANGRY_FALL_STEP);
+            }
+            if (fury_gauge > 0U)
+            {
+                fury_gauge = (uint8_t)(fury_gauge - CIRNO_ANGRY_FLOOR_STEP);
+            }
         }
     }
 
@@ -1121,7 +1200,8 @@ static void RenderRainbow(void)
                                      rainbow_twinkle_table[brightness]);
 
         cmd_hue[i] = HueWrap(wheel - (int32_t)HueFromDegrees(
-                                        ((uint32_t)i * CIRNO_PHASE_STEP_DEG)));
+                                        ((uint32_t)i *
+                                         CIRNO_RAINBOW_PHASE_STEP_DEG)));
         cmd_sat[i] = CIRNO_RAINBOW_SAT;
         cmd_val[i] = Blend8(rainbow_base_table[brightness], flash[i], fraction);
     }
@@ -1526,7 +1606,12 @@ static void RenderFrame(void)
     }
     else
     {
-        Backlight_Set(0U);
+        /* The reference lights its single-colour LED for as long as the chest
+         * is held: update() ends every frame with digitalWrite(LED0, HIGH)
+         * (off) and then re-asserts LOW (on) inside the angly_flag branch, so
+         * the light is effectively on for the whole hold. Anger therefore stays
+         * visible on the backlight even when the strip happens to be dim. */
+        Backlight_Set((fury_active != 0U) ? 1U : 0U);
 
         if (boot_frames < CIRNO_BOOT_FRAMES)
         {
@@ -1606,6 +1691,7 @@ void LED_Animation_Init(void)
     brightness = CIRNO_BOOT_BRIGHTNESS;
     fury_gauge = 0U;
     fury_active = 0U;
+    pulsation = 0U;
     ack_frames_left = 0U;
     boot_frames = 0U;
     decay_phase = 0U;
@@ -1662,10 +1748,25 @@ void LED_Animation_SetPattern(uint8_t mode)
 
 void LED_Animation_NextPattern(void)
 {
-    /* The reference cycles 0 -> 1 -> 2 on a skirt-touch rising edge. Call this
-     * from such an edge handler and hold the same "only act on the rising edge"
-     * flag, so holding the touch fires once instead of cycling continuously. */
-    pattern_mode = (uint8_t)((pattern_mode + 1U) % LED_PATTERN_COUNT);
+    /* The reference cycles 0 -> 1 -> 2 on a skirt-touch rising edge: icy sub-
+     * mode A, icy sub-mode B, gaming, then back to A. Only those three take
+     * part. rainbow, ripple and star are reachable through SetPattern() or
+     * -DCIRNO_BOOT_PATTERN but stay off the touch cycle, because a skirt press
+     * that walked six states is no longer the reference's gesture. A mode
+     * outside the cycle -- booted straight into rainbow, say -- enters it at
+     * icy A on the first press. */
+    switch (pattern_mode)
+    {
+        case LED_PATTERNICY:
+            pattern_mode = LED_PATTERNICY_STEPPED;
+            break;
+        case LED_PATTERNICY_STEPPED:
+            pattern_mode = LED_PATTERN_GAMING;
+            break;
+        default:
+            pattern_mode = LED_PATTERNICY;
+            break;
+    }
 }
 
 uint8_t LED_Animation_Pattern(void)

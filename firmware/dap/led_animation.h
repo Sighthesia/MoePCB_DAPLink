@@ -5,10 +5,11 @@
 
 /* Runtime pattern selector, the equivalent of the reference's PATTERN_MODE.
  *
- * 0002 Cirduino runs icy sub-mode A, icy sub-mode B and gaming, and cycles
- * them on a rising edge of the skirt touch. The power-up value comes from
- * -DCIRNO_BOOT_PATTERN (see firmware/Makefile PATTERN=); at runtime the skirt
- * touch moves it on through LED_Animation_NextPattern(). */
+ * 0002 Cirduino runs icy sub-mode A, icy sub-mode B and gaming, and cycles them
+ * on a rising edge of the skirt touch. LED_Animation_NextPattern() reproduces
+ * that three-state cycle; the other three patterns are reachable only through
+ * LED_Animation_SetPattern() or -DCIRNO_BOOT_PATTERN. The power-up value comes
+ * from -DCIRNO_BOOT_PATTERN (see firmware/Makefile PATTERN=). */
 #define LED_PATTERNICY         0U /* dim standby, one LED flares and fades  */
 #define LED_PATTERNICY_STEPPED 1U /* same, but levels are held: digital feel */
 #define LED_PATTERN_RAINBOW    2U /* slow full-spectrum flow, 6 s a turn    */
@@ -30,9 +31,11 @@ uint32_t LED_Animation_Millis(void);
 
 /* Switch pattern at runtime. Out-of-range values fall back to LED_PATTERNICY. */
 void LED_Animation_SetPattern(uint8_t mode);
-/* The skirt touch's hook. Call it from that touch's rising edge and hold the
- * same "only act on the rising edge" flag, so holding the touch fires once
- * instead of cycling continuously. */
+/* The skirt touch's hook, and the reference's 0 -> 1 -> 2 cycle: icy A, icy B,
+ * gaming, back to icy A. rainbow / ripple / star are not on it -- select those
+ * with LED_Animation_SetPattern() or -DCIRNO_BOOT_PATTERN. Call it from the
+ * skirt's rising edge and hold the same "only act on the rising edge" flag, so
+ * holding the touch fires once instead of cycling continuously. */
 void LED_Animation_NextPattern(void);
 uint8_t LED_Animation_Pattern(void);
 
@@ -65,17 +68,26 @@ void LED_Animation_AddBrightness(void);
 uint8_t LED_Animation_Brightness(void);
 
 /* Angry: the global mood overlay, the equivalent of MoePCB::angry(bool). A
- * non-zero value starts a gauge that morphs the commanded hue of every LED
- * toward 353 degrees and lifts saturation and brightness to at least the
- * gauge; zero lets the gauge fall back to neutral. It is a level, not an
- * event, so the chest touch can hold it -- and it only writes commanded
- * values, so no pattern needs to know the mood exists.
+ * non-zero value starts a gauge that, while it rises:
  *
- * The reference also pulses the backlight and modulates the whole strip by a
- * pulsation term while this is up. That is left out: pulsation is a library
- * internal with no counterpart here, and folding it in would move the
- * already-tuned look of the activity override.
- */
+ *   - morphs the commanded hue of every LED toward 353 degrees;
+ *   - lifts every LED's ACTUAL saturation and brightness to at least the gauge
+ *     (the reference's max() on S_raw/V_raw), which is why the change lands
+ *     immediately rather than easing in;
+ *   - once the gauge is at its ceiling, pulses the strip with the reference's
+ *     pulsation sawtooth;
+ *   - lights the PA6 backlight for as long as the chest is held.
+ *
+ * Zero lets the gauge fall back to neutral, which drops the lift and clears the
+ * pulse on that frame; the actual values then decay through the normal chase.
+ *
+ * It is a level, not an event, so the chest touch can hold it -- and no pattern
+ * needs to know the mood exists.
+ *
+ * Deliberate deviation: the reference morphs its commanded hue in place, and
+ * the styles that only write a hue on a hit never restore it, so a single chest
+ * touch leaves an icy strip permanently magenta. Here each frame's hue comes
+ * from the style, so the colour returns once the mood settles. */
 void LED_Animation_SetAngry(uint8_t angry);
 uint8_t LED_Animation_Angry(void);
 

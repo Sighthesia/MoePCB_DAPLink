@@ -41,15 +41,15 @@
 | 20ms 节拍 + 协作式主循环 | ✅ SysTick + `STRE`（`led_animation.c:75`） |
 | 单一 render 函数 + 单一 advance 函数 | ✅ `RenderFrame()` / `AdvanceFrame()` |
 | **两层值 + `update()` 追従** | ✅ `cmd_hue/cmd_sat/cmd_val` → `raw_*` → `LedUpdate()`（H 硬切、S 每帧 1/10、V 每帧 1/30、暗端 ±0.5） |
-| **情绪 morph 钩子位置** | ✅ `LedUpdate()` 内的标注块 + `MorphHue()`，`angry` 已接真实触摸 |
+| **情绪 morph 钩子位置** | ✅ `LedUpdate()` 内的标注块 + `MorphHue()`（色相在 `cmd_*` 层），S/V 的 `max()` 抬升与 `pulsation` 在 `raw_*` 层，`angry` 已接真实触摸 |
 | 样式可直写实际值实现瞬亮 | ✅ `LedSnap()` + `snap_pending[]`，所有闪烁/走查均瞬亮 |
 | 低亮度基底 + 稀疏高光（`icy` 语义） | ✅ `CIRNO_ICY_*` + `AdvanceIcyMode()` / `RenderIcyMode()`（`LED_PATTERNICY`） |
 | `icy` 子模式 B（阶梯感 + 保持上次） | ✅ `LED_PATTERNICY_STEPPED`：1/50 概率、区间随机亮度、**不衰减**（冻结即数字感） |
-| **相位扇（单样式 + 逐灯相位）** | ✅ `RenderRainbow()` / `RenderGaming()`，相位按**逻辑索引** × 60°，覆盖 300° |
+| **相位扇（单样式 + 逐灯相位）** | ✅ `RenderRainbow()` 按逻辑索引 × 60°（覆盖 300°）；`RenderGaming()` 按参考原值 × 20 计数单位（≈28°/灯，覆盖 141°） |
 | `rainbow` 慢轮 + 1/250 自然闪烁 | ✅ `LED_PATTERN_RAINBOW`，V=25，6.00 s/圈，闪烁靠两层值自己褪色 |
 | `gaming` 快轮 | ✅ `LED_PATTERN_GAMING`，V=65，`gaming_cnt += 3`（uint8 回绕），0.85 s/圈 |
 | 共享时基计数器在 `update()` 里步进 | ✅ `rainbow_cnt_q8` / `gaming_cnt` 在 `LedUpdate()` 内，切模式不重置 |
-| 运行时 `PATTERN_MODE` | ✅ `pattern_mode` + `LED_Animation_SetPattern/NextPattern/Pattern`；`-DCIRNO_BOOT_PATTERN` 只决定上电值 |
+| 运行时 `PATTERN_MODE` | ✅ `pattern_mode` + `LED_Animation_SetPattern/NextPattern/Pattern`；摸裙只循环参考那三个（0→1→3→0），`-DCIRNO_BOOT_PATTERN` 只决定上电值 |
 | 偶发闪烁 + `led_id_last` 守卫 | ✅ `icy_last_led`，**逐灯每帧**各掷一次 1/200（隔帧门控，见坑位 10） |
 | 5% 异色 accent 点缀 | ✅ `CIRNO_ICY_ACCENT_ODDS` / `CIRNO_ICY_ACCENT_HUE_DEG` |
 | S 缓慢回落（"熄火"） | ✅ 由 `LedUpdate()` 的 1/10 追従承担（不再由样式自行衰减） |
@@ -64,11 +64,14 @@
 | `LED_PATTERNICY` (0) | V 3→65 | 0002 `icy(A)` | 幽蓝微光，偶尔一颗亮起缓缓褪去 |
 | `LED_PATTERNICY_STEPPED` (1) | V 随机 3~65，冻结 | 0002 `icy(B)` | 同色但阶梯跳变，偏数字感 |
 | `LED_PATTERN_RAINBOW` (2) | V 25，S 255 | 0001 `rainbow(A)` | 6 秒一圈的完整彩虹，偶有自然闪烁 |
-| `LED_PATTERN_GAMING` (3) | V 65，S 255 | 0002/0003 `gaming` | 0.85 秒一圈的高速全彩，最亮 |
+| `LED_PATTERN_GAMING` (3) | V 65，S 255 | 0002/0003 `gaming` | 0.85 秒一圈的高速全彩，最亮；相位扇只铺 141°（参考原值） |
 | `LED_PATTERN_RIPPLE` (4) | V 3~60 | 无（Reimu 分支自创） | 一道亮带沿链走过，每 6 次事件逐颗走查 |
 | `LED_PATTERN_STAR` (5) | 底色 0，闪点 10~165 | 0005 `twinklestar(A)` | 灯带真正全黑，只有零星一点闪一下 |
 
 摸裙切模式的钩子是 `LED_Animation_NextPattern()`，由 `touch_input.c` 的裙触摸上升沿调用。
+它只循环参考的 `PATTERN_MODE` 三态：`ICY → ICY_STEPPED → GAMING → ICY`（代码里是 0→1→3→0）。
+`RAINBOW` / `RIPPLE` / `STAR` 只能用 `LED_Animation_SetPattern()` 或 `-DCIRNO_BOOT_PATTERN` 选中，
+**不在触摸循环里**——六态循环会让「摸一下裙」不再是参考的那个手势。
 
 ---
 
@@ -83,7 +86,7 @@
 | `ICY` 底色/闪点 | 1 / 40 | **3 / 65** | 6 / 165 | 9 / 255 | 1.27 次/秒，褪 1.86 s |
 | `ICY_STEPPED` 区间 | 1–40 | 3–65 | 6–165 | 9–255 | 命中 4× 于此，**不褪**（冻结即数字感） |
 | `RAINBOW` 底色 | 10 | **25** | 65 | 175 | 6.00 s/圈，300° 铺开，闪点 1.01 次/秒 |
-| `GAMING` 亮度 | 25 | **65** | 175 | 250 | 0.85 s/圈，296° 铺开 |
+| `GAMING` 亮度 | 25 | **65** | 175 | 250 | 0.85 s/圈，141° 铺开（20 计数单位 ×i） |
 | `RIPPLE` 闪点 | 18–36 | **30–60** | 76–152 | 117–235 | 每 8 帧走一格，6 次事件后逐颗走查 |
 | `STAR` 闪点（底色恒 0） | 10 | **25** | 75 | 165 | 1.25 / 1.63 / 2.05 / 2.40 次/秒，褪 0.20 / 0.50 / 0.91 / 1.16 s |
 
@@ -110,47 +113,63 @@
 - **评估图案时先让探针空闲**。活动指示会**抢占**任何图案（`gauge > 0`），
   看到脉冲不等于图案被改了。
 - **活动指示不跟亮度档走**，固定高亮，换档对它是无效的。
+- **怒的层级在活动指示之上**：它的 S/V 硬抬发生在追従末尾，比 `RenderActivity()`
+  后写，所以按住胸时 masterspark 的脉冲会被顶成品红满亮。参考的 `update()` 也是
+  这个顺序（`max(S_raw, FuryGauge)` 在后），不是 bug。
 
 ---
 
 ## 缺口清单（按建议优先级）
 
-### 1. ~~相位扇~~ — **已完成**
+### 1. ~~相位扇~~ — **已完成，且已改成参考原值**
 
-本板 6 颗灯 → `60°×i` 覆盖 300°，落在范式"180~360 最佳"区间内。
-已实现 `LED_PATTERN_RAINBOW` + `LED_PATTERN_GAMING`，共享时基计数器放在
-`LedUpdate()` 里步进，`CIRNO_STANDBY_RIPPLE` 编译期开关已换成运行时
-`pattern_mode`（`LED_Animation_SetPattern/NextPattern`）。
+彩虹：本板 6 颗灯 → `60°×i` 覆盖 300°（这是 0001/0002 给 `rainbow()` 传的步长，也是范式
+"180~360 最佳"区间内的值）。
 
-一处**有意的偏离**：参考的 `gaming` 相位步长是 20°，那是给 9~13 颗灯的板用的。
-6 颗灯按 20° 只覆盖 120°，落在"同色系柔雾"区间，层次出不来，所以本板用 60°。
+gaming：**相位步长改回参考的 20 计数单位**（`CIRNO_GAMING_PHASE_UNITS = 20`），不再用 60°。
+关键差别不是"20° vs 60°"，而是 **`gaming()` 的相位单位是快计数器（0..255），不是度数**：
+`cnt_tmp = gaming_cnt - phase_shift` 之后再 `map(0..255 → 0..360)`。0002A_Basic 传的是
+`0,20,40,60,80,100`，即每灯 20 个计数单位 ≈ 28°、6 颗共 141°。参考自己的 7 灯板也是 141°
+（它的 `LED1` 与 `LED4` 同为 0 相位）。之前那种"按 60° 反推成 42 计数单位"的写法会让
+`PATTERN_MODE 2` 的色相扇宽翻倍，看起来比参考更"彩虹化"，已废弃。
+
 参考的 `map(0,255 -> 0,360)` 在 position=255 时会算出 360°，本板显式折回 0
 （参考靠像素库把 360 当红色，语义上等价，但不该依赖下游兜底）。
 
 ### 2. ~~全局 morph 覆盖层~~ — **已完成（只有 `angry`）**
 
-`LedUpdate()` 里标注的插入点已填：`MorphHue()` 把 `cmd_hue` 沿较短弧 morph 向 353°
-（参考的 `morph()` 就是一条最短弧规则，复用 `HueBlend()` 即可），并把 `cmd_sat` /
-`cmd_val` 抬到不低于 gauge。**只写 `cmd_*`**，追従层照旧接手，所以没有任何样式代码
-被动过——这正是两层值结构的意义。
+`LedUpdate()` 的 overlay 现在分两处，和参考的两处一一对应：
+
+- **色相**：`MorphHue()` 把 `cmd_hue` 沿较短弧 morph 向 353°（参考的 `morph()` 就是一条
+  最短弧规则，复用 `HueBlend()`）。在追従之前，对应参考在 `update()` 循环顶部改 `H[]`。
+- **S/V 硬抬 + 脉动**：在追従**之后**、样式 `LedSnap()` 之后，`S_raw = max(S_raw, gauge)`、
+  `V_raw = max(V_raw, gauge − pulsation)`，对应参考在 `update()` 循环末尾改 `S_raw` / `V_raw`。
+  摸上去当帧就满品红，不是渐变。
+
+`pulsation` 已实现：gauge > 250 时每帧 `+4`、超过 160 归零，从每灯实际值里减掉
+（参考 `+8`/帧@50 Hz，折半保 0.4 s、2.5 Hz 的脉动节奏；160 是电平不是时长，不折半）。
+松开胸的当帧清零。
+
+背光：怒时 PA6 常亮（参考 `update()` 每帧 `digitalWrite(LED0, LOW)`），不再是只在
+acknowledge 时亮。
 
 `fury_active`（参考的 `angly_flag`）由 `LED_Animation_SetAngry()` 置位/清除，
 `touch_input.c` 的胸触摸是**电平**输入，按住就一直是怒的。gauge 在 `LedUpdate()`
 尾部步进（和参考在 `update()` 尾部一样，在送显之后），因此爬升速度挂在帧钟上，
 和触摸服务周期无关。
 
-一处**有意的偏离**：参考用 `max()` 直接抬 `S_raw` / `V_raw`，本板抬 `cmd_sat` /
-`cmd_val`。抬 `raw_*` 会绕过追従，破坏两层值模型，也会把 gauge 自己的缓动一起抢走。
-后果是 anger 爬升是渐变而不是瞬变，这是对的。
-
 一处**有意的偏离**：大步长按 100 Hz 折半（`+6`→`+3`，`-12`→`-6`），保底 `±1` 不折半
 （折半就是 0，gauge 会卡死）。净效果每帧 `+4` / `-7`，即约 0.64 s 变怒、0.36 s 收，
 参考是 0.85 s / 0.39 s。涨落比参考快一点，因为折不了半的保底步现在频率翻倍。
 
-`cold/heat/drunk` 留了常量位但未接输入。`pulsation` 刻意不做：它在参考里是库内部量，
-本板没有对应物，硬加会牵扯已经调定好的活动指示观感。
+一处**有意的偏离**：参考对 `H[]` 是**就地** morph，而 `icy` / `twinklestar` 只在命中时写
+`H`，所以摸过一次胸之后这几档的底色会**永久停在品红**。本板每帧都从样式重新算色相，
+退怒后颜色会回来。要复刻这个怪癖就得让 `icy` 不再每帧写自己的静止色相，那会连带去掉
+底色渐变（见 §本板事实）。
 
-情绪层与 `acknowledge()` 有一个交叉点必须留意：overlay 会把 `cmd_val` 抬到 gauge，
+`cold/heat/drunk` 留了常量位但未接输入。
+
+情绪层与 `acknowledge()` 有一个交叉点必须留意：overlay 会把实际值抬到 gauge，
 若不挡住，按住胸的同时点裙，acknowledge 的全灭会立刻被重新点亮。因此
 `LedUpdate()` 的 overlay 条件里带了 `ack_frames_left == 0`——参考没有这个冲突，
 它的 `acknowledge()` 把定时器中断屏蔽了，`update()` 根本不跑。
@@ -289,8 +308,10 @@
     灯带会"跳一下"。且步进量要按 100Hz 折半：`rainbow_cnt` +1.2°/帧 → +0.6°/帧，
     `gaming_cnt` +6/帧 → +3/帧。**写成 +1 会把 gaming 的 0.85 秒一圈拉成 2.56 秒**，
     丢掉 gaming 唯一的身份。
-13. **相位步长要按灯数选，不能照抄** —— 见上面缺口 #1 的偏离说明。判据仍是
-    步长 × (灯数-1) 落在 180~360。
+13. **相位步长：彩虹按灯数选，gaming 照抄参考** —— `rainbow` 的判据仍是
+    步长 × (灯数-1) 落在 180~360（本板 60°×5 = 300°）。`gaming` **不要**套这条：
+    它的相位单位是快计数器的 0..255，参考给 0002A_Basic 的就是每灯 20 单位
+    （≈141°，6 颗灯），照抄它才是 `PATTERN_MODE 2`。见缺口 #1。
 14. **C 的 `%` 保留被除数符号，和 Python 不同** ——
     `(uint8_t)((general_cnt - phase) % 40)` 在 `general_cnt < phase` 时，
     `int` 域的负数被截成 `246~255`（例：`0-4` → `252`），不是正确值 `36`。
@@ -353,7 +374,7 @@
 | `brightness` 0~3 | ✅ `brightness` 运行时变量 + 7 张四档表；`LED_Animation_AddBrightness()` 复刻 `brightness_add()`，默认档 1 |
 | `brightness_add()` 的立即生效 | ✅ 换档时置 `snap_pending[]`，不经过缓变（参考："イージングを無視して"） |
 | `acknowledge()` | ✅ `LED_Animation_Acknowledge()` + `RenderAcknowledge()`：**非阻塞**状态机，`ack_frames_left` 计数，`AdvanceFrame()` 减、`RenderFrame()` 画，6 帧 = 60 ms；背光走 `backlight.c` 的 PA6 |
-| `angry` morph | ✅ `MorphHue()` + `fury_gauge` / `fury_active`，只写 `cmd_*`；`cold/heat/drunk` 留空 |
+| `angry` morph | ✅ `MorphHue()`（色相，`cmd_*` 层）+ `max()` 抬 `raw_sat`/`raw_val_half` + `pulsation`；怒时 PA6 常亮；`cold/heat/drunk` 留空 |
 | 触摸上升沿 flag | ✅ `touch_input.c` 的 `touch_pressed[]`，每次服务周期重算，松开才清 |
 | `gauge` 三段式状态机 | ✅ `activity_gauge` + `RenderActivity()`，**覆盖选中图案**，0 时交还 |
 | `masterspark_charge()` | ✅ `ActivityCharge()`：直写实际值（`snap_pending`），线性 ±4/帧 |
@@ -361,7 +382,7 @@
 | `WrapDelta` | ✅ C 的 `%` 负数陷阱的归一化（坑位 14） |
 | `random_state` | `NextRandom()`（16-bit 最大周期 LFSR + `MixRandom()` 消相关） |
 | `led_id_last` 守卫 | `icy_last_led`（icy 与 rainbow 闪烁共用） |
-| `pattern1()` / `pattern2()` | ✅ `RenderPattern()` / `AdvancePattern()` 的 `switch`，6 个模式 |
+| `pattern1()` / `pattern2()` | ✅ `RenderPattern()` / `AdvancePattern()` 的 `switch`，6 个模式（触摸循环只走其中 3 个） |
 | `update()` | `LedUpdate()`（时基 + 钩子 + 追従 + 唯一 `WS2812_Show()`） |
 | `MoePCB_Task()` | `LED_Animation_Service()`（协作式主循环调用） |
 | `begin()` | `LED_Animation_Init()`（调用方需先 `WS2812_Init()`） |
@@ -415,7 +436,7 @@ make -C firmware SDK_DIR=../vendor/ch32v20x \
 
 - [ ] 走线顺序对了吗？逻辑索引 0 = 链上第 4 颗（`LED5`），不是物理第 1 颗。
 - [ ] 相位是按**逻辑索引**递增分配的，不是按物理编号？
-- [ ] 相位步长 × (灯数-1) 落在 180~360？且是按本板灯数选的，不是照抄别的板？
+- [ ] 彩虹相位步长 × (灯数-1) 落在 180~360？gaming 的相位**照抄参考的 20 计数单位**（141°），不是按灯数放大？
 - [ ] 相位没有用"×10 / ×100"这种倍数技巧？
 - [ ] 共享计数器步进在 `LedUpdate()` 里，且切模式不会重置它？
 - [ ] 计数器步进量按 100Hz 折半过（`rainbow_cnt` 0.6°/帧、`gaming_cnt` +3/帧）？
@@ -433,7 +454,7 @@ make -C firmware SDK_DIR=../vendor/ch32v20x \
 - [ ] `map(0,255 -> 0,360)` 折出 360 的情形是否显式折回？
 - [ ] 没有在 `ws2812.c` 的发送函数里加新的 CSR 访问？
 - [ ] SysTick 的 `STRE` 还在？没有为别的服务新开定时器（用 `LED_Animation_Millis()`）？
-- [ ] 情绪层只写 `cmd_*`？overlay 抬的是 `cmd_sat`/`cmd_val` 而不是 `raw_*`？
+- [ ] 情绪层：色相改的是 `cmd_hue`、S/V 硬抬与 `pulsation` 改的是 `raw_*`？（参考就是分这两层）
 - [ ] 确认序列非阻塞？`acknowledge()` 不含任何 `delay` / 忙等？
 - [ ] 触摸服务在主循环里，不在中断里？运行时采样数是 20 而不是 500？
 - [ ] 上电基线在进主循环之前标完，且标定时没有人压在焊盘上？
