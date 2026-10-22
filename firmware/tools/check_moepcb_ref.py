@@ -131,6 +131,9 @@ CHECKS = [
     ("0003 case1 sub0 用 30*k（覆盖 240°）", ino("KNMK-0003A_Hinaduino_Basic"), r"Hina\.rainbow\(LED7, 30\s*,A\);", True, "orchestration 相位步长表"),
     ("0004 sword 用 28*i（10 颗，覆盖 280°）", ino("KNMK-0004A_Tensuino_Basic"), r"Tenshi\.sword\(i\+6,28\*i,A,A\);", True, "orchestration 相位步长表"),
     ("0003 case1 sub1 的 300*k 倍数技巧（官方 bug #1）", ino("KNMK-0003A_Hinaduino_Basic"), r"Hina\.rainbow\(LED[0-9]+, 300\*", True, "cirno-porting bug #1"),
+    # --- power-up sequence (cirno-porting 上电帧序列) ---
+    ("begin() 把 V_raw 清 0（本板不淡入，直接出底色）", LIB, r"^\s*V_raw\[i\] = 0;$", True, "cirno-porting 上电帧序列"),
+    ("begin() 的关灯行落在 if (_timer_enable) 分支内", LIB, r"if \(_timer_enable\) \{\s*\n(?:.*\n){0,20}?\s*digitalWrite\(LED0, HIGH\);  // OFF", True, "cirno-porting bug #8"),
 ]
 
 # Line-number citations in the docs: (doc anchor, path, 1-based line, expected regex)
@@ -141,6 +144,8 @@ LINE_CHECKS = [
     ("cirno-porting #5 引 _brightness 成员行号", HDR, 121, r"uint8_t _brightness;"),
     ("orchestration 帧率对齐引 TIMER4 注释行号", LIB, 46, r"IRsend|BME"),
     ("style-catalog §A 引 0007 背灯分支行号", ino("KNMK-0007A_Yukarino_Basic"), 466, r"Yukari\.cyanbreath\(LED1\);"),
+    ("cirno-porting bug #8 引 begin() 点灯行号", LIB, 36, r"digitalWrite\(LED0, LOW\);\s*// ON"),
+    ("cirno-porting bug #8 引 begin() 关灯行号", LIB, 61, r"digitalWrite\(LED0, HIGH\);  // OFF"),
 ]
 
 

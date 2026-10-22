@@ -54,7 +54,7 @@
 | 5% 异色 accent 点缀 | ✅ `CIRNO_ICY_ACCENT_ODDS` / `CIRNO_ICY_ACCENT_HUE_DEG` |
 | S 缓慢回落（"熄火"） | ✅ 由 `LedUpdate()` 的 1/10 追従承担（不再由样式自行衰减） |
 | 沿链跑的一道亮带（`masterspark` 语义） | ✅ `LED_PATTERN_RIPPLE`：`RenderRipple()` / `StartRipple()` / `StartSweep()` |
-| 启动时全灯扫一遍 | ✅ `RenderBootWipe()`（官方无此设计，为本板新增） |
+| 启动时全灯扫一遍 | ✅ `RenderBootWipe()`（官方无此设计，为本板新增）；⚠️ 没置 `snap_pending`，实际峰值只有 V4.0 / V2.5，见坑位 18 |
 | 概率事件间隔抖动 | ✅ `CIRNO_EVENT_MIN_FRAMES..MAX_FRAMES` |
 
 ### 五个模式的对照
@@ -72,6 +72,25 @@
 它只循环参考的 `PATTERN_MODE` 三态：`ICY → ICY_STEPPED → GAMING → ICY`（代码里是 0→1→3→0）。
 `RAINBOW` / `RIPPLE` / `STAR` 只能用 `LED_Animation_SetPattern()` 或 `-DCIRNO_BOOT_PATTERN` 选中，
 **不在触摸循环里**——六态循环会让「摸一下裙」不再是参考的那个手势。
+
+### 上电帧序列（与 0002A_Basic 对照）
+
+⚠️ 左列是**意图**：两个参考 sketch 从未调用 `MoePCB_Task()`（官方 bug #6），字面执行是
+「上电清屏后全黑、永不动」。下表按「定时器开 / loop 里调 Task」推算。
+
+| 阶段 | 0002A_Basic（意图） | 本板 |
+|---|---|---|
+| `begin()` / `LED_Animation_Init()` 当帧 | `clear()+show()` → 全黑，`V`/`V_raw` 全清 0 | **直接出 icy 底色**（V3 / S60 / 沿链 180→220°），没有 0→3 的淡入 |
+| 0–180 ms | 从 0 起 0.5/帧 爬升，6 颗**同步淡入** | 18 帧扫灯（`RenderBootWipe()`），白点逐颗走；实际峰值只有 **V4.0（第 1 颗）/ V2.5（其余）**，见坑位 18 |
+| 180 ms 后 | 继续爬到档 1 | 扫灯收尾把灯带压到**全黑**（`raw` 全 0），再用 6 帧（60 ms）淡回 V3 |
+| 主机在 180 ms 内枚举 | 无对应物（参考没有 USB/DAP） | 插入 masterspark 活动脉冲（gauge 60，约 0.6 s），盖住图案 |
+| 首帧亮度档 | 档 **0**（`_brightness` 无初值，见 §5 的「两点需要知道」），第 2 帧起才是档 1 | 第 1 帧就是档 1 |
+| 静止色 | V10、S→0（无彩白） | V3、S60 + 色相渐变（冷蓝） |
+| PA6 背光 | **上电即常亮**（`begin()` 里先写 `LOW`，关灯那行只在定时器分支内，见 bug #8） | 上电即灭，只在 acknowledge / 按住胸时亮 |
+
+差异可归成两句：**序列层**本板多出「扫灯 + 活动脉冲」，且开场不是从黑淡入而是底色直接出现；
+**颜色层**的差异来自 icy 底色那笔有意偏离（参考 V10 无彩、本板 V3 冷蓝），与启动路径无关。
+扫灯本身是官方没有的设计，不要求与参考一致。
 
 ---
 
@@ -332,6 +351,15 @@ acknowledge 时亮。
     底色档位调高后若不把低于新地板的 `flash[i]` 抬上去，灯会短暂渲染在
     自己的静止值之下。`LED_Animation_SetBrightness()` 里做了；涟漪的
     `flash[i]==0` 表示"完全静止"，不能一起抬。
+18. **想"这一帧就亮到某个值"必须配 `snap_pending`，只写 `cmd_val` 是无效的** ——
+    `RenderBootWipe()` 只写 `cmd_val = CIRNO_BOOT_VALUE(90)`，没置 `snap_pending`，
+    于是走 `LedUpdate()` 的追従：暗端规则是**每帧 1 个半级**，而一颗灯只被点亮 2 帧
+    （每颗亮 2 帧、灭 1 帧），根本爬不上去。主机复算（`raw` 从底色 6 半格起）：
+    **峰值 V4.0（第 1 颗）/ V2.5（第 2~6 颗）**，即 2%~1.6%，肉眼几乎不可见。
+    这不是参考行为：官方 `breath` / `masterspark` / `marisa_twinkle` 这类要点亮的样式
+    都是**直写 `V_raw`**（float，绕过追従）。本板对应写法是 `snap_pending[i] = 1`
+    或 `LedSnap()`；凡是"开机扫一遍 / 敲一下闪一下"的常量，都要一起检查这点。
+    扫灯收尾还有一笔副作用：18 帧结束时 `raw` 已被压到 0，图案要再花 6 帧（60 ms）淡回底色。
 
 ---
 
@@ -351,6 +379,7 @@ acknowledge 时亮。
 | 5 | 0007 第 32-33 行 `#define RIBBON_R A3` / `#define RIBBON_L A0` | `IR_send(RIBBON_R, ...)` 实际广播出去的命令码是 **21**（`RIBBON_L` 是 **14**） | 宏名与库里的 IR 命令常量 `RIBBON_R=6` / `RIBBON_L=5`（`MoePCB.h`）**撞车**。示例在 `#include <MoePCB.h>` 之后重新定义，把库里的值覆盖了（A3=21、A0=14）。**宏名撞车的典型**：编译不报错，线上语义静默改变（此例无人解码这两个命令，所以只有日志能看出来） |
 | 6 | 0001~0004 的 Basic 版 + 全部 4 个 MIDI 版 | 画面完全不动（只有 `begin()` 那一帧清屏） | 这些 sketch 定义了 `MoePCB_Task()` 但**从未调用**它，定时器又没开（`begin()` 默认关）。只有 0005/0006/0007 在 `loop()` 里调了 |
 | 7 | 0005 的 `STONE` 触点 + 0007 的 `reimu_detectflag` / `musou_detectflag` / `musou_gauge` | 完全无效 | 只读了/只衰减，没有任何地方赋值或使用。**读到"官方有但没接上"的输入时，先确认它真的接到东西了再复刻** |
+| 8 | 全部示例的 `begin()` | 背光从上电起**一直亮**，直到第一次 `update()` / `acknowledge()` | `begin()` 开头无条件 `digitalWrite(LED0, LOW)`（`MoePCB.cpp:36`，ON），而把它关掉的 `digitalWrite(LED0, HIGH)`（`:61`）却在 `if (_timer_enable)` 分支内。示例都写 `begin()`（定时器关，`:47`），所以关灯那行永不执行；`update()` 末尾才关，可 0001~0004 压根没调 `MoePCB_Task()`（bug #6）→ 常亮到底 |
 
 顺带一条移植必知：`H_raw` / `S_raw` / `V_raw` 在库里是 **`float`**。照抄 `S_raw += (S - S_raw) / 10` 到整数域会因截断而死锁——`|delta| < 10`（或 `< 30`）时商恒为 0，追従永久停住。实测无托底时 V 永久卡在 17 不再下降。本板用「商为 0 且 delta 非 0 时保底走一格」复现 float 行为，详见 `led_animation.c:LedUpdate()`。
 
