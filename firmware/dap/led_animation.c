@@ -269,11 +269,30 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
  * draws, so counting N down to zero would only ever blank N-1 frames. */
 #define CIRNO_ACK_FRAMES 6U
 
-/* Boot wipe: light each LED once in sequence. Without it the first sparkle is
- * seconds away (event_wait counts down at 100 fps) and the strip looks frozen
- * to anyone watching right after power-up. */
-#define CIRNO_BOOT_FRAMES        (WS2812_LED_COUNT * 3U)
-#define CIRNO_BOOT_VALUE         90U
+/* Boot ramp: the strip comes up dark, then each LED walks into the colour the
+ * selected pattern rests at -- one after another along the chain -- and the
+ * pattern only starts once the last one has arrived. Without a boot stage the
+ * first sparkle is seconds away (event_wait counts down at 100 fps) and the
+ * strip looks frozen to anyone watching right after power-up.
+ *
+ * The reference also comes up from black rather than from a colour: begin()
+ * clears the strip and zeroes V/V_raw, then update() chases its way up. What it
+ * does not do is sequence the six LEDs -- they all climb together. Sequencing
+ * them is the board-side refinement: it reads as "the strip is waking up"
+ * instead of six LEDs popping on at their resting level.
+ *
+ * An earlier version of this was a white-dot wipe that only wrote cmd_val (90)
+ * and let the chase carry it. That never got anywhere -- the chase moves half a
+ * level per frame near black and a dot only owns two frames -- so the marker
+ * peaked at V4/255 and the wipe ended by dragging the whole strip back to black
+ * for another six frames. Writing the ramped triple and snapping it is how the
+ * reference's own instant styles (breath, masterspark) reach a value, and it
+ * makes the boot cost a fixed number of frames no matter how bright the
+ * selected pattern is. */
+#define CIRNO_BOOT_STAGGER       3U  /* frames until the next LED starts (30 ms) */
+#define CIRNO_BOOT_RAMP          8U  /* frames a LED takes from 0 to its resting value */
+#define CIRNO_BOOT_FRAMES        \
+    ((WS2812_LED_COUNT - 1U) * CIRNO_BOOT_STAGGER + CIRNO_BOOT_RAMP + 1U)
 
 /* Pattern selected at power-up. This is a build-time choice only so each mode
  * can be flashed and looked at on its own; the live value is a runtime variable
@@ -1485,31 +1504,6 @@ static void AdvanceStar(void)
 
 /* ---- rendering ----------------------------------------------------------- */
 
-static void RenderBootWipe(void)
-{
-    uint8_t index = (uint8_t)(boot_frames / 3U);
-    uint8_t phase = (uint8_t)(boot_frames % 3U);
-    uint8_t i;
-    uint8_t value = (phase == 2U) ? 0U : CIRNO_BOOT_VALUE;
-
-    for (i = 0U; i < WS2812_LED_COUNT; ++i)
-    {
-        if (i == index)
-        {
-            /* Saturated white: a boot marker, not a standby colour. */
-            cmd_hue[i] = 0U;
-            cmd_sat[i] = 0U;
-            cmd_val[i] = value;
-        }
-        else
-        {
-            cmd_hue[i] = 0U;
-            cmd_sat[i] = 0U;
-            cmd_val[i] = 0U;
-        }
-    }
-}
-
 /* Switch on the runtime pattern, the same shape as the reference's
  * PATTERN_MODE switch in MoePCB_Task(). Only one style group runs per beat. */
 static void RenderPattern(void)
@@ -1532,6 +1526,54 @@ static void RenderPattern(void)
         default:
             RenderRipple();
             break;
+    }
+}
+
+/* Boot ramp, one LED at a time: let the selected pattern write the triples it
+ * rests at, then reveal as much of each as the schedule allows and snap it.
+ * Every LED therefore arrives at the colour it is going to hold, in order, and
+ * the pattern carries on from that state without another transition. */
+static void RenderBootRamp(void)
+{
+    uint8_t i;
+
+    /* AdvancePattern() is not running yet, so this is the pattern's own still
+     * image: same resting values every boot frame, no sparkles arriving while
+     * the ramp is still walking the chain. (LedUpdate() keeps stepping its
+     * shared counters regardless, which only shifts where a rotating style
+     * happens to start once the hand-over comes.) */
+    RenderPattern();
+
+    for (i = 0U; i < WS2812_LED_COUNT; ++i)
+    {
+        uint16_t start = (uint16_t)((uint16_t)i * CIRNO_BOOT_STAGGER);
+
+        if ((uint16_t)boot_frames < start)
+        {
+            /* Not its turn yet: still dark, and no colour remembered. */
+            cmd_hue[i] = 0U;
+            cmd_sat[i] = 0U;
+            cmd_val[i] = 0U;
+        }
+        else
+        {
+            uint16_t local = (uint16_t)boot_frames - start;
+
+            if (local < CIRNO_BOOT_RAMP)
+            {
+                /* Climbing: scale the resting value, keep the resting hue and
+                 * saturation, so the LED fades into its final colour instead of
+                 * flashing a marker colour on the way. local 0 is still black,
+                 * which is what makes the very first frame an all-dark strip. */
+                cmd_val[i] = (uint8_t)(((uint16_t)cmd_val[i] * local) /
+                                       CIRNO_BOOT_RAMP);
+            }
+            /* else: arrived, leave the pattern's triple alone. */
+        }
+
+        /* The schedule above *is* the ramp, so the chase must not add its own
+         * half-level per frame on top of it. */
+        LedSnap(i);
     }
 }
 
@@ -1597,7 +1639,7 @@ static void RenderFrame(void)
 {
     if (ack_frames_left != 0U)
     {
-        /* acknowledge() outranks the boot wipe and the activity override the
+        /* acknowledge() outranks the boot ramp and the activity override the
          * same way the reference's blocking call blanks the strip whatever was
          * on it. Nothing here is "wrong" with the probe state; it is just not
          * what the user is being shown for the next 60 ms. */
@@ -1615,7 +1657,7 @@ static void RenderFrame(void)
 
         if (boot_frames < CIRNO_BOOT_FRAMES)
         {
-            RenderBootWipe();
+            RenderBootRamp();
         }
         else if (activity_gauge > 0U)
         {
@@ -1649,6 +1691,11 @@ static void AdvanceFrame(void)
     }
     else if (boot_frames < CIRNO_BOOT_FRAMES)
     {
+        /* A fixed schedule, not a settle check: RenderBootRamp() snaps every
+         * LED onto its slot of the ramp, so "all six arrived" is simply
+         * CIRNO_BOOT_FRAMES frames after power-up and the pattern can be handed
+         * the strip without another transition. AdvancePattern() stays off
+         * until then, so no sparkle lands mid-ramp. */
         ++boot_frames;
     }
     else if (activity_gauge > 0U)
@@ -1723,12 +1770,17 @@ void LED_Animation_Init(void)
         flash_sat[i] = CIRNO_ICY_FLARE_SAT;
         charge_level[i] = 0U;
         snap_pending[i] = 0U;
+        /* Power-up is dark. The first rendered frame is the boot ramp's, and it
+         * starts with every value at 0, so the strip never shows a colour that
+         * the boot stage then has to take away again. Both layers start at 0:
+         * the ramp snaps the actual value itself, so leaving cmd at the resting
+         * level here would only matter if something else rendered first. */
         cmd_hue[i] = CirnoBaseHue(i);
         cmd_sat[i] = CIRNO_BASE_SATURATION;
-        cmd_val[i] = icy_base_table[brightness];
+        cmd_val[i] = 0U;
         raw_hue[i] = CirnoBaseHue(i);
         raw_sat[i] = CIRNO_BASE_SATURATION;
-        raw_val_half[i] = (uint16_t)icy_base_table[brightness] * 2U;
+        raw_val_half[i] = 0U;
     }
     RenderFrame();
     elapsed_ms = 0U;
