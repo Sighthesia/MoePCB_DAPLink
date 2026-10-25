@@ -263,6 +263,19 @@ static void Touch_BusyDelay(uint32_t loops)
     }
 }
 
+/* The driver asks the animation layer for its millisecond clock (post-action
+ * blanking in Touch_Input_Poll), but the touch-selftest images deliberately do
+ * not link led_animation.c: it would put a second writer on the colour buffer
+ * while the strip is displaying a number. Without this weak fallback those
+ * images fail to link ("undefined reference to LED_Animation_Millis", which is
+ * how this was found). The selftest never performs a LED action, so there is
+ * no blanking window to measure and a constant 0 is correct there; the runtime
+ * links the real one and the strong definition wins. */
+__attribute__((weak)) uint32_t LED_Animation_Millis(void)
+{
+    return 0U;
+}
+
 void Touch_Input_Init(void)
 {
     ADC_InitTypeDef adc = {0};
