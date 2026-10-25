@@ -69,13 +69,14 @@ typedef struct
     GPIO_TypeDef *port;
     uint16_t pin;
     uint8_t channel;
+    /* Per-pad windows. Measured on this board (2026-10-25): the head node is
+     * slow enough that the 625 ns default window compresses its delta by
+     * roughly an order of magnitude, while skirt and chest are fully settled.
+     * A pad is therefore allowed its own sample time and charge time instead
+     * of one global guess -- see TOUCH_ADC_SAMPLE_TIME_* below. */
+    uint8_t sample_time;
+    uint16_t charge_loops;
 } Touch_Pad;
-
-static const Touch_Pad touch_pads[TOUCH_PAD_COUNT] = {
-    { GPIOA, GPIO_Pin_4, ADC_Channel_4  }, /* skirt */
-    { GPIOC, GPIO_Pin_4, ADC_Channel_14 }, /* chest */
-    { GPIOC, GPIO_Pin_5, ADC_Channel_15 }  /* head  */
-};
 
 /* Step 2 needs a 0 V node for the sample-and-hold capacitor to be emptied
  * into, and this ADC has no internal ground channel (IN16 is the temperature
@@ -225,6 +226,23 @@ static const Touch_Pad touch_pads[TOUCH_PAD_COUNT] = {
 #define TOUCH_ADC_SAMPLE_TIME ADC_SampleTime_7Cycles5
 #endif
 
+/* Per-pad override of the two windows. The default is the shared value above;
+ * a pad whose copper is longer or larger, or that sits next to a driven node,
+ * can need a much longer window. On this board that is the head pad: with the
+ * stock 7.5 cycles / 200-loop windows its touch delta reads tens of counts
+ * while skirt and chest saturate the selftest bar, and lengthening the window
+ * is what brings it back (measured 2026-10-25 with touch-selftest built at
+ * 239.5 cycles / 800 loops). */
+#ifndef TOUCH_ADC_SAMPLE_TIME_SKIRT
+#define TOUCH_ADC_SAMPLE_TIME_SKIRT TOUCH_ADC_SAMPLE_TIME
+#endif
+#ifndef TOUCH_ADC_SAMPLE_TIME_CHEST
+#define TOUCH_ADC_SAMPLE_TIME_CHEST TOUCH_ADC_SAMPLE_TIME
+#endif
+#ifndef TOUCH_ADC_SAMPLE_TIME_HEAD
+#define TOUCH_ADC_SAMPLE_TIME_HEAD TOUCH_ADC_SAMPLE_TIME
+#endif
+
 /* A healthy conversion takes ~160 CPU cycles. This guard is a couple of
  * hundred times that: it exists so that a conversion that never ends cannot
  * park the main loop forever and take USB down with it. A probe that stops
@@ -242,6 +260,25 @@ static const Touch_Pad touch_pads[TOUCH_PAD_COUNT] = {
 #ifndef TOUCH_CHARGE_DELAY_LOOPS
 #define TOUCH_CHARGE_DELAY_LOOPS 200U
 #endif
+#ifndef TOUCH_CHARGE_DELAY_LOOPS_SKIRT
+#define TOUCH_CHARGE_DELAY_LOOPS_SKIRT TOUCH_CHARGE_DELAY_LOOPS
+#endif
+#ifndef TOUCH_CHARGE_DELAY_LOOPS_CHEST
+#define TOUCH_CHARGE_DELAY_LOOPS_CHEST TOUCH_CHARGE_DELAY_LOOPS
+#endif
+#ifndef TOUCH_CHARGE_DELAY_LOOPS_HEAD
+#define TOUCH_CHARGE_DELAY_LOOPS_HEAD TOUCH_CHARGE_DELAY_LOOPS
+#endif
+
+static const Touch_Pad touch_pads[TOUCH_PAD_COUNT] = {
+    { GPIOA, GPIO_Pin_4, ADC_Channel_4,  TOUCH_ADC_SAMPLE_TIME_SKIRT,
+      TOUCH_CHARGE_DELAY_LOOPS_SKIRT }, /* skirt */
+    { GPIOC, GPIO_Pin_4, ADC_Channel_14, TOUCH_ADC_SAMPLE_TIME_CHEST,
+      TOUCH_CHARGE_DELAY_LOOPS_CHEST }, /* chest */
+    { GPIOC, GPIO_Pin_5, ADC_Channel_15, TOUCH_ADC_SAMPLE_TIME_HEAD,
+      TOUCH_CHARGE_DELAY_LOOPS_HEAD }   /* head  */
+};
+
 
 /* ADC power-up settle and calibration guards. The SDK mandates a Tstab delay
  * after enabling the ADC followed by reset/start calibration; skipping it
@@ -363,7 +400,7 @@ void Touch_Input_Init(void)
     }
 }
 
-static uint16_t Touch_AdcConvert(uint8_t channel)
+static uint16_t Touch_AdcConvert(uint8_t channel, uint8_t sample_time)
 {
     uint32_t guard = TOUCH_ADC_TIMEOUT;
     uint8_t slot = (channel < (uint8_t)(sizeof(touch_adc_last) /
@@ -372,7 +409,7 @@ static uint16_t Touch_AdcConvert(uint8_t channel)
                        : 0U;
     uint16_t value;
 
-    ADC_RegularChannelConfig(ADC1, channel, 1U, TOUCH_ADC_SAMPLE_TIME);
+    ADC_RegularChannelConfig(ADC1, channel, 1U, sample_time);
     ADC_ClearFlag(ADC1, ADC_FLAG_EOC);
     ADC_SoftwareStartConvCmd(ADC1, ENABLE);
     while (ADC_GetFlagStatus(ADC1, ADC_FLAG_EOC) == RESET)
@@ -402,7 +439,7 @@ static void Touch_DischargeSampleHold(void)
     gpio.GPIO_Mode = GPIO_Mode_Out_PP;
     GPIO_Init(TOUCH_GROUND_GPIO, &gpio);
     GPIO_WriteBit(TOUCH_GROUND_GPIO, TOUCH_GROUND_PIN, Bit_RESET);
-    (void)Touch_AdcConvert(TOUCH_GROUND_CHANNEL);
+    (void)Touch_AdcConvert(TOUCH_GROUND_CHANNEL, TOUCH_ADC_SAMPLE_TIME);
 
     gpio.GPIO_Mode = GPIO_Mode_IN_FLOATING;
     GPIO_Init(TOUCH_GROUND_GPIO, &gpio);
@@ -436,7 +473,7 @@ static uint16_t Touch_ReadPad(const Touch_Pad *pad, uint16_t samples)
     gpio.GPIO_Speed = GPIO_Speed_2MHz;
     gpio.GPIO_Mode = GPIO_Mode_IPU;
     GPIO_Init(pad->port, &gpio);
-    Touch_BusyDelay(TOUCH_CHARGE_DELAY_LOOPS);
+    Touch_BusyDelay(pad->charge_loops);
 
     for (i = 0U; i < samples; ++i)
     {
@@ -444,14 +481,14 @@ static uint16_t Touch_ReadPad(const Touch_Pad *pad, uint16_t samples)
          * sample however busy the USB/DAP interrupts are. The discharge
          * conversion below adds a little more charge time on top, but the
          * fixed part dominates so the gain stops moving with CPU load. */
-        Touch_BusyDelay(TOUCH_CHARGE_DELAY_LOOPS);
+        Touch_BusyDelay(pad->charge_loops);
         Touch_DischargeSampleHold();
         /* AIN rather than plain input on purpose: it takes the digital input
          * buffer off the pin, which would otherwise drain charge from the
          * pad through the Schmitt trigger and flatten the reading. */
         gpio.GPIO_Mode = GPIO_Mode_AIN;
         GPIO_Init(pad->port, &gpio);
-        total += Touch_AdcConvert(pad->channel);
+        total += Touch_AdcConvert(pad->channel, pad->sample_time);
         gpio.GPIO_Mode = GPIO_Mode_IPU;
         GPIO_Init(pad->port, &gpio);
     }
