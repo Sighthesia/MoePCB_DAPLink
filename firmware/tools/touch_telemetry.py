@@ -222,6 +222,41 @@ def print_table(title, rows):
                stat["p50"], stat["p95"], stat["max"]))
 
 
+def print_ramp(samples, seconds):
+    """One row per second, so a pressure sweep reads as a curve.
+
+    The board's response is not monotonic in press force: a light touch raises
+    the reading (charge sharing) while a firm one lowers it (the finger loads
+    the pad during the fixed charge window). The zero crossing is exactly the
+    band where a press stops working, so it has to be seen, not assumed.
+    """
+    n = len(samples)
+    buckets = max(1, int(round(seconds)))
+    per = max(1, n // buckets)
+    print("  时间(s)    头(绿)    胸(红)    裙(蓝)")
+    for b in range(buckets):
+        chunk = samples[b * per:(b + 1) * per]
+        if not chunk:
+            break
+        med = [statistics.median([row[ROW_DELTA + p] for row in chunk])
+               for p in range(3)]
+        print("  %5.1f    %8.0f  %8.0f  %8.0f" % (b + 0.5, med[2], med[1], med[0]))
+
+    print("")
+    for pad, name in ((2, "头"), (1, "胸"), (0, "裙")):
+        series = [row[ROW_DELTA + pad] for row in samples]
+        first_cross = None
+        for i in range(1, len(series)):
+            if (series[i - 1] > 0) != (series[i] > 0):
+                first_cross = i
+                break
+        extra = ""
+        if first_cross is not None:
+            extra = "，约 %0.1f 秒过零" % (first_cross / max(1.0, n / seconds))
+        print("  %s：最大 %+d，最小 %+d，跨度 %d%s"
+              % (name, max(series), min(series), max(series) - min(series), extra))
+
+
 def recommend(static_stats, press_stats, pad):
     st = static_stats[pad]
     pr = press_stats[pad]
@@ -278,6 +313,11 @@ def main():
     ap.add_argument("--settle", type=float, default=1.5,
                     help="seconds between the prompt and the held capture (default 1.5)")
     ap.add_argument("--csv", help="write every received sample to this file")
+    ap.add_argument("--ramp", action="store_true",
+                    help="second phase is a pressure sweep (light -> firm) instead "
+                         "of a fixed hold; prints one row per second")
+    ap.add_argument("--ramp-seconds", type=float, default=15.0,
+                    help="length of the pressure sweep (default 15)")
     ap.add_argument("--no-prompt", action="store_true",
                     help="skip the hold prompt; capture both phases back to back")
     args = ap.parse_args()
@@ -317,6 +357,29 @@ def main():
             raise SystemExit("没有收到任何样本；串口打开了吗？")
 
         press_pad = PAD_NAMES.index(args.pad)
+        if args.ramp:
+            if not args.no_prompt:
+                print("")
+                print("阶段 2/2（压力扫描）：先轻轻按住【%s】（%s），然后在 %.0f 秒内"
+                      "慢慢加力，最后一两秒保持最重，中途不要松手"
+                      % (PAD_NAMES[press_pad], PAD_HUES[press_pad], args.ramp_seconds))
+                sys.stdout.flush()
+                time.sleep(args.settle)
+            press = collect(reader, args.ramp_seconds, _csv_hook(csv_fh))
+            if not press:
+                raise SystemExit("扫描阶段没有收到样本；串口断了吗？")
+            print("")
+            print_table("阶段 1  静止 %.1f 秒" % args.still,
+                        [(PAD_NAMES[i], describe(still, i)) for i in range(3)])
+            print("")
+            print("阶段 2  按 %s 由轻到重（%.0f 秒）" % (args.pad, args.ramp_seconds))
+            print_ramp(press, args.ramp_seconds)
+            print("  若曲线由正转负：轻按有感、重按反而消失，阈值必须落在正峰一侧，")
+            print("  或者把判定改成 |delta|（两种按法都能触发）。")
+            if args.csv:
+                print("原始样本已写入 %s" % args.csv)
+            return 0
+
         if not args.no_prompt:
             print("")
             print("阶段 2/2：现在把手指按在【%s】（%s）上，保持 %g 秒，"

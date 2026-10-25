@@ -36,6 +36,16 @@ python3 firmware/tools/touch_telemetry.py --pad head --still 8 --press 8
 
 **不要选错口**：脚本按 VID:PID 走 sysfs 找设备，Horco 基准机上那个 CDC 口不会被选中。
 
+压力扫描模式（推荐用于这一轮头部排障）：
+
+```bash
+python3 firmware/tools/touch_telemetry.py --pad head --ramp
+```
+
+第二段改成"先轻按，再在 15 秒内慢慢加力到最重"，每秒一行打印三路的 delta。
+**本板的响应不是单调的**：轻按使读数升高（电荷分享），重按使读数降低（手指在固定充电窗内给焊盘加载），
+中间有零点。零点那一档就是"怎么按都没反应"的区间，所以要把整条曲线看清楚，而不是只测一个力度。
+
 ## 3. 输出怎么读
 
 ```
@@ -67,7 +77,10 @@ D,<ms>,<raw0>,<raw1>,<raw2>,<base0>,<base1>,<base2>,<d0>,<d1>,<d2>,<act>
 - `d = raw - base`，可为负
 - `act` 是 `Touch_Input_Active()` 的位掩码（bit0 裙 / bit1 胸 / bit2 头），用的就是本次构建写入的阈值
 - `cfg` 里的 `st` 是 ADC 采样时间码（0=1.5 / 1=7.5 / 2=13.5 / 3=28.5 / 4=41.5 / 5=55.5 / 6=71.5 / 7=239.5 周期），`chg` 是充电循环数，`smp` 是每读数平均样本数，`iso` 是邻路隔离开关
-- 采样 200 Hz（`TOUCH_TELEMETRY_PERIOD_MS`，默认 5 ms）
+- 采样约 200 Hz（`TOUCH_TELEMETRY_PERIOD_MS`，默认 5 ms）
+- ⚠️ `ms` 是固件里那个**轮询式**毫秒计数（`LED_Millis()` 只在被调用时收一次 tick），
+  主循环被 ADC 阻塞时会丢 tick，所以它**比墙上时间慢**，只保证单调递增。
+  速率、时长一律以主机时间为准，脚本也是这么算的。
 
 **读数只在同一行 `cfg` 之间可比**，把 cfg 一起贴回来。
 
