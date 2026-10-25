@@ -323,6 +323,18 @@ static void touch_selftest_polarity_test(void)
  * keeps it moving all the way down. That is the same one-step-floor trick the
  * animation module's integer chase uses to stand in for a float, and the shift
  * is there instead of a division because there is no FPU. */
+/* The bar shows |delta|, not delta. The head pad answers a firm press with a
+ * negative delta (TOUCH_POLARITY_EITHER in touch_input.c), so a signed gauge
+ * would stay dark exactly on the pad this image exists to diagnose. The sign
+ * itself is only readable in touch-telemetry; magnitude is what a threshold is
+ * fitted to, so that is what belongs on the bar. */
+static int32_t touch_selftest_magnitude(uint8_t pad)
+{
+    int32_t delta = Touch_Input_Delta(pad);
+
+    return (delta < 0) ? -delta : delta;
+}
+
 static void touch_selftest_gauge(int32_t delta, uint16_t *held,
                                  uint8_t *age)
 {
@@ -469,7 +481,7 @@ int main(void)
              * the slot comes round again. */
             for (i = 0U; i < TOUCH_PAD_COUNT; ++i)
             {
-                touch_selftest_gauge(Touch_Input_Delta(i), &held_pad[i],
+                touch_selftest_gauge(touch_selftest_magnitude(i), &held_pad[i],
                                      &age_pad[i]);
             }
             pad = (uint8_t)((pad_frame / TOUCH_SELFTEST_PER_PAD_FRAMES) %
@@ -507,7 +519,7 @@ int main(void)
             pad = TOUCH_PAD_SKIRT;
             for (frame = 1U; frame < TOUCH_PAD_COUNT; ++frame)
             {
-                if (Touch_Input_Delta(frame) > Touch_Input_Delta(pad))
+                if (touch_selftest_magnitude(frame) > touch_selftest_magnitude(pad))
                 {
                     pad = frame;
                 }
@@ -524,7 +536,7 @@ int main(void)
                 continue;
             }
 
-            touch_selftest_gauge(Touch_Input_Delta(pad), &held, &age);
+            touch_selftest_gauge(touch_selftest_magnitude(pad), &held, &age);
 
             /* Scale to full scale, so the bar is a fraction of the ADC range
              * rather than of an arbitrary constant. Saturating means the pad

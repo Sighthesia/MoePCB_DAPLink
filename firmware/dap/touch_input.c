@@ -130,8 +130,13 @@ typedef struct
 #ifndef TOUCH_THRESHOLD_CHEST
 #define TOUCH_THRESHOLD_CHEST TOUCH_THRESHOLD
 #endif
+/* Head measured 2026-10-25: 200..290 counts of |delta| when pressed, a static
+ * noise floor of 13 counts max (sigma 4.5). 80 is six times the noise bound and
+ * well under the lightest press that produced a reading; release lands at 60,
+ * just above the 50-count baseline-tracking deadband, so tracking cannot eat a
+ * press that is on its way in. */
 #ifndef TOUCH_THRESHOLD_HEAD
-#define TOUCH_THRESHOLD_HEAD TOUCH_THRESHOLD
+#define TOUCH_THRESHOLD_HEAD 80
 #endif
 
 /* Which sign of the delta a pad may fire on.
@@ -162,7 +167,10 @@ typedef struct
 #define TOUCH_POLARITY_CHEST TOUCH_POLARITY_POSITIVE
 #endif
 #ifndef TOUCH_POLARITY_HEAD
-#define TOUCH_POLARITY_HEAD TOUCH_POLARITY_POSITIVE
+/* Measured 2026-10-25 (docs/BENCH_LOG.md): a firm head press holds delta at
+ * -274 +- 33 for as long as the finger stays, and a light-to-firm sweep never
+ * leaves -127..-289. Positive-only detection cannot see that at all. */
+#define TOUCH_POLARITY_HEAD TOUCH_POLARITY_EITHER
 #endif
 
 /* Release below three quarters of each pad's own threshold. The reference has
@@ -271,7 +279,10 @@ typedef struct
 #define TOUCH_ADC_SAMPLE_TIME_CHEST TOUCH_ADC_SAMPLE_TIME
 #endif
 #ifndef TOUCH_ADC_SAMPLE_TIME_HEAD
-#define TOUCH_ADC_SAMPLE_TIME_HEAD TOUCH_ADC_SAMPLE_TIME
+/* Measured: 7.5 cycles compresses the head's delta to tens of counts, 239.5
+ * cycles brings it to 200+. The cost is one long conversion per sample, about
+ * 0.4 ms per head reading at 20 samples. */
+#define TOUCH_ADC_SAMPLE_TIME_HEAD ADC_SampleTime_239Cycles5
 #endif
 
 /* A healthy conversion takes ~160 CPU cycles. This guard is a couple of
@@ -298,7 +309,9 @@ typedef struct
 #define TOUCH_CHARGE_DELAY_LOOPS_CHEST TOUCH_CHARGE_DELAY_LOOPS
 #endif
 #ifndef TOUCH_CHARGE_DELAY_LOOPS_HEAD
-#define TOUCH_CHARGE_DELAY_LOOPS_HEAD TOUCH_CHARGE_DELAY_LOOPS
+/* The head node is the slow one; 800 loops (about 60 us) goes with the long
+ * sample window above. Adds roughly 1.2 ms per head reading. */
+#define TOUCH_CHARGE_DELAY_LOOPS_HEAD 800U
 #endif
 
 static const Touch_Pad touch_pads[TOUCH_PAD_COUNT] = {
