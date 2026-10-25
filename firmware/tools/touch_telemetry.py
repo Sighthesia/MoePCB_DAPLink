@@ -1,108 +1,385 @@
 #!/usr/bin/env python3
-"""Capture runtime touch telemetry over the CMSIS-DAP HID interface.
+"""touch_telemetry.py - read the touch numbers off the board instead of the LEDs.
 
-The runtime image answers vendor command [0x80, 0x11] with one snapshot:
-  [0]    0x80
-  [1]    0x01 (available)
-  [2]    0x03 (pad count)
-  [3..]  per pad: baseline u16, raw u16, delta s16, active u8, pressed u8
+The board image is firmware/build/cirno_touch_telemetry.bin (make target
+touch-telemetry). It streams one ASCII line per touch poll over the CDC-ACM
+port of the composite device:
 
-Linux hidraw requires a leading zero Report ID on writes. The script writes a
-CSV so a long idle run can be compared with later touch events.
+    # cirno-touch-telemetry 1 cfg=thr=200/200/120 st=1/1/7 chg=200/200/800 smp=20 iso=0
+    D,<ms>,<raw0>,<raw1>,<raw2>,<base0>,<base1>,<base2>,<d0>,<d1>,<d2>,<act>
+
+Pads are skirt, chest, head (touch_input.h). delta = raw - baseline.
+
+This script runs a two-phase capture -- pads untouched, then one pad held --
+and reports the numbers a threshold is actually fitted to: the noise floor of
+the untouched pad, the median/maximum while pressed, and how much the other two
+pads move during that press (which is what the arbitration rule compares).
+
+What it cannot tell you
+-----------------------
+Absorber type, contact area and finger moisture all change the reading. The
+numbers are only comparable between runs of the same board, same config line in
+the header, and roughly the same press. The config header is printed with every
+report for exactly that reason.
+
+Usage:
+    touch_telemetry.py                       # auto-pick the 1a86:8019 probe
+    touch_telemetry.py --pad head --csv /tmp/head.csv
+    touch_telemetry.py --still 8 --press 8
 """
 
 import argparse
-import csv
+import glob
 import os
 import select
-import struct
+import statistics
+import sys
+import termios
 import time
 
+OUR_VID = "1a86"
+OUR_PID = "8019"
 
-VID = 0x1A86
-PID = 0x8019
-REPORT_SIZE = 64
-TOUCH_SNAPSHOT = [0x80, 0x11]
+PAD_NAMES = ("skirt", "chest", "head")
+PAD_HUES = ("蓝", "红", "绿")
 
 
-def find_hidraw():
-    base = "/sys/class/hidraw"
-    if not os.path.isdir(base):
-        return None
-    for name in sorted(os.listdir(base)):
-        uevent_path = os.path.join(base, name, "device", "uevent")
-        try:
-            text = open(uevent_path, encoding="ascii").read()
-        except OSError:
-            continue
-        for line in text.splitlines():
-            if not line.startswith("HID_ID="):
-                continue
-            _, vendor, product = line.split("=", 1)[1].split(":")
-            if int(vendor, 16) == VID and int(product, 16) == PID:
-                return f"/dev/{name}"
+def _usb_identity(sysfs_start):
+    """Walk up from a sysfs node to the USB device that owns it.
+
+    Returns (vendor, product, serial) or None.
+    """
+    node = os.path.realpath(sysfs_start)
+    while node and node != "/":
+        vid = os.path.join(node, "idVendor")
+        if os.path.exists(vid):
+            product = os.path.join(node, "idProduct")
+            serial = ""
+            if not os.path.exists(product):
+                return None
+            with open(vid) as fh:
+                v = fh.read().strip()
+            with open(product) as fh:
+                p = fh.read().strip()
+            spath = os.path.join(node, "serial")
+            if os.path.exists(spath):
+                with open(spath) as fh:
+                    serial = fh.read().strip()
+            return v, p, serial
+        node = os.path.dirname(node)
     return None
 
 
-def read_snapshot(fd, timeout):
-    packet = bytes(TOUCH_SNAPSHOT).ljust(REPORT_SIZE, b"\x00")
-    os.write(fd, b"\x00" + packet)
-    ready, _, _ = select.select([fd], [], [], timeout)
-    if not ready:
-        raise TimeoutError("no CMSIS-DAP response")
-    response = os.read(fd, REPORT_SIZE)
-    if len(response) < 27 or response[0] != 0x80 or response[1] != 1:
-        raise RuntimeError(f"unexpected response: {response.hex()}")
-    if response[2] != 3:
-        raise RuntimeError(f"unexpected pad count: {response[2]}")
+def find_probe_device():
+    """Return (tty_path, serial) for our 1a86:8019 device, or raise.
 
-    pads = []
-    offset = 3
-    for _ in range(3):
-        baseline, raw, delta = struct.unpack_from("<HHh", response, offset)
-        active = response[offset + 6]
-        pressed = response[offset + 7]
-        pads.append((baseline, raw, delta, active, pressed))
-        offset += 8
-    return pads
+    Never takes the first /dev/ttyACM*. The Horco benchmark unit also exposes a
+    CDC port, and a mis-picked port reads as "the firmware sends nothing".
+    """
+    seen = []
+    for tty_path in sorted(glob.glob("/dev/ttyACM*")):
+        node = os.path.join("/sys/class/tty", os.path.basename(tty_path), "device")
+        ident = _usb_identity(node)
+        if ident is None:
+            seen.append((tty_path, "无法解析 USB 祖先"))
+            continue
+        v, p, serial = ident
+        if v == OUR_VID and p == OUR_PID:
+            return tty_path, serial
+        seen.append((tty_path, "%s:%s serial=%s" % (v, p, serial or "?")))
+
+    detail = "\n  ".join("%s -> %s" % (t, d) for t, d in seen) or "(系统里没有 ttyACM 节点)"
+    raise SystemExit(
+        "没有找到 %s:%s 的串口节点。当前 /dev/ttyACM* 的归属：\n  %s\n"
+        "  本镜像只有刷成 cirno_touch_telemetry.bin 才会出现这个串口。"
+        % (OUR_VID, OUR_PID, detail)
+    )
+
+
+def configure(fd):
+    """Raw, no echo, non-blocking. Baud is irrelevant on CDC-ACM but the tty
+    layer still wants a valid speed."""
+    attrs = termios.tcgetattr(fd)
+    iflag, oflag, cflag, lflag, ispeed, ospeed, cc = attrs
+    iflag = 0
+    oflag = 0
+    lflag = 0
+    cflag &= ~(termios.CSIZE | termios.PARENB | termios.CSTOPB | termios.CRTSCTS)
+    cflag |= termios.CS8 | termios.CLOCAL | termios.CREAD
+    ispeed = ospeed = getattr(termios, "B115200")
+    cc = list(cc)
+    cc[termios.VMIN] = 0
+    cc[termios.VTIME] = 1
+    termios.tcsetattr(fd, termios.TCSANOW,
+                      [iflag, oflag, cflag, lflag, ispeed, ospeed, cc])
+    termios.tcflush(fd, termios.TCIOFLUSH)
+
+
+class Reader:
+    """Line reader over the non-blocking tty, with the byte buffer kept here."""
+
+    def __init__(self, fd):
+        self.fd = fd
+        self.buf = bytearray()
+        self.header = None
+        self.dropped = 0
+
+    def _pump(self, timeout):
+        r, _, _ = select.select([self.fd], [], [], timeout)
+        if not r:
+            return False
+        try:
+            chunk = os.read(self.fd, 4096)
+        except OSError:
+            return False
+        if not chunk:
+            return False
+        self.buf += chunk
+        return True
+
+    def lines(self, timeout=0.2):
+        """Yield complete lines; empty list when the timeout expires."""
+        self._pump(timeout)
+        out = []
+        while True:
+            nl = self.buf.find(b"\n")
+            if nl < 0:
+                break
+            raw = bytes(self.buf[:nl]).rstrip(b"\r")
+            del self.buf[:nl + 1]
+            line = raw.decode("ascii", "replace")
+            if line.startswith("#"):
+                if "cirno-touch-telemetry" in line:
+                    self.header = line
+                out.append(("header", line))
+            elif line.startswith("D,"):
+                fields = line.split(",")
+                if len(fields) != 12:
+                    self.dropped += 1
+                    continue
+                try:
+                    values = [int(v) for v in fields[1:]]
+                except ValueError:
+                    self.dropped += 1
+                    continue
+                out.append(("sample", values))
+            else:
+                self.dropped += 1
+        return out
+
+
+def collect(reader, seconds, on_sample=None):
+    """Collect samples for `seconds`; each row is one telemetry payload list
+    ([ms, r0,r1,r2, b0,b1,b2, d0,d1,d2, act])."""
+    deadline = time.time() + seconds
+    samples = []
+    while time.time() < deadline:
+        for kind, payload in reader.lines(timeout=0.2):
+            if kind == "sample":
+                samples.append(payload)
+                if on_sample is not None:
+                    on_sample(payload)
+    return samples
+
+
+# Row layout (touch_telemetry_main.c): ms, raw[3], baseline[3], delta[3], act.
+ROW_RAW = 1
+ROW_BASE = 4
+ROW_DELTA = 7
+
+
+def deltas(samples, pad):
+    return [row[ROW_DELTA + pad] for row in samples]
+
+
+def describe(samples, pad):
+    series = deltas(samples, pad)
+    if not series:
+        return None
+    ordered = sorted(series)
+    return {
+        "n": len(series),
+        "mean": statistics.fmean(series),
+        "sigma": statistics.pstdev(series) if len(series) > 1 else 0.0,
+        "p10": ordered[max(0, int(len(ordered) * 0.10) - 1)],
+        "p50": statistics.median(ordered),
+        "p95": ordered[min(len(ordered) - 1, int(len(ordered) * 0.95))],
+        "max": max(ordered),
+        "min": min(ordered),
+    }
+
+
+def print_table(title, rows):
+    print(title)
+    print("  %-6s %6s %8s %8s %8s %8s %8s" %
+          ("pad", "n", "mean", "sigma", "p50", "p95", "max"))
+    for name, stat in rows:
+        if stat is None:
+            print("  %-6s (无数据)" % name)
+            continue
+        print("  %-6s %6d %8.1f %8.1f %8d %8d %8d" %
+              (name, stat["n"], stat["mean"], stat["sigma"],
+               stat["p50"], stat["p95"], stat["max"]))
+
+
+def recommend(static_stats, press_stats, pad):
+    st = static_stats[pad]
+    pr = press_stats[pad]
+    if st is None or pr is None:
+        return
+    # One bumped sample during the untouched phase must not become the noise
+    # floor: use the 10/90 percentiles, and only fall back to the true extremes
+    # when they are not far apart.
+    sigma = max(st["sigma"], 0.5)
+    robust = max(abs(st["p10"]), abs(st["p95"]))
+    extreme = max(abs(st["min"]), abs(st["max"]))
+    noise_bound = extreme
+    if extreme > 3.0 * max(robust, 1):
+        noise_bound = max(robust, int(round(3.0 * sigma)))
+        print("  （静止阶段出现过 %d 的离群读数，多半是碰到了板子；按 p95 拟合）" % extreme)
+    press_low = pr["p10"]
+    snr = pr["p50"] / (3.0 * sigma)
+
+    lo = int(round(noise_bound * 1.5 + 1.0))
+    hi = int(press_low * 0.8)
+    suggest = max(lo, min(int(round(pr["p50"] * 0.4)), hi)) if hi > lo else lo
+
+    print("")
+    print("%s 的拟合结果：" % PAD_NAMES[pad])
+    print("  静止噪声  |delta| 上界 %d（极值 %d），sigma = %.1f"
+          % (noise_bound, extreme, sigma))
+    print("  按下      中位 %d，10%% 分位 %d，最大 %d" % (pr["p50"], press_low, pr["max"]))
+    print("  信噪比    中位 / (3 sigma) = %.1f" % snr)
+    if snr < 2.0:
+        print("  ⚠️  信噪比太低：阈值放宽也换不来稳定的触发，需要加长窗口/充电时间或改硬件。")
+    elif hi <= lo:
+        print("  ⚠️  静止噪声顶到了按下电平：这一路在这个配置下无法区分轻按和噪声。")
+    else:
+        print("  建议阈值  %d（须 > 静止上界 %d，且 < 按下 10%% 分位 %d）"
+              % (suggest, noise_bound, press_low))
+        if press_low / max(suggest, 1) < 1.3:
+            print("  余量      仅 %.2f 倍，按压仍会偏难，建议继续加信号而不是压阈值。"
+                  % (press_low / max(suggest, 1)))
+        else:
+            print("  余量      %.2f 倍，正常按压应当稳定触发。"
+                  % (press_low / max(suggest, 1)))
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--device", help="hidraw path; auto-detect by VID/PID otherwise")
-    parser.add_argument("--output", default="touch_telemetry.csv")
-    parser.add_argument("--seconds", type=float, default=600.0)
-    parser.add_argument("--interval", type=float, default=0.1)
-    parser.add_argument("--timeout", type=float, default=2.0)
-    args = parser.parse_args()
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--device", help="tty path; default auto-detected from VID:PID")
+    ap.add_argument("--pad", default="head", choices=PAD_NAMES,
+                    help="pad to press in phase 2 (default head)")
+    ap.add_argument("--still", type=float, default=5.0,
+                    help="seconds of untouched capture (default 5)")
+    ap.add_argument("--press", type=float, default=6.0,
+                    help="seconds of held capture (default 6)")
+    ap.add_argument("--settle", type=float, default=1.5,
+                    help="seconds between the prompt and the held capture (default 1.5)")
+    ap.add_argument("--csv", help="write every received sample to this file")
+    ap.add_argument("--no-prompt", action="store_true",
+                    help="skip the hold prompt; capture both phases back to back")
+    args = ap.parse_args()
 
-    path = args.device or find_hidraw()
-    if not path:
-        raise SystemExit("runtime HID probe not found; flash usb-dap-native-runtime first")
+    if args.device:
+        device, serial = args.device, "(given)"
+    else:
+        device, serial = find_probe_device()
+    print("device %s (serial %s)" % (device, serial))
 
-    started = time.time()
-    end = started + args.seconds
-    with os.fdopen(os.open(path, os.O_RDWR), "rb+", closefd=True) as hid, \
-            open(args.output, "w", newline="", encoding="ascii") as out:
-        writer = csv.writer(out)
-        writer.writerow([
-            "elapsed_s",
-            "skirt_baseline", "skirt_raw", "skirt_delta", "skirt_active", "skirt_pressed",
-            "chest_baseline", "chest_raw", "chest_delta", "chest_active", "chest_pressed",
-            "head_baseline", "head_raw", "head_delta", "head_active", "head_pressed",
-        ])
-        while time.time() < end:
-            now = time.time()
-            pads = read_snapshot(hid.fileno(), args.timeout)
-            row = [f"{now - started:.3f}"]
-            for pad in pads:
-                row.extend(pad)
-            writer.writerow(row)
-            out.flush()
-            remaining = args.interval - (time.time() - now)
-            if remaining > 0:
-                time.sleep(remaining)
+    fd = os.open(device, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    csv_fh = open(args.csv, "w") if args.csv else None
+    try:
+        configure(fd)
+        reader = Reader(fd)
+
+        # A stale buffer from a previous run is worse than no data.
+        time.sleep(0.2)
+        termios.tcflush(fd, termios.TCIFLUSH)
+
+        # Wait for the config header: without it the numbers have no build.
+        deadline = time.time() + 6.0
+        while reader.header is None and time.time() < deadline:
+            for kind, line in reader.lines(timeout=0.3):
+                if kind == "header" and csv_fh:
+                    csv_fh.write(line + "\n")
+        if reader.header is None:
+            raise SystemExit(
+                "6 秒内没有收到遥测头。确认刷的是 cirno_touch_telemetry.bin，"
+                "并且串口属于 1a86:8019（不是 Horco）。")
+        print("cfg  %s" % reader.header)
+
+        print("")
+        print("阶段 1/2：所有焊盘都不要碰（%g 秒）" % args.still)
+        still = collect(reader, args.still, _csv_hook(csv_fh))
+        if not still:
+            raise SystemExit("没有收到任何样本；串口打开了吗？")
+
+        press_pad = PAD_NAMES.index(args.pad)
+        if not args.no_prompt:
+            print("")
+            print("阶段 2/2：现在把手指按在【%s】（%s）上，保持 %g 秒，"
+                  "中途不要松手也不要换位置" % (PAD_NAMES[press_pad],
+                                              PAD_HUES[press_pad], args.press))
+            sys.stdout.flush()
+            time.sleep(args.settle)
+        press = collect(reader, args.press, _csv_hook(csv_fh))
+        if not press:
+            raise SystemExit("按下阶段没有收到样本；串口断了吗？")
+
+        print("")
+        rate = len(press) / args.press
+        print_table("阶段 1  静止 %.1f 秒（%.0f 样本/秒）" % (args.still, len(still) / args.still),
+                    [(PAD_NAMES[i], describe(still, i)) for i in range(3)])
+        print("")
+        print_table("阶段 2  按住 %s %.1f 秒" % (args.pad, args.press),
+                    [(PAD_NAMES[i], describe(press, i)) for i in range(3)])
+
+        # Crosstalk is what the arbitration rule sees: if another pad rises with
+        # the pressed one, the dominance check can suppress the real press.
+        target = describe(press, press_pad)
+        for i in range(3):
+            if i == press_pad:
+                continue
+            other = describe(press, i)
+            if other is not None and target is not None and target["p50"] > 0:
+                ratio = other["p50"] / target["p50"]
+                if ratio > 0.5:
+                    print("  ⚠️  按 %s 时 %s 也抬到 %.0f%%，仲裁（需领先 1.5 倍）可能压住这一路。"
+                          % (args.pad, PAD_NAMES[i], ratio * 100.0))
+
+        static_stats = [describe(still, i) for i in range(3)]
+        press_stats = [describe(press, i) for i in range(3)]
+        recommend(static_stats, press_stats, press_pad)
+
+        # The raw baseline can drift while a thermal transient settles; a slow
+        # ramp here would look like "the head got weaker over the session".
+        for i in range(3):
+            b0 = still[0][ROW_BASE + i]
+            b1 = still[-1][ROW_BASE + i]
+            print("baseline %-5s %d -> %d (%+d)" % (PAD_NAMES[i], b0, b1, b1 - b0))
+
+        print("")
+        print("采样率 %.0f Hz，丢弃/畸形行 %d 条" % (rate, reader.dropped))
+        if args.csv:
+            print("原始样本已写入 %s" % args.csv)
+        return 0
+    finally:
+        if csv_fh:
+            csv_fh.close()
+        os.close(fd)
+
+
+def _csv_hook(csv_fh):
+    if csv_fh is None:
+        return None
+
+    def write(values):
+        csv_fh.write("D," + ",".join(str(v) for v in values) + "\n")
+
+    return write
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

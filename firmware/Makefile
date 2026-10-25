@@ -685,6 +685,38 @@ $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).e
 $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
+# Touch telemetry image. Same USB device as the runtime (CMSIS-DAP v1 HID +
+# CMSIS-DAP v2 vendor + CDC-ACM), same touch driver and tuning knobs, but the
+# application layer is a text stream instead of a probe: one line per poll,
+# read with firmware/tools/touch_telemetry.py. This exists because every touch
+# number so far came from counting LEDs on the selftest bar.
+#   make touch-telemetry TOUCH_ADC_SAMPLE_TIME_HEAD=ADC_SampleTime_239Cycles5
+#   wchisp flash build/cirno_touch_telemetry.bin
+TOUCH_TELEMETRY_TARGET := $(BUILD)/cirno_touch_telemetry
+
+TOUCH_TELEMETRY_SOURCES := $(filter-out $(DAP_DIR)/usb_dap_native_runtime_main.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
+                           $(DAP_DIR)/touch_telemetry_main.c \
+                           $(DAP_DIR)/usb_cdc_acm.c
+
+.PHONY: touch-telemetry
+touch-telemetry: $(TOUCH_TELEMETRY_TARGET).hex $(TOUCH_TELEMETRY_TARGET).bin
+
+$(TOUCH_TELEMETRY_TARGET).elf: $(TOUCH_TELEMETRY_SOURCES) $(STARTUP) \
+                               $(USB_DAP_NATIVE_RUNTIME_HEADERS) \
+                               $(DAP_DIR)/touch_telemetry_main.c Link.ld Makefile | \
+                               $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DREIMU_CDC_VCP \
+		$(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(TOUCH_TUNING_DEFS) \
+		$(TOUCH_TELEMETRY_SOURCES) $(STARTUP) \
+		$(DAP_LDFLAGS) -Wl,-Map=$(TOUCH_TELEMETRY_TARGET).map -o $@
+	$(SIZE) $@
+
+$(TOUCH_TELEMETRY_TARGET).hex: $(TOUCH_TELEMETRY_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(TOUCH_TELEMETRY_TARGET).bin: $(TOUCH_TELEMETRY_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
 # Peer-scan co-existence image. The VCP/runtime image plus a Central-role
 # scan (firmware/dap/moepcb_ble_peerscan.c), so one firmware advertises and can
 # hold a NUS link while it also receives peer advertisements. This is the
@@ -1334,4 +1366,5 @@ check: check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(TOUCH_TUNING_DEFS) -fsyntax-only $(TOUCH_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DTOUCH_SELFTEST_PER_PAD $(TOUCH_TUNING_DEFS) -fsyntax-only $(TOUCH_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DTOUCH_SELFTEST_FROZEN_BASELINE -fsyntax-only $(TOUCH_SELFTEST_SOURCES)
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DREIMU_CDC_VCP $(TOUCH_TUNING_DEFS) -fsyntax-only $(TOUCH_TELEMETRY_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -nostartfiles -fsyntax-only $(DAP_DIR)/h1_pinmap_main.c

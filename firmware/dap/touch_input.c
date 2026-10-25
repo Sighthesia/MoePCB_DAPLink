@@ -752,3 +752,98 @@ uint8_t Touch_Input_Pressed(uint8_t pad)
 {
     return (pad < TOUCH_PAD_COUNT) ? touch_pressed[pad] : 0U;
 }
+
+static char *Touch_DescribeText(char *p, const char *s)
+{
+    while (*s != '\0')
+    {
+        *p++ = *s++;
+    }
+    return p;
+}
+
+static char *Touch_DescribeU32(char *p, uint32_t value)
+{
+    char digits[10];
+    uint8_t n = 0U;
+
+    do
+    {
+        digits[n++] = (char)('0' + (value % 10U));
+        value /= 10U;
+    }
+    while (value != 0U);
+
+    while (n != 0U)
+    {
+        *p++ = digits[--n];
+    }
+    return p;
+}
+
+void Touch_Input_Describe(char *buf, uint16_t cap)
+{
+    /* "thr=200/200/120 st=1/1/7 chg=200/200/800 smp=20 iso=0"
+     *
+     * The numbers here are the ones a measurement has to be filed against:
+     * without them a delta is just a number from an unknown build. st is the
+     * raw ADC sample-time code (0 = 1.5, 1 = 7.5, 2 = 13.5, 3 = 28.5,
+     * 4 = 41.5, 5 = 55.5, 6 = 71.5, 7 = 239.5 cycles), because the SDK's
+     * enum values are what the build actually carries. */
+    char tmp[80];
+    char *p = tmp;
+    uint8_t i;
+
+    if ((buf == 0) || (cap == 0U))
+    {
+        return;
+    }
+
+    p = Touch_DescribeText(p, "thr=");
+    for (i = 0U; i < TOUCH_PAD_COUNT; ++i)
+    {
+        if (i != 0U)
+        {
+            *p++ = '/';
+        }
+        p = Touch_DescribeU32(p, (uint32_t)touch_threshold[i]);
+    }
+
+    p = Touch_DescribeText(p, " st=");
+    for (i = 0U; i < TOUCH_PAD_COUNT; ++i)
+    {
+        if (i != 0U)
+        {
+            *p++ = '/';
+        }
+        p = Touch_DescribeU32(p, (uint32_t)touch_pads[i].sample_time);
+    }
+
+    p = Touch_DescribeText(p, " chg=");
+    for (i = 0U; i < TOUCH_PAD_COUNT; ++i)
+    {
+        if (i != 0U)
+        {
+            *p++ = '/';
+        }
+        p = Touch_DescribeU32(p, (uint32_t)touch_pads[i].charge_loops);
+    }
+
+    p = Touch_DescribeText(p, " smp=");
+    p = Touch_DescribeU32(p, (uint32_t)TOUCH_RUNTIME_SAMPLES);
+
+    p = Touch_DescribeText(p, " iso=");
+    p = Touch_DescribeU32(p, (uint32_t)TOUCH_NEIGHBOUR_ISOLATION);
+
+    *p = '\0';
+
+    /* Caller-supplied capacity is a hard limit, not a suggestion: this runs on
+     * a stack measured in hundreds of bytes. */
+    i = 0U;
+    while ((i + 1U) < cap && tmp[i] != '\0')
+    {
+        buf[i] = tmp[i];
+        ++i;
+    }
+    buf[i] = '\0';
+}

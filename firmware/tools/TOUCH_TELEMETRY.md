@@ -1,0 +1,77 @@
+# 触摸遥测（`cirno_touch_telemetry.bin` + `touch_telemetry.py`）
+
+把触摸读数从"数灯条上的格数"换成"脚本直接读数值"。之前所有触摸结论都是靠 6 颗 WS2812、每颗 2 bit 人工解码得到的，没有 delta、没有噪声、没有邻路串扰——这一套就是为了把这三样补齐。
+
+## 1. 构建与烧录
+
+```bash
+make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<工具链前缀> touch-telemetry
+wchisp flash firmware/build/cirno_touch_telemetry.bin
+```
+
+带参数构建（与要验收的运行镜像用同一组参数，读数才对得上）：
+
+```bash
+# 头部慢窗口 + 头部阈值 120（对应 cirno_lights_touch_headslow120.bin）
+make -C firmware ... touch-telemetry \
+  TOUCH_ADC_SAMPLE_TIME_HEAD=ADC_SampleTime_239Cycles5 \
+  TOUCH_CHARGE_DELAY_LOOPS_HEAD=800 TOUCH_THRESHOLD_HEAD=120
+```
+
+⚠️ 改了任何 `TOUCH_*` 变量都要先 `rm firmware/build/cirno_touch_telemetry.elf`，make 不会因为变量变化重编。
+
+这个镜像的 USB 设备与运行镜像**同一套描述符**（CMSIS-DAP v1 HID + CMSIS-DAP v2 vendor + CDC-ACM），因为那套枚举是已经上机验证过的，而且 `tools/check_cfg_desc.py` 会闸住它。区别只在应用层：不调 `DAP_Setup()`、不服务 DAP、无 BLE、无 UART 桥。
+
+主机侧出现 `/dev/ttyACM*` 就说明镜像对了；`pyocd list` 也会把它列成探针，别在意。
+
+## 2. 跑脚本
+
+```bash
+python3 firmware/tools/touch_telemetry.py                  # 自动按 1a86:8019 选口
+python3 firmware/tools/touch_telemetry.py --csv /tmp/head.csv
+python3 firmware/tools/touch_telemetry.py --pad head --still 8 --press 8
+```
+
+脚本分两段：先 5 秒"全部不要碰"（测噪声底），再提示你把手指按在指定焊盘上保持 6 秒（测按下电平与邻路串扰）。全程别松手、别换位置。
+
+**不要选错口**：脚本按 VID:PID 走 sysfs 找设备，Horco 基准机上那个 CDC 口不会被选中。
+
+## 3. 输出怎么读
+
+```
+  pad         n     mean    sigma      p50      p95      max
+  head      483    149.5      2.0      149      153      156
+```
+
+- `p50`：按压时的典型 delta，**这是阈值该放的地方之下的量级**
+- `sigma`（静止段）：噪声；阈值必须明显高于它
+- `p95/max`（静止段）：噪声上界，阈值必须高于它
+- 另一路的 `p50` 在"按 head"时的比值 > 50% → 仲裁（领先 1.5 倍）可能压住真按的那一路
+
+脚本最后给一行建议阈值，判据是：
+
+```
+噪声上界 × 1.5  <  阈值  <  按下 10% 分位 × 0.8
+```
+
+`余量 = 按下 10% 分位 / 阈值`，小于 1.3 倍说明按压仍然偏难——这时该加信号（窗口/充电/硬件），而不是继续压阈值。
+
+## 4. 报文格式（需要自己解析时）
+
+```
+# cirno-touch-telemetry 1 cfg=thr=200/200/120 st=1/1/7 chg=200/200/800 smp=20 iso=0
+D,<ms>,<raw0>,<raw1>,<raw2>,<base0>,<base1>,<base2>,<d0>,<d1>,<d2>,<act>
+```
+
+- 焊盘顺序 = skirt, chest, head（蓝 / 红 / 绿）
+- `d = raw - base`，可为负
+- `act` 是 `Touch_Input_Active()` 的位掩码（bit0 裙 / bit1 胸 / bit2 头），用的就是本次构建写入的阈值
+- `cfg` 里的 `st` 是 ADC 采样时间码（0=1.5 / 1=7.5 / 2=13.5 / 3=28.5 / 4=41.5 / 5=55.5 / 6=71.5 / 7=239.5 周期），`chg` 是充电循环数，`smp` 是每读数平均样本数，`iso` 是邻路隔离开关
+- 采样 200 Hz（`TOUCH_TELEMETRY_PERIOD_MS`，默认 5 ms）
+
+**读数只在同一行 `cfg` 之间可比**，把 cfg 一起贴回来。
+
+## 5. 它测不到什么
+
+- 手指面积、湿度、是否隔着胶带——这些都是读数的一部分，两次按法不同就会差
+- 它调的是 `Touch_Input_Poll()`，不经过 `Touch_Input_Service()` 的动作后空白窗（`TOUCH_ACTION_BLANK_MS`）。运行镜像里那次空白只会让按压更短，不会让 delta 更大，所以按这里的数拟合阈值是安全的（偏保守）。

@@ -53,4 +53,13 @@ uint8_t Touch_Input_Active(uint8_t pad);
 /* 1 only on the call where the pad went from untouched to touched. */
 uint8_t Touch_Input_Pressed(uint8_t pad);
 
+/* Compile-time tuning this image was built with, as one ASCII line:
+ *   "thr=200/200/120 st=1/1/7 chg=200/200/800 smp=20 iso=0"
+ * pads are skirt/chest/head, st is the ADC sample-time code, chg the charge
+ * loop count, smp the runtime averages per reading, iso the neighbour
+ * isolation switch. Written for the telemetry image (touch_telemetry_main.c)
+ * so a recording carries the configuration it was taken with. Call after
+ * Touch_Input_Init(); before that the threshold array is still zero. */
+void Touch_Input_Describe(char *buf, uint16_t cap);
+
 #endif
