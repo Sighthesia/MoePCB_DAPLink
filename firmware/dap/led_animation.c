@@ -269,17 +269,22 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
  * draws, so counting N down to zero would only ever blank N-1 frames. */
 #define CIRNO_ACK_FRAMES 6U
 
-/* Boot ramp: the strip comes up dark, then each LED walks into the colour the
- * selected pattern rests at -- one after another along the chain -- and the
- * pattern only starts once the last one has arrived. Without a boot stage the
- * first sparkle is seconds away (event_wait counts down at 100 fps) and the
+/* Boot ramp, two passes along the chain. The strip comes up dark; the first
+ * pass lights each LED to a neutral highlight, one after another, until the
+ * whole chain is lit; the second pass walks the same order again and settles
+ * each LED down into the colour the selected pattern rests at. The pattern
+ * starts once the last LED of the second pass has arrived. Without a boot stage
+ * the first sparkle is seconds away (event_wait counts down at 100 fps) and the
  * strip looks frozen to anyone watching right after power-up.
  *
  * The reference also comes up from black rather than from a colour: begin()
  * clears the strip and zeroes V/V_raw, then update() chases its way up. What it
  * does not do is sequence the six LEDs -- they all climb together. Sequencing
  * them is the board-side refinement: it reads as "the strip is waking up"
- * instead of six LEDs popping on at their resting level.
+ * instead of six LEDs popping on at their resting level. The second pass is
+ * what makes the resting colour arrive as a transition instead of as a jump,
+ * which matters most for the dim icy default: the highlight has to come *down*
+ * to V3 or the hand-over is a hard cut.
  *
  * An earlier version of this was a white-dot wipe that only wrote cmd_val (90)
  * and let the chase carry it. That never got anywhere -- the chase moves half a
@@ -290,9 +295,25 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
  * makes the boot cost a fixed number of frames no matter how bright the
  * selected pattern is. */
 #define CIRNO_BOOT_STAGGER       3U  /* frames until the next LED starts (30 ms) */
-#define CIRNO_BOOT_RAMP          8U  /* frames a LED takes from 0 to its resting value */
-#define CIRNO_BOOT_FRAMES        \
+#define CIRNO_BOOT_RAMP          8U  /* frames a LED takes to cover one leg (80 ms) */
+
+/* Highlight of the first pass: unsaturated, and deliberately short of 255. The
+ * resting level of the default pattern is V3, so 160 is already fifty times it
+ * and reads as "the strip is on" -- taking it to full white would be the one
+ * thing on this board bright enough to be unpleasant in a dark room, on every
+ * single power-up. Raise it here if that is wanted; nothing else depends on the
+ * number.
+ *
+ * It is a floor, not a fixed value: a pattern that rests above it keeps its own
+ * level so the second pass never has to brighten on its way to the resting
+ * colour. Only gaming at level 3 (V250) is in that class today. */
+#define CIRNO_BOOT_HIGHLIGHT     160U
+
+/* One pass along the chain. The +1 is the frame after the last LED has arrived,
+ * which is what lets the second pass start from an all-highlight strip. */
+#define CIRNO_BOOT_ROUND         \
     ((WS2812_LED_COUNT - 1U) * CIRNO_BOOT_STAGGER + CIRNO_BOOT_RAMP + 1U)
+#define CIRNO_BOOT_FRAMES        (2U * CIRNO_BOOT_ROUND)
 
 /* Pattern selected at power-up. This is a build-time choice only so each mode
  * can be flashed and looked at on its own; the live value is a runtime variable
@@ -1529,46 +1550,99 @@ static void RenderPattern(void)
     }
 }
 
-/* Boot ramp, one LED at a time: let the selected pattern write the triples it
- * rests at, then reveal as much of each as the schedule allows and snap it.
- * Every LED therefore arrives at the colour it is going to hold, in order, and
- * the pattern carries on from that state without another transition. */
+/* Boot ramp: two passes along the chain. The first lights each LED to a neutral
+ * highlight, one after another, until the whole chain is lit; the second walks
+ * the same order again and settles each LED into the colour the selected
+ * pattern rests at. The pattern takes the strip once the last LED of the second
+ * pass has arrived.
+ *
+ * RenderPattern() still supplies the resting triple, and it has to be read
+ * before this pass overwrites cmd_*: the second walk would otherwise descend to
+ * whatever the first walk left behind. Every LED is snapped, so this schedule
+ * alone decides the picture and the result does not depend on the pattern's
+ * brightness. */
 static void RenderBootRamp(void)
 {
     uint8_t i;
+    uint16_t frame = (uint16_t)boot_frames;
 
     /* AdvancePattern() is not running yet, so this is the pattern's own still
      * image: same resting values every boot frame, no sparkles arriving while
-     * the ramp is still walking the chain. (LedUpdate() keeps stepping its
-     * shared counters regardless, which only shifts where a rotating style
-     * happens to start once the hand-over comes.) */
+     * the walk is still going. (LedUpdate() keeps stepping its shared counters
+     * regardless, which only shifts where a rotating style happens to start
+     * once the hand-over comes.) */
     RenderPattern();
 
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
+        uint16_t rest_hue = cmd_hue[i];
+        uint8_t rest_sat = cmd_sat[i];
+        uint8_t rest_val = cmd_val[i];
         uint16_t start = (uint16_t)((uint16_t)i * CIRNO_BOOT_STAGGER);
+        uint16_t local;
+        uint8_t top;
 
-        if ((uint16_t)boot_frames < start)
+        /* The highlight is never dimmer than where the LED is going. At the
+         * default brightness no pattern rests above it, but gaming at level 3
+         * rests at 250 -- without this, that combination would walk up to a
+         * dimmer white and then brighten again, which reads as a glitch. */
+        top = (rest_val > CIRNO_BOOT_HIGHLIGHT) ? rest_val
+                                               : (uint8_t)CIRNO_BOOT_HIGHLIGHT;
+
+        /* The hue is the resting one on both passes. During the highlight it is
+         * invisible (saturation is zero) and during the settle it is what the
+         * LED is arriving at, so there is no colour jump at either end. */
+        cmd_hue[i] = rest_hue;
+
+        if (frame < CIRNO_BOOT_ROUND)
         {
-            /* Not its turn yet: still dark, and no colour remembered. */
-            cmd_hue[i] = 0U;
+            /* Pass one: dark -> neutral highlight. */
             cmd_sat[i] = 0U;
-            cmd_val[i] = 0U;
+            if (frame < start)
+            {
+                cmd_val[i] = 0U;
+            }
+            else
+            {
+                local = (uint16_t)(frame - start);
+                cmd_val[i] = (local < CIRNO_BOOT_RAMP)
+                                 ? (uint8_t)(((uint16_t)top * local) /
+                                             CIRNO_BOOT_RAMP)
+                                 : top;
+            }
         }
         else
         {
-            uint16_t local = (uint16_t)boot_frames - start;
+            /* Pass two: highlight -> the pattern's resting triple. Both level and
+             * saturation walk, so a saturated resting colour appears as the
+             * highlight dims instead of popping on above it. */
+            uint16_t f = (uint16_t)(frame - CIRNO_BOOT_ROUND);
+            int32_t span;
 
-            if (local < CIRNO_BOOT_RAMP)
+            if (f < start)
             {
-                /* Climbing: scale the resting value, keep the resting hue and
-                 * saturation, so the LED fades into its final colour instead of
-                 * flashing a marker colour on the way. local 0 is still black,
-                 * which is what makes the very first frame an all-dark strip. */
-                cmd_val[i] = (uint8_t)(((uint16_t)cmd_val[i] * local) /
+                cmd_sat[i] = 0U;
+                cmd_val[i] = top;
+            }
+            else if ((local = (uint16_t)(f - start)) >= CIRNO_BOOT_RAMP)
+            {
+                cmd_sat[i] = rest_sat;
+                cmd_val[i] = rest_val;
+            }
+            else
+            {
+                /* The span is negative for every resting level below the
+                 * highlight, which is all of them except gaming at level 3.
+                 * Either direction is exact: the division truncates toward zero
+                 * and local == CIRNO_BOOT_RAMP is handled by the branch above,
+                 * so the last step never overshoots the target. */
+                span = (int32_t)rest_val - (int32_t)top;
+                cmd_val[i] = (uint8_t)((int32_t)top +
+                                       (span * (int32_t)local) /
+                                           (int32_t)CIRNO_BOOT_RAMP);
+                cmd_sat[i] = (uint8_t)(((uint16_t)rest_sat * local) /
                                        CIRNO_BOOT_RAMP);
             }
-            /* else: arrived, leave the pattern's triple alone. */
         }
 
         /* The schedule above *is* the ramp, so the chase must not add its own
