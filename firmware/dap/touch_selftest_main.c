@@ -95,6 +95,15 @@ void Delay_Us(uint32_t n);
  * one, cycling forever. Long enough to photograph or write down. */
 #define TOUCH_SELFTEST_FROZEN_FRAMES 50U
 
+/* -DTOUCH_SELFTEST_PER_PAD: live view, but one pad at a time in a fixed cycle
+ * instead of "whichever delta is largest". The max view is unreadable exactly
+ * when it matters most: while a press on one pad also lifts a neighbour, the
+ * winner flips every frame and the hue flickers, so neither pad's number can be
+ * read. Here each pad keeps its own peak-hold and the cycle shows them in turn
+ * (2 s each, skirt -> chest -> head), so one continuous press yields all three
+ * numbers in a known order. */
+#define TOUCH_SELFTEST_PER_PAD_FRAMES 20U
+
 /* ---- encoding ------------------------------------------------------------- */
 
 /* The six LEDs are ONE bar carrying one 12-bit number, two bits per LED, in
@@ -343,13 +352,21 @@ static void touch_selftest_gauge(int32_t delta, uint16_t *held,
 
 int main(void)
 {
-    uint8_t frame;
     uint8_t pad;
-    uint16_t held;
     uint16_t shown;
-    uint8_t age;
     uint8_t sweep;
     uint8_t remaining;
+#ifndef TOUCH_SELFTEST_PER_PAD
+    uint8_t frame;
+    uint16_t held;
+    uint8_t age;
+#endif
+#ifdef TOUCH_SELFTEST_PER_PAD
+    uint16_t held_pad[TOUCH_PAD_COUNT];
+    uint8_t age_pad[TOUCH_PAD_COUNT];
+    uint32_t pad_frame;
+    uint8_t i;
+#endif
 #ifdef TOUCH_SELFTEST_FROZEN_BASELINE
     /* frozen counts 0..TOUCH_PAD_COUNT-1 as the pad on screen, and
      * TOUCH_PAD_COUNT as "the startup sweep has not handed over yet". The
@@ -371,9 +388,19 @@ int main(void)
 
     touch_selftest_polarity_test();
 
+#ifndef TOUCH_SELFTEST_PER_PAD
     held = 0U;
     age = TOUCH_SELFTEST_PEAK_HOLD_FRAMES;
+#endif
     sweep = TOUCH_SELFTEST_BASELINE_SWEEP_FRAMES;
+#ifdef TOUCH_SELFTEST_PER_PAD
+    pad_frame = 0U;
+    for (i = 0U; i < TOUCH_PAD_COUNT; ++i)
+    {
+        held_pad[i] = 0U;
+        age_pad[i] = TOUCH_SELFTEST_PEAK_HOLD_FRAMES;
+    }
+#endif
 #ifdef TOUCH_SELFTEST_FROZEN_BASELINE
     frozen = TOUCH_PAD_COUNT;
     frozen_frames = 0U;
@@ -434,6 +461,35 @@ int main(void)
             }
         }
 #endif
+#ifdef TOUCH_SELFTEST_PER_PAD
+        else
+        {
+            /* One pad at a time, fixed cycle. Every pad keeps its own gauge, so
+             * a peak raised while its slot was off screen is still there when
+             * the slot comes round again. */
+            for (i = 0U; i < TOUCH_PAD_COUNT; ++i)
+            {
+                touch_selftest_gauge(Touch_Input_Delta(i), &held_pad[i],
+                                     &age_pad[i]);
+            }
+            pad = (uint8_t)((pad_frame / TOUCH_SELFTEST_PER_PAD_FRAMES) %
+                            TOUCH_PAD_COUNT);
+            ++pad_frame;
+
+            if (touch_selftest_is_railed(Touch_Input_Raw(pad)) != 0U)
+            {
+                touch_selftest_show_railed(touch_selftest_hue_of(pad));
+                Delay_Us(TOUCH_SELFTEST_FRAME_US);
+                continue;
+            }
+
+            shown = (held_pad[pad] > TOUCH_SELFTEST_DELTA_FULL_SCALE)
+                        ? 4095U
+                        : (uint16_t)(((uint32_t)held_pad[pad] * 4095U) /
+                                     TOUCH_SELFTEST_DELTA_FULL_SCALE);
+            touch_selftest_show(shown, touch_selftest_hue_of(pad));
+        }
+#else
         else
         {
             /* Live view: the largest delta across the three pads wins, and the
@@ -492,6 +548,7 @@ int main(void)
             }
             touch_selftest_show(shown, touch_selftest_hue_of(pad));
         }
+#endif
 
         Delay_Us(TOUCH_SELFTEST_FRAME_US);
     }

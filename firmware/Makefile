@@ -1232,11 +1232,17 @@ $(SWD_SELFTEST_REIMU_TARGET).bin: $(SWD_SELFTEST_REIMU_TARGET).elf
 #                            turned into a number.
 TOUCH_SELFTEST_TARGET := $(BUILD)/cirno_touch_selftest
 TOUCH_SELFTEST_BASELINE_TARGET := $(BUILD)/cirno_touch_selftest_baseline
+# Same driver, live view per pad in a fixed 2 s cycle instead of "largest delta
+# wins". Use when a press on one pad also lifts a neighbour and the hue flickers
+# too fast to read a number.
+TOUCH_SELFTEST_PADS_TARGET := $(BUILD)/cirno_touch_selftest_pads
 
-.PHONY: touch-selftest touch-selftest-baseline
+.PHONY: touch-selftest touch-selftest-baseline touch-selftest-pads
 touch-selftest: $(TOUCH_SELFTEST_TARGET).hex $(TOUCH_SELFTEST_TARGET).bin
 
 touch-selftest-baseline: $(TOUCH_SELFTEST_BASELINE_TARGET).hex $(TOUCH_SELFTEST_BASELINE_TARGET).bin
+
+touch-selftest-pads: $(TOUCH_SELFTEST_PADS_TARGET).hex $(TOUCH_SELFTEST_PADS_TARGET).bin
 
 # led_animation.c is deliberately absent. Its WS2812_Show() is the one
 # sanctioned send point and its frame clock is the one sanctioned timebase;
@@ -1280,6 +1286,16 @@ $(TOUCH_SELFTEST_BASELINE_TARGET).hex: $(TOUCH_SELFTEST_BASELINE_TARGET).elf
 $(TOUCH_SELFTEST_BASELINE_TARGET).bin: $(TOUCH_SELFTEST_BASELINE_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
+$(TOUCH_SELFTEST_PADS_TARGET).elf: $(TOUCH_SELFTEST_SOURCES) $(STARTUP) $(TOUCH_SELFTEST_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DTOUCH_SELFTEST_PER_PAD $(TOUCH_TUNING_DEFS) $(TOUCH_SELFTEST_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(TOUCH_SELFTEST_PADS_TARGET).map -o $@
+	$(SIZE) $@
+
+$(TOUCH_SELFTEST_PADS_TARGET).hex: $(TOUCH_SELFTEST_PADS_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(TOUCH_SELFTEST_PADS_TARGET).bin: $(TOUCH_SELFTEST_PADS_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
 # H1 pin map survey: one square wave frequency per header pad, no USB and no
 # host. Measures the pin map instead of inferring it from the netlist, which is
 # where H1.7 = CLK_O and H1.11 = DIR_O came from until now -- neither was ever
@@ -1316,5 +1332,6 @@ check: check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(TOUCH_TUNING_DEFS) -fsyntax-only $(LIGHTS_TOUCH_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(TOUCH_TUNING_DEFS) -fsyntax-only $(LIGHTS_TOUCH_HSI_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(TOUCH_TUNING_DEFS) -fsyntax-only $(TOUCH_SELFTEST_SOURCES)
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DTOUCH_SELFTEST_PER_PAD $(TOUCH_TUNING_DEFS) -fsyntax-only $(TOUCH_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DTOUCH_SELFTEST_FROZEN_BASELINE -fsyntax-only $(TOUCH_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -nostartfiles -fsyntax-only $(DAP_DIR)/h1_pinmap_main.c
