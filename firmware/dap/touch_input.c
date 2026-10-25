@@ -205,7 +205,9 @@ static const Touch_Pad touch_pads[TOUCH_PAD_COUNT] = {
  * of nanoseconds, and 7.5 ADC cycles is 625 ns, so the result has stopped
  * depending on the window. A very short window would read the cap before the
  * share had moved and lose the sensitivity altogether. */
+#ifndef TOUCH_ADC_SAMPLE_TIME
 #define TOUCH_ADC_SAMPLE_TIME ADC_SampleTime_7Cycles5
+#endif
 
 /* A healthy conversion takes ~160 CPU cycles. This guard is a couple of
  * hundred times that: it exists so that a conversion that never ends cannot
@@ -221,7 +223,9 @@ static const Touch_Pad touch_pads[TOUCH_PAD_COUNT] = {
  * interrupt load, so the same finger reads differently depending on what the
  * probe is doing. Must NOT use Delay_Us(): that reprograms SysTick and would
  * fight the animation timebase in the runtime image. */
+#ifndef TOUCH_CHARGE_DELAY_LOOPS
 #define TOUCH_CHARGE_DELAY_LOOPS 200U
+#endif
 
 /* ADC power-up settle and calibration guards. The SDK mandates a Tstab delay
  * after enabling the ADC followed by reset/start calibration; skipping it
