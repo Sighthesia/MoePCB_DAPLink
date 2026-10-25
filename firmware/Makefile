@@ -128,7 +128,7 @@ DAP_SOURCES := $(DAP_DIR)/daplink_main.c \
                $(SRC)/Peripheral/src/ch32v20x_misc.c
 DAP_LDFLAGS := -march=rv32imac -mabi=ilp32 -nostartfiles -TLink.ld -Wl,--gc-sections --specs=nano.specs --specs=nosys.specs
 
-.PHONY: all check check-sdk check-ble-sdk check-ble-link check-ble-irq clean daplink usb-hid-probe usb-hsi-probe usb-dap-isolation usb-dap-native usb-dap-native-runtime lights-touch usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c usb-dap-debug-d usb-dap-debug-e usb-dap-debug-f usb-dap-debug-g usb-dap-debug-h usb-dap-debug-i usb-dap-debug-j usb-dap-debug-k usb-dap-debug-l usb-dap-debug-n swd-selftest swd-selftest-reimu test-moepcb-link test-moepcb-ble-profile ble-link-selftest usb-dap-native-runtime-ble-peripheral usb-dap-native-runtime-ble-central ble-peripheral-pa-test ble-pa-gpio-test wch-broadcaster-at2401c moepcb-broadcaster-at2401c
+.PHONY: all check check-sdk check-ble-sdk check-ble-link check-ble-irq clean daplink usb-hid-probe usb-hsi-probe usb-dap-isolation usb-dap-native usb-dap-native-runtime lights-touch lights-touch-hsi usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c usb-dap-debug-d usb-dap-debug-e usb-dap-debug-f usb-dap-debug-g usb-dap-debug-h usb-dap-debug-i usb-dap-debug-j usb-dap-debug-k usb-dap-debug-l usb-dap-debug-n swd-selftest swd-selftest-reimu test-moepcb-link test-moepcb-ble-profile ble-link-selftest usb-dap-native-runtime-ble-peripheral usb-dap-native-runtime-ble-central ble-peripheral-pa-test ble-pa-gpio-test wch-broadcaster-at2401c moepcb-broadcaster-at2401c
 all: $(TARGET).hex $(TARGET).bin
 
 daplink: $(DAP_TARGET).hex $(DAP_TARGET).bin
@@ -501,7 +501,17 @@ $(USB_DAP_NATIVE_RUNTIME_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_TARGET).elf
 #   wchisp flash build/cirno_lights_touch.bin
 # Backlight polarity is the one hardware fact that has never been measured; if
 # the PA6 LED lights when it should be dark, add LIGHTS_TOUCH_BACKLIGHT_HIGH=1.
+#
+# The default image takes its 96 MHz from the 32 MHz crystal via the PLL (the
+# SDK's SYSCLK_FREQ_96MHz_HSE). If X1 does not start, SetSysClock() gives up
+# and the core stays on the 8 MHz HSI while SystemCoreClock still says 96 MHz:
+# the WS2812 bit timing then comes out 12x too slow and the strip shows
+# nothing sensible. lights-touch-hsi is the same image clocked from the
+# internal oscillator (SYSCLK_FREQ_96MHz_HSI, same 96 MHz, no crystal), for a
+# board whose crystal is missing or suspect. Same source, one file swapped --
+# exactly the pair used by usb-dap-debug-i/j.
 LIGHTS_TOUCH_TARGET := $(BUILD)/cirno_lights_touch
+LIGHTS_TOUCH_HSI_TARGET := $(BUILD)/cirno_lights_touch_hsi
 
 LIGHTS_TOUCH_BACKLIGHT_HIGH ?= 0
 ifeq ($(LIGHTS_TOUCH_BACKLIGHT_HIGH),1)
@@ -510,19 +520,25 @@ else
 LIGHTS_TOUCH_BACKLIGHT_DEFS :=
 endif
 
-.PHONY: lights-touch
+.PHONY: lights-touch lights-touch-hsi
 lights-touch: $(LIGHTS_TOUCH_TARGET).hex $(LIGHTS_TOUCH_TARGET).bin
 
-LIGHTS_TOUCH_SOURCES := $(DAP_DIR)/lights_touch_main.c \
-                        $(DAP_DIR)/led_animation.c \
-                        $(DAP_DIR)/touch_input.c \
-                        $(DAP_DIR)/backlight.c \
-                        $(DAP_DIR)/ws2812.c \
-                        $(EXAMPLE)/system_ch32v20x.c \
-                        $(SRC)/Peripheral/src/ch32v20x_gpio.c \
-                        $(SRC)/Peripheral/src/ch32v20x_rcc.c \
-                        $(SRC)/Peripheral/src/ch32v20x_adc.c \
-                        $(SRC)/Peripheral/src/ch32v20x_misc.c
+lights-touch-hsi: $(LIGHTS_TOUCH_HSI_TARGET).hex $(LIGHTS_TOUCH_HSI_TARGET).bin
+
+LIGHTS_TOUCH_COMMON_SOURCES := $(DAP_DIR)/lights_touch_main.c \
+                               $(DAP_DIR)/led_animation.c \
+                               $(DAP_DIR)/touch_input.c \
+                               $(DAP_DIR)/backlight.c \
+                               $(DAP_DIR)/ws2812.c \
+                               $(SRC)/Peripheral/src/ch32v20x_gpio.c \
+                               $(SRC)/Peripheral/src/ch32v20x_rcc.c \
+                               $(SRC)/Peripheral/src/ch32v20x_adc.c \
+                               $(SRC)/Peripheral/src/ch32v20x_misc.c
+
+LIGHTS_TOUCH_SOURCES := $(LIGHTS_TOUCH_COMMON_SOURCES) $(EXAMPLE)/system_ch32v20x.c
+# HSI build: the SDK copy is replaced by the repo's HSI variant of the same
+# file, so the two images differ only in the clock source.
+LIGHTS_TOUCH_HSI_SOURCES := $(LIGHTS_TOUCH_COMMON_SOURCES) $(DAP_DIR)/system_ch32v20x_hsi.c
 
 LIGHTS_TOUCH_HEADERS := $(DAP_DIR)/led_animation.h \
                         $(DAP_DIR)/touch_input.h \
@@ -539,6 +555,18 @@ $(LIGHTS_TOUCH_TARGET).hex: $(LIGHTS_TOUCH_TARGET).elf
 	$(OBJCOPY) -O ihex $< $@
 
 $(LIGHTS_TOUCH_TARGET).bin: $(LIGHTS_TOUCH_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
+$(LIGHTS_TOUCH_HSI_TARGET).elf: $(LIGHTS_TOUCH_HSI_SOURCES) $(STARTUP) $(LIGHTS_TOUCH_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) \
+		$(LIGHTS_TOUCH_BACKLIGHT_DEFS) $(LIGHTS_TOUCH_HSI_SOURCES) $(STARTUP) \
+		$(DAP_LDFLAGS) -Wl,-Map=$(LIGHTS_TOUCH_HSI_TARGET).map -o $@
+	$(SIZE) $@
+
+$(LIGHTS_TOUCH_HSI_TARGET).hex: $(LIGHTS_TOUCH_HSI_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(LIGHTS_TOUCH_HSI_TARGET).bin: $(LIGHTS_TOUCH_HSI_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
 # Virtual serial port image. Same runtime, plus a CDC-ACM interface on EP5 OUT /
@@ -1224,6 +1252,7 @@ check: check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(SWD_SELFTEST_CLOCK_DEFS) -fsyntax-only $(SWD_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(SWD_SELFTEST_CLOCK_DEFS) -DSWD_PINS_REIMU -fsyntax-only $(SWD_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) -fsyntax-only $(LIGHTS_TOUCH_SOURCES)
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) -fsyntax-only $(LIGHTS_TOUCH_HSI_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -fsyntax-only $(TOUCH_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DTOUCH_SELFTEST_FROZEN_BASELINE -fsyntax-only $(TOUCH_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -nostartfiles -fsyntax-only $(DAP_DIR)/h1_pinmap_main.c
