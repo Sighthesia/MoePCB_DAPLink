@@ -177,6 +177,26 @@ static const Touch_Pad touch_pads[TOUCH_PAD_COUNT] = {
 /* 20 ms, the reference's loop period rounded to this board's frame rate. */
 #define TOUCH_SERVICE_PERIOD_MS 20U
 
+/* Dominance: when more than one pad is over its threshold, the pad that leads
+ * by this ratio may still fire, and every other pad is held. The pressed pad
+ * carries a finger directly on its foil -- hundreds of counts -- while supply
+ * slosh and body coupling move the neighbours within tens of counts of each
+ * other, so a real press leads clearly. Requiring the leader to lead is what
+ * stops a hard press from firing two actions in one poll; requiring only a
+ * clear lead, rather than an absolute single candidate, is what keeps a pad
+ * usable when a press unavoidably lifts its neighbour over the line too.
+ *
+ * History: the original rule was "two or more pads over threshold blocks every
+ * make". A head press that also pushed the chest over therefore produced no
+ * brightness step at all, while a softer press on the same pad worked -- which
+ * reads on the bench as "the head touch is hard or impossible to trigger". */
+#ifndef TOUCH_DOMINANCE_NUM
+#define TOUCH_DOMINANCE_NUM 3U
+#endif
+#ifndef TOUCH_DOMINANCE_DEN
+#define TOUCH_DOMINANCE_DEN 2U
+#endif
+
 /* Sample time and clock. ADCCLK is PCLK2/8 = 12 MHz here, inside the 14 MHz
  * maximum, and 7.5 cycles is the same choice the SDK's own single-channel
  * examples make. The settling window matters: the reading is a charge share
@@ -407,6 +427,9 @@ void Touch_Input_Poll(void)
     uint8_t suppressed;
     uint8_t disturbed;
     uint8_t n_over;
+    uint8_t leader;
+    int32_t leader_delta;
+    int32_t runner_delta;
 
     /* Blanking window opened by the last brightness/pattern action: the
      * supply is still settling, so this poll may neither advance a make
@@ -427,23 +450,50 @@ void Touch_Input_Poll(void)
         touch_pressed[i] = 0U;
     }
 
-    /* Disturbance veto: one finger moves one pad (measured: a genuine press
-     * lifts its own pad hundreds of counts while the others stay within
-     * ~130). A hard press sloshes all three pads hundreds of counts in both
-     * directions for hundreds of milliseconds (see /tmp/opencode/
-     * head_press.csv: skirt 500, chest 541, head -641 in one session), and
-     * no pad's reading is trustworthy while that lasts. Two or more pads
-     * over threshold therefore inhibits every new make -- releases still
-     * run, so nothing latches. */
+    /* Arbitration: at most one pad may fire per poll. One finger moves one pad
+     * (measured: a genuine press lifts its own pad hundreds of counts while
+     * the others stay within ~130). A hard press sloshes all three pads
+     * hundreds of counts in both directions for hundreds of milliseconds (see
+     * /tmp/opencode/head_press.csv: skirt 500, chest 541, head -641 in one
+     * session), and no pad's reading is trustworthy while that lasts.
+     *
+     * The rule is no longer "two pads over threshold means nobody fires": a
+     * press that also lifts a neighbour above the line used to lose the
+     * pressed pad entirely (observed as a head touch that would not change
+     * brightness). Instead the leader must lead the runner-up by
+     * TOUCH_DOMINANCE_NUM/TOUCH_DOMINANCE_DEN; if it does not, the poll is
+     * still treated as disturbed and nothing makes. Releases still run in
+     * every case, so nothing latches. */
     n_over = 0U;
+    leader = TOUCH_PAD_COUNT;
+    leader_delta = 0;
+    runner_delta = 0;
     for (i = 0U; i < TOUCH_PAD_COUNT; ++i)
     {
         if (touch_delta[i] > touch_threshold[i])
         {
             ++n_over;
+            if (touch_delta[i] > leader_delta)
+            {
+                runner_delta = leader_delta;
+                leader_delta = touch_delta[i];
+                leader = i;
+            }
+            else if (touch_delta[i] > runner_delta)
+            {
+                runner_delta = touch_delta[i];
+            }
         }
     }
-    disturbed = (n_over >= 2U) ? 1U : 0U;
+    disturbed = 0U;
+    if ((n_over >= 2U) &&
+        ((leader_delta * (int32_t)TOUCH_DOMINANCE_DEN) <
+         (runner_delta * (int32_t)TOUCH_DOMINANCE_NUM)))
+    {
+        /* Two pads are in the same league: supply slosh or a whole-hand
+         * press, not a finger on one foil. */
+        disturbed = 1U;
+    }
 
     /* Second pass: the per-pad state machines on this poll's deltas. */
     for (i = 0U; i < TOUCH_PAD_COUNT; ++i)
@@ -451,7 +501,8 @@ void Touch_Input_Poll(void)
         if (touch_delta[i] > touch_threshold[i])
         {
             touch_break[i] = 0U;
-            if ((suppressed == 0U) && (disturbed == 0U))
+            if ((suppressed == 0U) && (disturbed == 0U) &&
+                (i == leader))
             {
                 if (touch_make[i] < 255U)
                 {
@@ -461,12 +512,15 @@ void Touch_Input_Poll(void)
             else
             {
                 /* Frozen, not reset: a finger held through the window
-                 * resumes its count after it instead of starting over. */
+                 * resumes its count after it instead of starting over. A
+                 * non-leading pad stays frozen for as long as it is over,
+                 * because only the winner of this poll may act. */
             }
             /* Rising edge only after consecutive confirmations, and only on
              * the transition into active: holding the pad fires once, and
              * one noisy sample cannot machine-gun the pattern selector. */
             if ((suppressed == 0U) && (disturbed == 0U) &&
+                (i == leader) &&
                 (touch_active[i] == 0U) &&
                 (touch_make[i] >= TOUCH_MAKE_CONFIRM))
             {

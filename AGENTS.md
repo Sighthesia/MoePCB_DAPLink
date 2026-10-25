@@ -173,6 +173,12 @@ done
 - 背光单色 LED 在 **PA6**，极性靠 `touch-selftest` 实测（亮在 `Set(1)` 段就加 `-DCIRNO_BACKLIGHT_ACTIVE_HIGH=1`）
 - `TOUCH_THRESHOLD` 是**全固件唯一必须上机实测才能定的数**，不要靠推理改默认值
 - 触摸语义：头=上升沿切亮度档、胸=电平持续 angry、裙=上升沿先 `acknowledge()` 再切图案。**服务在主循环调用，绝不放中断**（ADC 转换阻塞）
+- 触摸仲裁：一次轮询只有**领先**的那一路能触发（领先量 ≥ `TOUCH_DOMINANCE_NUM/DEN`，默认 3/2）。
+  旧规则是「两路及以上过阈值就全部不作数」，按住头部时若把胸部也顶过线，头部会完全收不到——
+  这就是「头部改亮度很难触发」的代码侧原因（未上机确认的那部分见下）。
+  `lights-touch` 镜像可用 `TOUCH_THRESHOLD=` / `TOUCH_THRESHOLD_SKIRT|CHEST|HEAD=` 单独调阈值，
+  用 `TOUCH_DOMINANCE_NUM=1 TOUCH_DOMINANCE_DEN=1` 可关掉领先量要求（只让最大那路触发）。
+  ⚠️ 这些是构建期变量，改了要 `rm build/cirno_lights_touch.elf` 再编，make 不会因为变量变化重编。
 
 ### H1 排针（2×6，据 `Netlist_CirnoMoePCB_..._2026-09-27.txt`）
 

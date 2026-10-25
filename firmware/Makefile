@@ -520,6 +520,31 @@ else
 LIGHTS_TOUCH_BACKLIGHT_DEFS :=
 endif
 
+# Touch threshold is the one number that has to be measured on the board
+# (firmware/tools/TOUCH_SELFTEST.md). TOUCH_THRESHOLD sets all three pads;
+# TOUCH_THRESHOLD_SKIRT / _CHEST / _HEAD override one pad each, which is the
+# knob for a pad whose foil answers weaker than the others -- e.g. a head pad
+# that only reaches 150 counts while the chest couples 260.
+TOUCH_THRESHOLD ?= 200
+LIGHTS_TOUCH_TOUCH_DEFS := -DTOUCH_THRESHOLD=$(TOUCH_THRESHOLD)
+ifneq ($(TOUCH_THRESHOLD_SKIRT),)
+LIGHTS_TOUCH_TOUCH_DEFS += -DTOUCH_THRESHOLD_SKIRT=$(TOUCH_THRESHOLD_SKIRT)
+endif
+ifneq ($(TOUCH_THRESHOLD_CHEST),)
+LIGHTS_TOUCH_TOUCH_DEFS += -DTOUCH_THRESHOLD_CHEST=$(TOUCH_THRESHOLD_CHEST)
+endif
+ifneq ($(TOUCH_THRESHOLD_HEAD),)
+LIGHTS_TOUCH_TOUCH_DEFS += -DTOUCH_THRESHOLD_HEAD=$(TOUCH_THRESHOLD_HEAD)
+endif
+# Dominance ratio for the "which pad is the finger on" arbitration (see
+# touch_input.c). 3/2 means the leading pad must lead by 50% before it may
+# fire while another pad is also over threshold; 1/1 lets the leader fire
+# unconditionally. Only loosen it after reading the deltas with touch-selftest.
+TOUCH_DOMINANCE_NUM ?= 3
+TOUCH_DOMINANCE_DEN ?= 2
+LIGHTS_TOUCH_TOUCH_DEFS += -DTOUCH_DOMINANCE_NUM=$(TOUCH_DOMINANCE_NUM)U \
+                           -DTOUCH_DOMINANCE_DEN=$(TOUCH_DOMINANCE_DEN)U
+
 .PHONY: lights-touch lights-touch-hsi
 lights-touch: $(LIGHTS_TOUCH_TARGET).hex $(LIGHTS_TOUCH_TARGET).bin
 
@@ -547,7 +572,8 @@ LIGHTS_TOUCH_HEADERS := $(DAP_DIR)/led_animation.h \
 
 $(LIGHTS_TOUCH_TARGET).elf: $(LIGHTS_TOUCH_SOURCES) $(STARTUP) $(LIGHTS_TOUCH_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) \
-		$(LIGHTS_TOUCH_BACKLIGHT_DEFS) $(LIGHTS_TOUCH_SOURCES) $(STARTUP) \
+		$(LIGHTS_TOUCH_BACKLIGHT_DEFS) $(LIGHTS_TOUCH_TOUCH_DEFS) \
+		$(LIGHTS_TOUCH_SOURCES) $(STARTUP) \
 		$(DAP_LDFLAGS) -Wl,-Map=$(LIGHTS_TOUCH_TARGET).map -o $@
 	$(SIZE) $@
 
@@ -559,7 +585,8 @@ $(LIGHTS_TOUCH_TARGET).bin: $(LIGHTS_TOUCH_TARGET).elf
 
 $(LIGHTS_TOUCH_HSI_TARGET).elf: $(LIGHTS_TOUCH_HSI_SOURCES) $(STARTUP) $(LIGHTS_TOUCH_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) \
-		$(LIGHTS_TOUCH_BACKLIGHT_DEFS) $(LIGHTS_TOUCH_HSI_SOURCES) $(STARTUP) \
+		$(LIGHTS_TOUCH_BACKLIGHT_DEFS) $(LIGHTS_TOUCH_TOUCH_DEFS) \
+		$(LIGHTS_TOUCH_HSI_SOURCES) $(STARTUP) \
 		$(DAP_LDFLAGS) -Wl,-Map=$(LIGHTS_TOUCH_HSI_TARGET).map -o $@
 	$(SIZE) $@
 
@@ -1251,8 +1278,8 @@ check: check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DREIMU_CDC_VCP -fsyntax-only $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(SWD_SELFTEST_CLOCK_DEFS) -fsyntax-only $(SWD_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(SWD_SELFTEST_CLOCK_DEFS) -DSWD_PINS_REIMU -fsyntax-only $(SWD_SELFTEST_SOURCES)
-	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) -fsyntax-only $(LIGHTS_TOUCH_SOURCES)
-	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) -fsyntax-only $(LIGHTS_TOUCH_HSI_SOURCES)
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(LIGHTS_TOUCH_TOUCH_DEFS) -fsyntax-only $(LIGHTS_TOUCH_SOURCES)
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(LIGHTS_TOUCH_TOUCH_DEFS) -fsyntax-only $(LIGHTS_TOUCH_HSI_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -fsyntax-only $(TOUCH_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DTOUCH_SELFTEST_FROZEN_BASELINE -fsyntax-only $(TOUCH_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -nostartfiles -fsyntax-only $(DAP_DIR)/h1_pinmap_main.c
