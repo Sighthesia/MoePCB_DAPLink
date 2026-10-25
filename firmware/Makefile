@@ -548,6 +548,19 @@ endif
 ifneq ($(TOUCH_ADC_SAMPLE_TIME),)
 TOUCH_TUNING_DEFS += -DTOUCH_ADC_SAMPLE_TIME=$(TOUCH_ADC_SAMPLE_TIME)
 endif
+# Per-pad polarity: POSITIVE (default, delta must rise) or EITHER (|delta|).
+# The head pad on this board answers a firm press with a *negative* delta; see
+# the TOUCH_POLARITY_* comment in touch_input.c for the measurement.
+ifneq ($(TOUCH_POLARITY_SKIRT),)
+TOUCH_TUNING_DEFS += -DTOUCH_POLARITY_SKIRT=$(TOUCH_POLARITY_SKIRT)
+endif
+ifneq ($(TOUCH_POLARITY_CHEST),)
+TOUCH_TUNING_DEFS += -DTOUCH_POLARITY_CHEST=$(TOUCH_POLARITY_CHEST)
+endif
+ifneq ($(TOUCH_POLARITY_HEAD),)
+TOUCH_TUNING_DEFS += -DTOUCH_POLARITY_HEAD=$(TOUCH_POLARITY_HEAD)
+endif
+
 # Per-pad window overrides. Empty means "the shared value above". A pad whose
 # copper is long, large or next to a driven node needs its own numbers; on this
 # board that is the head pad (see touch_input.c).

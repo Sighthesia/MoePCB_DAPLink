@@ -134,6 +134,37 @@ typedef struct
 #define TOUCH_THRESHOLD_HEAD TOUCH_THRESHOLD
 #endif
 
+/* Which sign of the delta a pad may fire on.
+ *
+ * Charge sharing makes a touched pad read *higher*, and that is the only
+ * behaviour the original three pads showed. The head pad on this board is the
+ * exception and it is not a marginal one: measured 2026-10-25 with
+ * touch-telemetry, a firm head press held delta at -274 +- 33 for six seconds
+ * while chest was dragged +32 and skirt +69, and a fifteen-second
+ * light-to-firm sweep stayed between -127 and -289 the whole way. A press the
+ * board reads as negative can never cross a `delta > threshold` test, so the
+ * head only ever fired while the finger was light enough to stay on the
+ * positive side of the crossing -- which is exactly the "brightness is hard to
+ * change" report.
+ *
+ * TOUCH_POLARITY_EITHER compares |delta| and accepts both signs, so a light
+ * press (positive) and a firm one (negative) both make. Kept per pad because
+ * chest and skirt are strongly positive (1123 and 0 at a light chest press,
+ * 1436 and 1645 at a firm one) and there is no reason to give them the extra
+ * acceptance. Defaults are unchanged: every pad stays positive-only until a
+ * pad is measured otherwise. */
+#define TOUCH_POLARITY_POSITIVE 0U
+#define TOUCH_POLARITY_EITHER   1U
+#ifndef TOUCH_POLARITY_SKIRT
+#define TOUCH_POLARITY_SKIRT TOUCH_POLARITY_POSITIVE
+#endif
+#ifndef TOUCH_POLARITY_CHEST
+#define TOUCH_POLARITY_CHEST TOUCH_POLARITY_POSITIVE
+#endif
+#ifndef TOUCH_POLARITY_HEAD
+#define TOUCH_POLARITY_HEAD TOUCH_POLARITY_POSITIVE
+#endif
+
 /* Release below three quarters of each pad's own threshold. The reference has
  * no hysteresis at all, which on a noisy threshold makes a held touch flicker
  * across it and cycle the pattern several times per second. One quarter of a
@@ -299,6 +330,11 @@ static uint8_t touch_break[TOUCH_PAD_COUNT];
 static uint16_t touch_stuck[TOUCH_PAD_COUNT];
 static int32_t touch_threshold[TOUCH_PAD_COUNT];
 static int32_t touch_release[TOUCH_PAD_COUNT];
+/* |delta| for TOUCH_POLARITY_EITHER pads, delta floored at zero otherwise.
+ * Everything downstream (threshold, arbitration, release) uses this, so the
+ * sign question is answered in exactly one place. */
+static int32_t touch_level[TOUCH_PAD_COUNT];
+static uint8_t touch_polarity[TOUCH_PAD_COUNT];
 /* Last good conversion per ADC channel (pads are 4/14/15, discharge ref is
  * 1). A shared stale slot would hand all three pads one channel's leftover
  * on a timeout and fire the wrong pad, so each channel remembers its own. */
@@ -392,6 +428,9 @@ void Touch_Input_Init(void)
     touch_threshold[TOUCH_PAD_SKIRT] = (int32_t)TOUCH_THRESHOLD_SKIRT;
     touch_threshold[TOUCH_PAD_CHEST] = (int32_t)TOUCH_THRESHOLD_CHEST;
     touch_threshold[TOUCH_PAD_HEAD] = (int32_t)TOUCH_THRESHOLD_HEAD;
+    touch_polarity[TOUCH_PAD_SKIRT] = (uint8_t)TOUCH_POLARITY_SKIRT;
+    touch_polarity[TOUCH_PAD_CHEST] = (uint8_t)TOUCH_POLARITY_CHEST;
+    touch_polarity[TOUCH_PAD_HEAD] = (uint8_t)TOUCH_POLARITY_HEAD;
     for (i = 0U; i < TOUCH_PAD_COUNT; ++i)
     {
         touch_release[i] =
@@ -515,8 +554,8 @@ void Touch_Input_Poll(void)
     uint8_t disturbed;
     uint8_t n_over;
     uint8_t leader;
-    int32_t leader_delta;
-    int32_t runner_delta;
+    int32_t leader_level;
+    int32_t runner_level;
 
     /* Blanking window opened by the last brightness/pattern action: the
      * supply is still settling, so this poll may neither advance a make
@@ -534,6 +573,15 @@ void Touch_Input_Poll(void)
          * genuine signed value. C's % would have kept the dividend's sign --
          * and a uint8_t delta could not have held a negative one at all. */
         touch_delta[i] = (int32_t)touch_raw[i] - (int32_t)touch_baseline[i];
+        if (touch_polarity[i] == TOUCH_POLARITY_EITHER)
+        {
+            touch_level[i] = (touch_delta[i] < 0) ? -touch_delta[i]
+                                                  : touch_delta[i];
+        }
+        else
+        {
+            touch_level[i] = (touch_delta[i] > 0) ? touch_delta[i] : 0;
+        }
         touch_pressed[i] = 0U;
     }
 
@@ -553,29 +601,29 @@ void Touch_Input_Poll(void)
      * every case, so nothing latches. */
     n_over = 0U;
     leader = TOUCH_PAD_COUNT;
-    leader_delta = 0;
-    runner_delta = 0;
+    leader_level = 0;
+    runner_level = 0;
     for (i = 0U; i < TOUCH_PAD_COUNT; ++i)
     {
-        if (touch_delta[i] > touch_threshold[i])
+        if (touch_level[i] > touch_threshold[i])
         {
             ++n_over;
-            if (touch_delta[i] > leader_delta)
+            if (touch_level[i] > leader_level)
             {
-                runner_delta = leader_delta;
-                leader_delta = touch_delta[i];
+                runner_level = leader_level;
+                leader_level = touch_level[i];
                 leader = i;
             }
-            else if (touch_delta[i] > runner_delta)
+            else if (touch_level[i] > runner_level)
             {
-                runner_delta = touch_delta[i];
+                runner_level = touch_level[i];
             }
         }
     }
     disturbed = 0U;
     if ((n_over >= 2U) &&
-        ((leader_delta * (int32_t)TOUCH_DOMINANCE_DEN) <
-         (runner_delta * (int32_t)TOUCH_DOMINANCE_NUM)))
+        ((leader_level * (int32_t)TOUCH_DOMINANCE_DEN) <
+         (runner_level * (int32_t)TOUCH_DOMINANCE_NUM)))
     {
         /* Two pads are in the same league: supply slosh or a whole-hand
          * press, not a finger on one foil. */
@@ -585,7 +633,7 @@ void Touch_Input_Poll(void)
     /* Second pass: the per-pad state machines on this poll's deltas. */
     for (i = 0U; i < TOUCH_PAD_COUNT; ++i)
     {
-        if (touch_delta[i] > touch_threshold[i])
+        if (touch_level[i] > touch_threshold[i])
         {
             touch_break[i] = 0U;
             if ((suppressed == 0U) && (disturbed == 0U) &&
@@ -615,7 +663,7 @@ void Touch_Input_Poll(void)
                 touch_pressed[i] = 1U;
             }
         }
-        else if (touch_delta[i] < touch_release[i])
+        else if (touch_level[i] < touch_release[i])
         {
             touch_make[i] = 0U;
             if (touch_break[i] < 255U)
@@ -834,6 +882,16 @@ void Touch_Input_Describe(char *buf, uint16_t cap)
 
     p = Touch_DescribeText(p, " iso=");
     p = Touch_DescribeU32(p, (uint32_t)TOUCH_NEIGHBOUR_ISOLATION);
+
+    p = Touch_DescribeText(p, " pol=");
+    for (i = 0U; i < TOUCH_PAD_COUNT; ++i)
+    {
+        if (i != 0U)
+        {
+            *p++ = '/';
+        }
+        p = Touch_DescribeU32(p, (uint32_t)touch_polarity[i]);
+    }
 
     *p = '\0';
 

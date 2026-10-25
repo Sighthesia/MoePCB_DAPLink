@@ -272,18 +272,30 @@ def recommend(static_stats, press_stats, pad):
     if extreme > 3.0 * max(robust, 1):
         noise_bound = max(robust, int(round(3.0 * sigma)))
         print("  （静止阶段出现过 %d 的离群读数，多半是碰到了板子；按 p95 拟合）" % extreme)
-    press_low = pr["p10"]
-    snr = pr["p50"] / (3.0 * sigma)
+    # The pressed response may be negative (head pad on this board). Report and
+    # fit magnitudes, and take the *weak* end of the distribution from the side
+    # that faces zero, not from the strong side.
+    negative = pr["p50"] < 0
+    pr_level = abs(pr["p50"])
+    press_low = abs(pr["p95"]) if negative else pr["p10"]
+    snr = pr_level / (3.0 * sigma)
 
     lo = int(round(noise_bound * 1.5 + 1.0))
     hi = int(press_low * 0.8)
-    suggest = max(lo, min(int(round(pr["p50"] * 0.4)), hi)) if hi > lo else lo
+    suggest = max(lo, min(int(round(pr_level * 0.4)), hi)) if hi > lo else lo
 
     print("")
     print("%s 的拟合结果：" % PAD_NAMES[pad])
     print("  静止噪声  |delta| 上界 %d（极值 %d），sigma = %.1f"
           % (noise_bound, extreme, sigma))
-    print("  按下      中位 %d，10%% 分位 %d，最大 %d" % (pr["p50"], press_low, pr["max"]))
+    if negative:
+        print("  按下      **负向**：中位 %d，弱端 %d，最负 %d"
+              % (pr["p50"], press_low, pr["min"]))
+        print("            这一路要按 |delta| 判定（TOUCH_POLARITY_EITHER），"
+              "正负两种按法都能触发。")
+    else:
+        print("  按下      中位 %d，弱端 %d，最大 %d"
+              % (pr["p50"], press_low, pr["max"]))
     print("  信噪比    中位 / (3 sigma) = %.1f" % snr)
     if snr < 2.0:
         print("  ⚠️  信噪比太低：阈值放宽也换不来稳定的触发，需要加长窗口/充电时间或改硬件。")
@@ -406,8 +418,9 @@ def main():
             if i == press_pad:
                 continue
             other = describe(press, i)
-            if other is not None and target is not None and target["p50"] > 0:
-                ratio = other["p50"] / target["p50"]
+            if (other is not None and target is not None
+                    and abs(target["p50"]) > 0):
+                ratio = abs(other["p50"]) / abs(target["p50"])
                 if ratio > 0.5:
                     print("  ⚠️  按 %s 时 %s 也抬到 %.0f%%，仲裁（需领先 1.5 倍）可能压住这一路。"
                           % (args.pad, PAD_NAMES[i], ratio * 100.0))
