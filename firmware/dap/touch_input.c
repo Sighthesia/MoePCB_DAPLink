@@ -205,6 +205,22 @@ static const Touch_Pad touch_pads[TOUCH_PAD_COUNT] = {
  * of nanoseconds, and 7.5 ADC cycles is 625 ns, so the result has stopped
  * depending on the window. A very short window would read the cap before the
  * share had moved and lose the sensitivity altogether. */
+/* Neighbour isolation. Every pad is held as an input with its pull-up on
+ * (IPU) for the whole session, because that pull-up is the charger. While one
+ * pad is being measured, the others are therefore sitting at 3.3 V through
+ * their ~40 kR pull-up, which for AC is a solid plane a few millimetres away.
+ * If two foils are close -- chest and head on this board are adjacent pins --
+ * that plane is part of the measured pad's total capacitance, and the finger's
+ * contribution is diluted by it: delta scales as C_sh/C_total^2.
+ *
+ * Build with -DTOUCH_NEIGHBOUR_ISOLATION=1 to hold every pad except the one
+ * being read in analog (high-impedance) mode instead. This is a diagnostic
+ * switch, not a default: it must be shown on the board that it helps before it
+ * replaces the verified configuration. */
+#ifndef TOUCH_NEIGHBOUR_ISOLATION
+#define TOUCH_NEIGHBOUR_ISOLATION 0
+#endif
+
 #ifndef TOUCH_ADC_SAMPLE_TIME
 #define TOUCH_ADC_SAMPLE_TIME ADC_SampleTime_7Cycles5
 #endif
@@ -398,6 +414,23 @@ static uint16_t Touch_ReadPad(const Touch_Pad *pad, uint16_t samples)
     GPIO_InitTypeDef gpio = {0};
     uint32_t total = 0U;
     uint16_t i;
+
+#if TOUCH_NEIGHBOUR_ISOLATION
+    /* Take every other pad off its 3.3 V pull-up so it cannot act as a shield
+     * next to the pad being measured. See the option's comment above. */
+    for (i = 0U; i < TOUCH_PAD_COUNT; ++i)
+    {
+        if (&touch_pads[i] != pad)
+        {
+            GPIO_InitTypeDef other = {0};
+
+            other.GPIO_Pin = touch_pads[i].pin;
+            other.GPIO_Speed = GPIO_Speed_2MHz;
+            other.GPIO_Mode = GPIO_Mode_AIN;
+            GPIO_Init(touch_pads[i].port, &other);
+        }
+    }
+#endif
 
     gpio.GPIO_Pin = pad->pin;
     gpio.GPIO_Speed = GPIO_Speed_2MHz;
