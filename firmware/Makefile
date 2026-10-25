@@ -128,7 +128,7 @@ DAP_SOURCES := $(DAP_DIR)/daplink_main.c \
                $(SRC)/Peripheral/src/ch32v20x_misc.c
 DAP_LDFLAGS := -march=rv32imac -mabi=ilp32 -nostartfiles -TLink.ld -Wl,--gc-sections --specs=nano.specs --specs=nosys.specs
 
-.PHONY: all check check-sdk check-ble-sdk check-ble-link check-ble-irq clean daplink usb-hid-probe usb-hsi-probe usb-dap-isolation usb-dap-native usb-dap-native-runtime usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c usb-dap-debug-d usb-dap-debug-e usb-dap-debug-f usb-dap-debug-g usb-dap-debug-h usb-dap-debug-i usb-dap-debug-j usb-dap-debug-k usb-dap-debug-l usb-dap-debug-n swd-selftest swd-selftest-reimu test-moepcb-link test-moepcb-ble-profile ble-link-selftest usb-dap-native-runtime-ble-peripheral usb-dap-native-runtime-ble-central ble-peripheral-pa-test ble-pa-gpio-test wch-broadcaster-at2401c moepcb-broadcaster-at2401c
+.PHONY: all check check-sdk check-ble-sdk check-ble-link check-ble-irq clean daplink usb-hid-probe usb-hsi-probe usb-dap-isolation usb-dap-native usb-dap-native-runtime lights-touch usb-dap-debug-a usb-dap-debug-b usb-dap-debug-c usb-dap-debug-d usb-dap-debug-e usb-dap-debug-f usb-dap-debug-g usb-dap-debug-h usb-dap-debug-i usb-dap-debug-j usb-dap-debug-k usb-dap-debug-l usb-dap-debug-n swd-selftest swd-selftest-reimu test-moepcb-link test-moepcb-ble-profile ble-link-selftest usb-dap-native-runtime-ble-peripheral usb-dap-native-runtime-ble-central ble-peripheral-pa-test ble-pa-gpio-test wch-broadcaster-at2401c moepcb-broadcaster-at2401c
 all: $(TARGET).hex $(TARGET).bin
 
 daplink: $(DAP_TARGET).hex $(DAP_TARGET).bin
@@ -488,6 +488,57 @@ $(USB_DAP_NATIVE_RUNTIME_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_TARGET).elf
 	$(OBJCOPY) -O ihex $< $@
 
 $(USB_DAP_NATIVE_RUNTIME_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
+# Lighting + touch only: the board as a decoration, not a probe. USB is never
+# initialized, so nothing enumerates and no SWD pin is ever driven; re-flashing
+# still works through wchisp's bootloader (4348:55e0). Same animation layer and
+# the same touch driver as the runtime, so patterns, brightness levels and
+# touch semantics are identical -- only the USB/DAP half is gone.
+#   make lights-touch
+#   make lights-touch PATTERN=2 BRIGHTNESS=2
+#   make lights-touch LIGHTS_TOUCH_BACKLIGHT_HIGH=1
+#   wchisp flash build/cirno_lights_touch.bin
+# Backlight polarity is the one hardware fact that has never been measured; if
+# the PA6 LED lights when it should be dark, add LIGHTS_TOUCH_BACKLIGHT_HIGH=1.
+LIGHTS_TOUCH_TARGET := $(BUILD)/cirno_lights_touch
+
+LIGHTS_TOUCH_BACKLIGHT_HIGH ?= 0
+ifeq ($(LIGHTS_TOUCH_BACKLIGHT_HIGH),1)
+LIGHTS_TOUCH_BACKLIGHT_DEFS := -DCIRNO_BACKLIGHT_ACTIVE_HIGH=1
+else
+LIGHTS_TOUCH_BACKLIGHT_DEFS :=
+endif
+
+.PHONY: lights-touch
+lights-touch: $(LIGHTS_TOUCH_TARGET).hex $(LIGHTS_TOUCH_TARGET).bin
+
+LIGHTS_TOUCH_SOURCES := $(DAP_DIR)/lights_touch_main.c \
+                        $(DAP_DIR)/led_animation.c \
+                        $(DAP_DIR)/touch_input.c \
+                        $(DAP_DIR)/backlight.c \
+                        $(DAP_DIR)/ws2812.c \
+                        $(EXAMPLE)/system_ch32v20x.c \
+                        $(SRC)/Peripheral/src/ch32v20x_gpio.c \
+                        $(SRC)/Peripheral/src/ch32v20x_rcc.c \
+                        $(SRC)/Peripheral/src/ch32v20x_adc.c \
+                        $(SRC)/Peripheral/src/ch32v20x_misc.c
+
+LIGHTS_TOUCH_HEADERS := $(DAP_DIR)/led_animation.h \
+                        $(DAP_DIR)/touch_input.h \
+                        $(DAP_DIR)/backlight.h \
+                        $(DAP_DIR)/ws2812.h
+
+$(LIGHTS_TOUCH_TARGET).elf: $(LIGHTS_TOUCH_SOURCES) $(STARTUP) $(LIGHTS_TOUCH_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) \
+		$(LIGHTS_TOUCH_BACKLIGHT_DEFS) $(LIGHTS_TOUCH_SOURCES) $(STARTUP) \
+		$(DAP_LDFLAGS) -Wl,-Map=$(LIGHTS_TOUCH_TARGET).map -o $@
+	$(SIZE) $@
+
+$(LIGHTS_TOUCH_TARGET).hex: $(LIGHTS_TOUCH_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(LIGHTS_TOUCH_TARGET).bin: $(LIGHTS_TOUCH_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
 # Virtual serial port image. Same runtime, plus a CDC-ACM interface on EP5 OUT /
@@ -1172,6 +1223,7 @@ check: check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DREIMU_CDC_VCP -fsyntax-only $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(SWD_SELFTEST_CLOCK_DEFS) -fsyntax-only $(SWD_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(SWD_SELFTEST_CLOCK_DEFS) -DSWD_PINS_REIMU -fsyntax-only $(SWD_SELFTEST_SOURCES)
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) -fsyntax-only $(LIGHTS_TOUCH_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -fsyntax-only $(TOUCH_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DTOUCH_SELFTEST_FROZEN_BASELINE -fsyntax-only $(TOUCH_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -nostartfiles -fsyntax-only $(DAP_DIR)/h1_pinmap_main.c

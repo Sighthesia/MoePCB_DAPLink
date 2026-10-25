@@ -65,7 +65,10 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=$TC <target>
 Observer 角色已被库否决 `0x18`，勿回退；共存已上机 7/7 PASS，扫描不受 NUS 连接影响），
 `swd-selftest` / `swd-selftest-reimu`（SWD 上电自检，PB13/PB15 与 PA5/PA7 两版）、
 `touch-selftest` / `touch-selftest-baseline`（触摸阈值 / 基线自检）、
-`check-ble-irq`（对已构建的 BLE 镜像跑向量表 `mret` 闸门，见下）。
+`check-ble-irq`（对已构建的 BLE 镜像跑向量表 `mret` 闸门，见下）、
+`lights-touch`（**纯灯效 + 触摸，无 USB/无 DAP/无 SWD**，产物 `build/cirno_lights_touch.bin`；
+灯效与触摸语义和运行镜像一致，`PATTERN=`/`BRIGHTNESS=` 照旧可用，
+背光极性反了加 `LIGHTS_TOUCH_BACKLIGHT_HIGH=1`；不枚举 USB，重新烧录仍走 wchisp 的 `4348:55e0`）。
 
 > ⚠️ **中断入口必须自己 `mret`。** 本工具链忽略 WCH 的
 > `interrupt("WCH-Interrupt-fast")` 属性（只报 `'interrupt' attribute directive ignored`），
