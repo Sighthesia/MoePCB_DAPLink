@@ -51,12 +51,14 @@ make -C firmware SDK_DIR=../vendor/ch32v20x \
 
 芯片进 `4348:55e0` bootloader 后：
 
+> ⚠️ 这是诊断镜像，`firmware/build.sh` 会把它从 `build/` 里清掉。先跑上面的 make 命令现编，`wchisp flash` 才有东西可烧。
+
 ```bash
 wchisp flash firmware/build/cirno_h1_pinmap.bin
 ```
 
 **烧完探针就没有 USB 了**（这是刻意的：这个镜像只测排针）。测完要恢复，
-重新烧 `cirno_usb_dap_native_runtime.bin`。
+重新烧 `cirno_usb_dap_native_runtime_vcp.bin`（`firmware/build.sh` 的出货产物）。
 
 ## 测量
 

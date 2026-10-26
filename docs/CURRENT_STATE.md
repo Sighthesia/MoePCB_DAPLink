@@ -45,7 +45,8 @@
 ### 2.1 速率判决（2026-10-06 实测，两镜像一致）
 
 基线镜像 `cirno_usb_dap_native_runtime.bin` 与 VCP 镜像
-`cirno_usb_dap_native_runtime_vcp.bin` **得到完全相同的阈值**：
+`cirno_usb_dap_native_runtime_vcp.bin` **得到完全相同的阈值**
+（基线镜像现在不再随构建产出，需要时 `make usb-dap-native-runtime` 现编；出货只有 VCP 镜像）：
 
 | SWD 速率 | OpenOCD | pyOCD（2026-10-08 用正确单位重测，VCP 镜像） |
 |---|---|---|
@@ -182,11 +183,11 @@ pyOCD 的 UID 无序列号后由端口推导，换口就变，每次 `pyocd list
   而本探针的 SWD 通路依赖那些位，所以刻意不碰。
 - 配置描述符从 64 字节（2 接口）变成 130 字节（3 接口 + 1 个 IAD），
   EP5/EP6/EP7 是这块硬件最后三个端点，用完没有余量。
-- 描述符改动全部在 `#ifdef REIMU_CDC_VCP` 内。主运行镜像
-  `cirno_usb_dap_native_runtime.bin` 的**描述符与初始化顺序仍与基线一致**；
+- 描述符改动全部在 `#ifdef REIMU_CDC_VCP` 内。无 VCP 的 `cirno_usb_dap_native_runtime.bin`
+  的**描述符与初始化顺序仍与基线一致**；
   2026-10-18 起它多了两条 DAP 厂商子命令（0x13/0x14 崩溃记录，见 §7.3），
   体积从 23020 → 22944 B（只影响 `DAP_vendor.c`，未链故障模块、无 IWDG）。
-  VCP 镜像出问题直接烧回它即可。
+  VCP 镜像出问题就烧它（`make usb-dap-native-runtime` 现编，`build.sh` 不产它）。
 - 「DAP 不会退化」目前是**推理**：接口 0 仍是 HID、产品字符串 `"CMSIS-DAP"` 未变，
   多出的 CDC 接口 pyocd/OpenOCD 都应忽略。⚠️ pyocd 默认优先选 v2，
   而 v2 之上多了第三个接口 —— **这条路径必须实测，不能引用本行当结论。**

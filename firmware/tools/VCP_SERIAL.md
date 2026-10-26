@@ -239,9 +239,10 @@ python3 firmware/tools/selftest_vcp_loopback.py     # 回环脚本的阳性/阴�
 - ❌ `drive_probe()` 本身**从未成功跑过一次**（含它时整个报告发不出来，见 §8.6），
   所以 **「PA9↔PA10 短接是否导通」至今没有测过**。
 
-**回退方式**：主运行镜像 `cirno_usb_dap_native_runtime.bin` 一个字节都没变
-（本轮 5 次改动后 sha256 仍为 `e2593e95…`）。如果 VCP 镜像出问题，烧回它即可，
-调试能力不受影响。
+**回退方式**：不带 VCP 的 `cirno_usb_dap_native_runtime.bin` 一个字节都没变
+（本轮 5 次改动后 sha256 仍为 `e2593e95…`，是当时的记录值；该镜像现在要
+`make usb-dap-native-runtime` 现编，`build.sh` 不产出它）。如果 VCP 镜像出问题，
+烧它即可，调试能力不受影响。
 
 ## 8. 排查过程中踩过的坑（都留在这里）
 

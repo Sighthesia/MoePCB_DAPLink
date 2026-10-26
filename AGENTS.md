@@ -48,33 +48,61 @@ CH32V208WBU6 调试器固件。通过 USB HID 提供 ARM CMSIS-DAP/SWD 探针功
 
 ## 固件构建
 
-SDK 必须使用固定 revision `baef0054588f4826548429ff4e7a9257d752ef2f`（[openwch/ch32v20x](https://github.com/openwch/ch32v20x)）。
-本机没有 `riscv-none-embed-` 时用 PlatformIO 工具链：
+**统一入口是 `firmware/build.sh`。** 一次建出全部出货镜像、跑完验证，再删掉 `build/` 里其余产物：
+
+```bash
+./firmware/build.sh                 # 建三个镜像 + 验证 + 清理
+./firmware/build.sh --no-prune      # 只建不清理
+./firmware/build.sh --prune-only    # 只清理
+```
+
+它自动挑工具链（有 `riscv-none-embed-` 就用它，否则用 PlatformIO 的 `riscv32-esp-elf-`），
+`PATTERN=` / `BRIGHTNESS=` / `TOUCH_*` 照常透传。**出货的镜像只有三个：**
+
+| 产物 | 内容 |
+|---|---|
+| `build/cirno_usb_dap_native_runtime_vcp.bin` | 探针（CMSIS-DAP v1+v2）+ CDC 虚拟串口 + 灯效 + 触摸 |
+| `build/cirno_lights_touch.bin` | 纯灯效 + 触摸，不枚举 USB |
+| `build/cirno_lights_touch_hsi.bin` | 同上，改用内部 HSI 产生 96 MHz（X1 可疑时） |
+
+自检 / 诊断 / 实验镜像**不留在 `build/`**：它们仍可用下面的 make target 随时重建，但脚本会把
+非出货产物删掉，避免台面上残留一个旧 `.bin` 被误烧。
+
+SDK 必须使用固定 revision `baef0054588f4826548429ff4e7a9257d752ef2f`（[openwch/ch32v20x](https://github.com/openwch/ch32v20x)）：
 
 ```bash
 git clone https://github.com/openwch/ch32v20x vendor/ch32v20x
 git -C vendor/ch32v20x checkout baef0054588f4826548429ff4e7a9257d752ef2f
+```
+
+单个 target 仍可直接 make（⚠️ 这些产物会被 `build.sh` 的清理步骤删掉）：
+
+```bash
 TC=/home/Sighthesia/.platformio/packages/toolchain-riscv32-esp/bin/riscv32-esp-elf-
 make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=$TC <target>
 ```
 
-常用 target：`usb-dap-native-runtime`（**主运行镜像** = CMSIS-DAP/SWD + WS2812 灯效）、`check`（静态检查 + 灯效文档对参考库的漂移闸门）、
-`daplink` / `usb-dap-native` / `usb-hid-probe`（其他诊断镜像）、
-`usb-dap-native-runtime-vcp`（**主运行镜像 + CDC-ACM 虚拟串口**，桥 USART1，见「虚拟串口」节），
+出货镜像的 target（`build.sh` 建的就是这三个）：
+
+- `usb-dap-native-runtime-vcp` —— 探针（CMSIS-DAP v1+v2）+ CDC-ACM 虚拟串口 + 灯效 + 触摸，桥 USART1，见「虚拟串口」节
+- `lights-touch` —— **纯灯效 + 触摸，无 USB / 无 DAP / 无 SWD**，产物 `build/cirno_lights_touch.bin`；
+  灯效与触摸语义和运行镜像一致，`PATTERN=`/`BRIGHTNESS=` 照旧可用，
+  背光极性反了加 `LIGHTS_TOUCH_BACKLIGHT_HIGH=1`；不枚举 USB，重新烧录仍走 wchisp 的 `4348:55e0`
+- `lights-touch-hsi` —— 同上，改用内部 HSI 产生 96 MHz，**不依赖 32 MHz 晶振 X1**
+
+诊断 / 自检 target（⚠️ **产物会被 `build.sh` 清掉**，需要时现编现烧）：
+`check`（静态检查 + 灯效文档对参考库的漂移闸门，`build.sh` 会先跑它）、
+`usb-dap-native-runtime`（出货镜像去掉第三个接口，台面对照用）、
 `usb-dap-native-runtime-observe`（VCP 镜像 + **对端扫描**（Central 角色），读数见 `BLE_DIAG.md` 0x16 节；
-Observer 角色已被库否决 `0x18`，勿回退；共存已上机 7/7 PASS，扫描不受 NUS 连接影响），
+Observer 角色已被库否决 `0x18`，勿回退；共存已上机 7/7 PASS，扫描不受 NUS 连接影响）、
+`daplink` / `usb-dap-native` / `usb-hid-probe`、
 `swd-selftest` / `swd-selftest-reimu`（SWD 上电自检，PB13/PB15 与 PA5/PA7 两版）、
 `touch-selftest` / `touch-selftest-baseline`（触摸阈值 / 基线自检）、
 `touch-selftest-pads`（逐路轮播，按一处时三路各自的峰值可读）、
 `touch-telemetry`（**触摸数值走 CDC 串口**，`build/cirno_touch_telemetry.bin`，读数用
 `firmware/tools/touch_telemetry.py`，见 `firmware/tools/TOUCH_TELEMETRY.md`；
 USB 描述符与运行镜像同一套，只是不服务 DAP）、
-`check-ble-irq`（对已构建的 BLE 镜像跑向量表 `mret` 闸门，见下）、
-`lights-touch`（**纯灯效 + 触摸，无 USB/无 DAP/无 SWD**，产物 `build/cirno_lights_touch.bin`；
-灯效与触摸语义和运行镜像一致，`PATTERN=`/`BRIGHTNESS=` 照旧可用，
-背光极性反了加 `LIGHTS_TOUCH_BACKLIGHT_HIGH=1`；不枚举 USB，重新烧录仍走 wchisp 的 `4348:55e0`）、
-`lights-touch-hsi`（同一镜像改用内部 HSI 产生 96 MHz，**不依赖 32 MHz 晶振 X1**，产物
-`build/cirno_lights_touch_hsi.bin`）。
+`check-ble-irq`（对已构建的 BLE 镜像跑向量表 `mret` 闸门，见下）。
 
 > ⚠️ **中断入口必须自己 `mret`。** 本工具链忽略 WCH 的
 > `interrupt("WCH-Interrupt-fast")` 属性（只报 `'interrupt' attribute directive ignored`），
@@ -88,7 +116,7 @@ USB 描述符与运行镜像同一套，只是不服务 DAP）、
 变量：`SWDPINS=cirno|reimu`（默认 `cirno`，实测通的那对）、`PATTERN=0..5`（上电灯效）、`BRIGHTNESS=0..3`（默认 1）。
 
 `Makefile` 已强制定义 `CH32V20x_D8W`；**不要删该宏**，否则按 D6 芯片编译。
-烧录：`wchisp flash firmware/build/cirno_usb_dap_native_runtime.bin`（先让芯片进 `4348:55e0`）。
+烧录：`wchisp flash firmware/build/cirno_usb_dap_native_runtime_vcp.bin`（先让芯片进 `4348:55e0`）。
 
 链接后检查 `.data` 的 flash load address 4 字节对齐：
 `rg '^\.data\s+0x.*load address' firmware/build/*.map`。`firmware/Link.ld` 已收编 `.sdata2/.sbss2` 并保留对齐断言。

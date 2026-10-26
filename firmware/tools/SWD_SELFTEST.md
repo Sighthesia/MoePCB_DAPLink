@@ -50,6 +50,8 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<prefix> swd-selftest-
 
 烧录走 USB ISP，让芯片进 `4348:55e0` bootloader，然后：
 
+> ⚠️ 这是诊断镜像，`firmware/build.sh` 会把它从 `build/` 里清掉。先跑上面的 make 命令现编，`wchisp flash` 才有东西可烧。
+
 ```bash
 wchisp flash firmware/build/cirno_swd_selftest.bin       # A 版 PB13/PB15
 wchisp flash firmware/build/cirno_swd_selftest_reimu.bin # B 版 PA5/PA7

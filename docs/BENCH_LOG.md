@@ -1059,7 +1059,7 @@ PING 是幂等类型但仍按陈旧处理 —— 于是固件收得到（`rx_fra
 
 ## 2026-10-25 cirno 触摸：头部是**负向**响应，不是灵敏度不够（`touch-telemetry` 上机）
 
-条件：cirno 板，镜像 `cirno_touch_telemetry_headslow120.bin`
+条件：cirno 板，镜像 `cirno_touch_telemetry_headslow120.bin`（临时实验产物，现已被 `firmware/build.sh` 清理；用对应 `TOUCH_*` 变量现编可复现）
 （`cfg=thr=200/200/120 st=1/1/7 chg=200/200/800 smp=20 iso=0`，
 即头部慢窗 239.5 周期 / 800 循环、胸裙默认窗、无邻路隔离）。
 200 Hz 遥测，主机侧 `firmware/tools/touch_telemetry.py`。人手按压，未做机械夹具。
@@ -1094,7 +1094,7 @@ PING 是幂等类型但仍按陈旧处理 —— 于是固件收得到（`rx_fra
 
 ### 上机确认（同日）
 
-按 `|delta|` 判定 + 头部阈值 80 的镜像（`cirno_lights_touch_either80.bin`）上机：
+按 `|delta|` 判定 + 头部阈值 80 的镜像（临时产物 `cirno_lights_touch_either80.bin`，现已是源码默认值）上机：
 **轻按、重按都能稳定切换亮度档**，裙（切图案）与胸（angry）行为不变。操作者判定"正常响应"。
 
 - 这些参数已写进源码默认值（`TOUCH_POLARITY_HEAD=EITHER`、`TOUCH_THRESHOLD_HEAD=80`、

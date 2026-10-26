@@ -9,10 +9,12 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=<工具链前缀> touc
 wchisp flash firmware/build/cirno_touch_telemetry.bin
 ```
 
+> ⚠️ 这是诊断镜像，`firmware/build.sh` 会把它从 `build/` 里清掉。先跑上面的 make 命令现编，`wchisp flash` 才有东西可烧。
+
 带参数构建（与要验收的运行镜像用同一组参数，读数才对得上）：
 
 ```bash
-# 头部慢窗口 + 头部阈值 120（对应 cirno_lights_touch_headslow120.bin）
+# 头部慢窗口 + 头部阈值 120（当时那次实验用的参数；现在源码默认已是 239.5 周期 / 800 循环 / 阈值 80）
 make -C firmware ... touch-telemetry \
   TOUCH_ADC_SAMPLE_TIME_HEAD=ADC_SampleTime_239Cycles5 \
   TOUCH_CHARGE_DELAY_LOOPS_HEAD=800 TOUCH_THRESHOLD_HEAD=120
@@ -108,8 +110,9 @@ D,<ms>,<raw0>,<raw1>,<raw2>,<base0>,<base1>,<base2>,<d0>,<d1>,<d2>,<act>
    这是与头部无关的独立问题，改头的时候别顺手改它。
 
 按第 1 条改成 `|delta|`（头部阈值 80、窗口 239.5 周期 / 800 循环）后已上机确认
-**轻按、重按都能稳定切亮度**；这些值现在是源码默认值，`build/cirno_lights_touch.bin`
-与当初验收的 `cirno_lights_touch_either80.bin` 逐字节相同。
+**轻按、重按都能稳定切亮度**；这些值现在是源码默认值，直接烧
+`firmware/build/cirno_lights_touch.bin` 即可（当初验收用的临时实验镜像已被
+`firmware/build.sh` 清掉，不需要也不应该再找它）。
 
 ## 6. 它测不到什么
 
