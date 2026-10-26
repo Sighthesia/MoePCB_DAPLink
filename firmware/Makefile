@@ -432,6 +432,7 @@ USB_DAP_NATIVE_RUNTIME_SOURCES := $(DAP_DIR)/usb_dap_native_runtime_main.c \
                                    $(DAP_DIR)/usb_dap_v2.c \
                                    $(DAP_DIR)/led_animation.c \
                                    $(DAP_DIR)/touch_input.c \
+                                   $(DAP_DIR)/key_input.c \
                                    $(DAP_DIR)/backlight.c \
                                    $(DAP_DIR)/ws2812.c \
                                   $(DAP_DIR)/usb_hid_probe_device.c \
@@ -461,6 +462,7 @@ USB_DAP_NATIVE_RUNTIME_VCP_SOURCES := $(DAP_DIR)/usb_cdc_acm.c \
 
 USB_DAP_NATIVE_RUNTIME_HEADERS := $(DAP_DIR)/led_animation.h \
                                   $(DAP_DIR)/touch_input.h \
+                                  $(DAP_DIR)/key_input.h \
                                   $(DAP_DIR)/backlight.h \
                                   $(DAP_DIR)/usb_dap_v2.h \
                                   $(DAP_DIR)/usb_cdc_acm.h \
@@ -601,6 +603,7 @@ lights-touch-hsi: $(LIGHTS_TOUCH_HSI_TARGET).hex $(LIGHTS_TOUCH_HSI_TARGET).bin
 LIGHTS_TOUCH_COMMON_SOURCES := $(DAP_DIR)/lights_touch_main.c \
                                $(DAP_DIR)/led_animation.c \
                                $(DAP_DIR)/touch_input.c \
+                               $(DAP_DIR)/key_input.c \
                                $(DAP_DIR)/backlight.c \
                                $(DAP_DIR)/ws2812.c \
                                $(SRC)/Peripheral/src/ch32v20x_gpio.c \
@@ -615,6 +618,7 @@ LIGHTS_TOUCH_HSI_SOURCES := $(LIGHTS_TOUCH_COMMON_SOURCES) $(DAP_DIR)/system_ch3
 
 LIGHTS_TOUCH_HEADERS := $(DAP_DIR)/led_animation.h \
                         $(DAP_DIR)/touch_input.h \
+                        $(DAP_DIR)/key_input.h \
                         $(DAP_DIR)/backlight.h \
                         $(DAP_DIR)/ws2812.h
 

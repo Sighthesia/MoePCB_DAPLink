@@ -36,6 +36,9 @@ python3 firmware/tools/touch_telemetry.py --pad head --still 8 --press 8
 
 脚本分两段：先 5 秒"全部不要碰"（测噪声底），再提示你把手指按在指定焊盘上保持 6 秒（测按下电平与邻路串扰）。全程别松手、别换位置。
 
+按了 PB8 按键（焊盘锁定）也能测：锁定只静音焊盘动作，不改变读数。报告最后一行
+`lock 锁定样本 n/N` 会告诉你这次采集里有多少样本是锁定状态下录的。
+
 **不要选错口**：脚本按 VID:PID 走 sysfs 找设备，Horco 基准机上那个 CDC 口不会被选中。
 
 压力扫描模式（推荐用于这一轮头部排障）：
@@ -71,15 +74,22 @@ python3 firmware/tools/touch_telemetry.py --pad head --ramp
 ## 4. 报文格式（需要自己解析时）
 
 ```
-# cirno-touch-telemetry 1 cfg=thr=200/200/80 st=1/1/7 chg=200/200/800 smp=20 iso=0 pol=0/0/1
-D,<ms>,<raw0>,<raw1>,<raw2>,<base0>,<base1>,<base2>,<d0>,<d1>,<d2>,<act>
+# cirno-touch-telemetry 2 cfg=thr=200/200/80 st=1/1/7 chg=200/200/800 smp=20 iso=0 pol=0/0/1
+D,<ms>,<raw0>,<raw1>,<raw2>,<base0>,<base1>,<base2>,<d0>,<d1>,<d2>,<act>,<lock>
 ```
 
 - 焊盘顺序 = skirt, chest, head（蓝 / 红 / 绿）
 - `d = raw - base`，可为负
 - `act` 是 `Touch_Input_Active()` 的位掩码（bit0 裙 / bit1 胸 / bit2 头），用的就是本次构建写入的阈值
+- `lock` 是 `Touch_Input_Locked()`（0/1）。按一下 PB8 按键切到 1，再按切回 0。
+  锁定只静音三路焊盘的**动作**（亮度 / angry / 换图案），采样、基线跟踪和 `act` 照常，
+  所以锁定期间录到的 `d` 依然是有效读数，只是灯条不会响应。
+  **遥测镜像不接 `LED_Animation_SetLocked()`**，背光在锁定期间也不亮——这一列是这里唯一能看锁定状态的地方。
 - `pol` 是该路的判定极性：`0` = 只认正向，`1` = `|delta|`（正负都算）
 - `cfg` 里的 `st` 是 ADC 采样时间码（0=1.5 / 1=7.5 / 2=13.5 / 3=28.5 / 4=41.5 / 5=55.5 / 6=71.5 / 7=239.5 周期），`chg` 是充电循环数，`smp` 是每读数平均样本数，`iso` 是邻路隔离开关
+- 报头第一版（`cirno-touch-telemetry 1`）的 `D` 行**没有 `lock` 列**，只有 12 个字段。
+  解析器要按字段数同时接受两种：v1 = 12 字段，v2 = 13 字段。`touch_telemetry.py` 已经这么做，
+  用例见 `firmware/tools/test_touch_telemetry.py`（`python3 -m unittest firmware/tools/test_touch_telemetry.py`）。
 - 采样约 200 Hz（`TOUCH_TELEMETRY_PERIOD_MS`，默认 5 ms）
 - ⚠️ `ms` 是固件里那个**轮询式**毫秒计数（`LED_Millis()` 只在被调用时收一次 tick），
   主循环被 ADC 阻塞时会丢 tick，所以它**比墙上时间慢**，只保证单调递增。

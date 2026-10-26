@@ -11,10 +11,15 @@
  * This image streams the same quantities as ASCII over CDC-ACM, so
  * firmware/tools/touch_telemetry.py can report mean / sigma / max instead:
  *
- *   D,<ms>,<raw0>,<raw1>,<raw2>,<base0>,<base1>,<base2>,<d0>,<d1>,<d2>,<act>
+ *   D,<ms>,<raw0>,<raw1>,<raw2>,<base0>,<base1>,<base2>,<d0>,<d1>,<d2>,<act>,<lock>
  *
  * pads are skirt, chest, head in that order (touch_input.h); d is raw - base
- * and may be negative; act is a bitmask of Touch_Input_Active().
+ * and may be negative; act is a bitmask of Touch_Input_Active(); lock is
+ * Touch_Input_Locked() as 0/1. Format revision 2 added the lock column, which is
+ * why the header says 2 -- a reader that sees "1" must expect twelve fields.
+ * Under a lock the pads still stream exactly as before (they are still being
+ * sampled, see touch_input.h); only the actions are muted, so a recording taken
+ * with the pads locked is still a valid measurement of the pads.
  *
  * Why the full composite device and not a bare CDC device
  * ------------------------------------------------------
@@ -46,6 +51,7 @@
 #include "ws2812.h"
 #include "led_animation.h"
 #include "touch_input.h"
+#include "key_input.h"
 
 #if !defined(REIMU_CDC_VCP)
 #error "touch-telemetry needs -DREIMU_CDC_VCP (it has no other way to speak)"
@@ -119,7 +125,7 @@ static void SendHeader(void)
 
     Touch_Input_Describe(cfg, (uint16_t)sizeof(cfg));
 
-    p = AppendText(p, "# cirno-touch-telemetry 1 cfg=");
+    p = AppendText(p, "# cirno-touch-telemetry 2 cfg=");
     p = AppendText(p, cfg);
     p = AppendText(p, "\r\n");
     *p = '\0';
@@ -163,6 +169,11 @@ static void SendSample(uint32_t now)
     }
     *p++ = ',';
     p = AppendU32(p, act);
+    /* Format revision 2: the lock column. Appended, not inserted, so a v1
+     * reader of the older parsing would merely see one extra field -- and the
+     * header version is what tells it to. */
+    *p++ = ',';
+    p = AppendU32(p, (uint32_t)Touch_Input_Locked());
 
     p = AppendText(p, "\r\n");
     *p = '\0';
@@ -197,6 +208,7 @@ int main(void)
     /* Nothing may be resting on a pad here: the baseline is a power-up
      * measurement and a finger would be baked in for the whole session. */
     Touch_Input_Calibrate();
+    Key_Input_Init();
 
     /* Best effort right away: if the host is already reading, the first line
      * it sees is the configuration, not a sample it cannot attribute. The
@@ -208,6 +220,19 @@ int main(void)
         /* The class layer publishes SERIAL_STATE and moves the TX ring onto
          * EP6; without it this image would fill its ring and go quiet. */
         USB_CDC_Service();
+
+        /* The key's whole job in this image is to make the lock column
+         * observable: press it and the last field must go 0 -> 1 -> 0. Only a
+         * lock is meaningful here -- this image never performs an LED action,
+         * so the acknowledge() and the backlight are left out on purpose, and
+         * the backlight stays dark even while locked. That difference from the
+         * shipped images is the only way to see the lock without being
+         * distracted by the strip. */
+        Key_Input_Service();
+        if (Key_Input_Pressed())
+        {
+            Touch_Input_ToggleLock();
+        }
 
         now = LED_Animation_Millis();
         if ((int32_t)(now - telemetry_next_ms) >= 0)

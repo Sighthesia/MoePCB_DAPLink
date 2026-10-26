@@ -355,6 +355,9 @@ static uint16_t touch_adc_last[18];
 static uint8_t touch_adc_valid[18];
 static uint32_t touch_next_ms;
 static uint32_t touch_suppress_until;
+/* Lock: 1 while the pads are in service but their ACTION half is muted. See
+ * Touch_Input_SetLocked() for why the sampling deliberately keeps running. */
+static uint8_t touch_locked;
 
 /* Busy wait that touches neither SysTick nor any peripheral: safe next to
  * the animation timebase and inside the sampling loop. */
@@ -765,6 +768,25 @@ void Touch_Input_Service(void)
 
     Touch_Input_Poll();
 
+    /* Locked: the pads still sample, still debounce, still track their
+     * baselines and still update touch_active / touch_pressed -- only the
+     * actions below are muted. Skipping Touch_Input_Service() from the main
+     * loop instead would look equivalent and is not: the baseline tracking and
+     * the stuck re-anchor in Touch_Input_Poll() would stop, so a long lock would
+     * hand back a stale baseline on unlock and fire a phantom press. The input
+     * state is also what a lock indicator and the telemetry image read, so it
+     * has to stay true while the actions are off. */
+    if (touch_locked != 0U)
+    {
+        /* Chest is a LEVEL input, and the level is angry(). Without this line a
+         * face held on the chest at the moment of locking would leave the mood
+         * latched for as long as the lock lasts: the strip stays angry and -- now
+         * that the lock light shares the backlight -- "angry" and "locked" look
+         * the same, so the user cannot tell what state the panel is in. */
+        LED_Animation_SetAngry(0U);
+        return;
+    }
+
     /* Head: brightness level, once per press. The reference reaches for
      * brightness_add() on the hair touch's rising edge. Either LED action
      * steps the whole strip's current, so each opens the blanking window
@@ -787,6 +809,43 @@ void Touch_Input_Service(void)
         LED_Animation_NextPattern();
         touch_suppress_until = now + TOUCH_ACTION_BLANK_MS;
     }
+}
+
+void Touch_Input_SetLocked(uint8_t locked)
+{
+    touch_locked = (locked != 0U) ? 1U : 0U;
+
+    /* Same rule as the chest level above, and for the same reason: locking with
+     * a face on the chest must not leave the mood up. Not touched by the
+     * unlock path -- the chest is a level input and the very next service call
+     * re-asserts whatever the pad reads, so there is nothing to restore here. */
+    if (touch_locked != 0U)
+    {
+        LED_Animation_SetAngry(0U);
+    }
+}
+
+uint8_t Touch_Input_Locked(void)
+{
+    return touch_locked;
+}
+
+void Touch_Input_ToggleLock(void)
+{
+    Touch_Input_SetLocked((touch_locked != 0U) ? 0U : 1U);
+
+    /* One acknowledgement per press, in both directions: without it the only
+     * evidence that the key was accepted would be "the pads stopped working",
+     * which is indistinguishable from a broken pad. The persistent half of the
+     * signal -- the backlight staying on for as long as the lock holds -- is
+     * driven by LED_Animation_SetLocked(), set by the caller that owns both
+     * halves (the main loops), so this module never has to know the order.
+     *
+     * The blanking window is NOT opened here. That window exists to keep the
+     * supply transient of a strip-wide brightness/pattern change out of the
+     * touch readings (TOUCH_ACTION_BLANK_MS); a key press changes nothing on the
+     * strip, and opening it would only swallow the next legitimate pad press. */
+    LED_Animation_Acknowledge();
 }
 
 uint16_t Touch_Input_Baseline(uint8_t pad)

@@ -32,6 +32,7 @@
 #include "DAP.h"
 #include "led_animation.h"
 #include "touch_input.h"
+#include "key_input.h"
 
 #if defined(REIMU_RT_PAD_FLASH) || defined(REIMU_RT_PAD_BIG) || defined(REIMU_RT_PAD_HUGE)
 /* Bisection debug-e/k/n: grow flash usage with inert padding while keeping
@@ -146,6 +147,11 @@ int main(void)
      * costs the first couple of animation frames. */
     Touch_Input_Init();
     Touch_Input_Calibrate();
+    /* The physical key that mutes the pads (PB8). Image-wide, so it comes up
+     * with the other two inputs and before the main loop, not behind
+     * SET_CONFIGURATION: the panel has to answer a press on a board that is
+     * only on a charger. */
+    Key_Input_Init();
 #ifdef MOEPCB_BLE_RUNTIME
     if (fault_report_mode)
     {
@@ -206,6 +212,17 @@ int main(void)
         }
 #endif
 #if !defined(REIMU_RT_NO_DAP)
+        /* The panel: key first, then the pads it mutes. The lock flip lands
+         * before the poll it has to mute, so the press that locks cannot also
+         * fire the pad under the same hand. Same level as the animation
+         * service and never in an interrupt, for the same reason the touch poll
+         * is not: an ADC conversion there would stall the USB endpoint. */
+        Key_Input_Service();
+        if (Key_Input_Pressed())
+        {
+            Touch_Input_ToggleLock();
+            LED_Animation_SetLocked(Touch_Input_Locked());
+        }
         /* Same level as the animation service and never in an interrupt: an
          * ADC conversion is blocking, and a blocking conversion in an ISR
          * would stall the USB endpoint mid-packet. */

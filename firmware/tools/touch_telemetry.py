@@ -5,10 +5,15 @@ The board image is firmware/build/cirno_touch_telemetry.bin (make target
 touch-telemetry). It streams one ASCII line per touch poll over the CDC-ACM
 port of the composite device:
 
-    # cirno-touch-telemetry 1 cfg=thr=200/200/120 st=1/1/7 chg=200/200/800 smp=20 iso=0
-    D,<ms>,<raw0>,<raw1>,<raw2>,<base0>,<base1>,<base2>,<d0>,<d1>,<d2>,<act>
+    # cirno-touch-telemetry 2 cfg=thr=200/200/120 st=1/1/7 chg=200/200/800 smp=20 iso=0
+    D,<ms>,<raw0>,<raw1>,<raw2>,<base0>,<base1>,<base2>,<d0>,<d1>,<d2>,<act>,<lock>
 
 Pads are skirt, chest, head (touch_input.h). delta = raw - baseline.
+
+Format revisions: the header carries the revision, and it is the payload that
+decides, not this docstring. Revision 1 ends at <act>; revision 2 appends
+<lock> (Touch_Input_Locked(), 0/1 -- the PB8 key muted the pads' actions). Both
+are accepted: the lock column is optional here, and a v1 stream simply has none.
 
 This script runs a two-phase capture -- pads untouched, then one pad held --
 and reports the numbers a threshold is actually fitted to: the noise floor of
@@ -42,6 +47,38 @@ OUR_PID = "8019"
 
 PAD_NAMES = ("skirt", "chest", "head")
 PAD_HUES = ("蓝", "红", "绿")
+
+# Wire format, one column per field after the leading "D":
+#   ms, raw[3], baseline[3], delta[3], act    -- revision 1
+#   ms, raw[3], baseline[3], delta[3], act, lock  -- revision 2
+# The revision is declared in the header, but the field count is what the parser
+# goes by: a header can be missed (the first one is printed before the host may
+# be reading) while a line's shape cannot lie about itself.
+ROW_FIELDS_V1 = 12  # D + 11
+ROW_FIELDS_V2 = 13  # D + 12
+
+
+def parse_sample(line):
+    """Parse one 'D,' telemetry line into a row list, or None if malformed.
+
+    Rows stay in wire order so the column constants below keep their meaning;
+    revision 1 rows simply lack the trailing lock element.
+    """
+    fields = line.split(",")
+    if len(fields) not in (ROW_FIELDS_V1, ROW_FIELDS_V2):
+        return None
+    try:
+        return [int(v) for v in fields[1:]]
+    except ValueError:
+        return None
+
+
+def lock_state(row):
+    """The lock column, or None on a revision 1 stream that has no column.
+
+    None is not 0: an old firmware cannot be said to be unlocked.
+    """
+    return row[ROW_LOCK] if len(row) > ROW_LOCK else None
 
 
 def _usb_identity(sysfs_start):
@@ -153,13 +190,8 @@ class Reader:
                     self.header = line
                 out.append(("header", line))
             elif line.startswith("D,"):
-                fields = line.split(",")
-                if len(fields) != 12:
-                    self.dropped += 1
-                    continue
-                try:
-                    values = [int(v) for v in fields[1:]]
-                except ValueError:
+                values = parse_sample(line)
+                if values is None:
                     self.dropped += 1
                     continue
                 out.append(("sample", values))
@@ -182,10 +214,14 @@ def collect(reader, seconds, on_sample=None):
     return samples
 
 
-# Row layout (touch_telemetry_main.c): ms, raw[3], baseline[3], delta[3], act.
+# Row layout (touch_telemetry_main.c): ms, raw[3], baseline[3], delta[3], act,
+# and -- revision 2 only -- lock. Rows keep wire order, so the offsets are the
+# same for both revisions.
 ROW_RAW = 1
 ROW_BASE = 4
 ROW_DELTA = 7
+ROW_ACT = 10
+ROW_LOCK = 11
 
 
 def deltas(samples, pad):
@@ -428,6 +464,19 @@ def main():
         static_stats = [describe(still, i) for i in range(3)]
         press_stats = [describe(press, i) for i in range(3)]
         recommend(static_stats, press_stats, press_pad)
+
+        # Lock is not a measurement, but it changes what the numbers mean: a
+        # capture taken while the pads are locked still measures the pads (they
+        # keep sampling) but nothing on the strip reacted, so reporting it
+        # alongside the numbers saves a session from being misread.
+        locks = [lock_state(row) for row in still + press]
+        if all(v is None for v in locks):
+            print("lock      固件是 v1 报文（没有 lock 列）")
+        else:
+            locked = sum(1 for v in locks if v)
+            print("lock      锁定样本 %d/%d%s"
+                  % (locked, len(locks),
+                     "（期间焊盘动作被静音，但不影响 delta）" if locked else ""))
 
         # The raw baseline can drift while a thermal transient settles; a slow
         # ramp here would look like "the head got weaker over the session".

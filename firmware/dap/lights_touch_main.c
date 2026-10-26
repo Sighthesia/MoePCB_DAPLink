@@ -15,6 +15,8 @@
  *   skirt rising edge -> acknowledge() then cycle pattern
  *   chest level       -> angry()
  *   head rising edge  -> cycle brightness
+ * and the PB8 key (key_input.c) mutes or restores all three of them, with the
+ * backlight left on while they are muted.
  *
  * WS2812 and animation layer: firmware/dap/ws2812.c, led_animation.c
  * Touch driver: firmware/dap/touch_input.c
@@ -25,6 +27,7 @@
 #include "ws2812.h"
 #include "led_animation.h"
 #include "touch_input.h"
+#include "key_input.h"
 
 int main(void)
 {
@@ -42,8 +45,22 @@ int main(void)
     Touch_Input_Init();
     Touch_Input_Calibrate();
 
+    /* The physical key (PB8) that mutes the pads. After the touch init, because
+     * its first poll is paced off the same LED_Animation_Millis() timebase the
+     * touch service uses. */
+    Key_Input_Init();
+
     for (;;)
     {
+        /* Key first and Touch_Input_Service() right behind it: the lock flip
+         * lands before the poll it has to mute, so the press that locks cannot
+         * also fire the pad under the same hand. */
+        Key_Input_Service();
+        if (Key_Input_Pressed())
+        {
+            Touch_Input_ToggleLock();
+            LED_Animation_SetLocked(Touch_Input_Locked());
+        }
         Touch_Input_Service();
         LED_Animation_Service();
     }

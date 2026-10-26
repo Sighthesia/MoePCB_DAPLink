@@ -91,6 +91,18 @@ uint8_t LED_Animation_Brightness(void);
 void LED_Animation_SetAngry(uint8_t angry);
 uint8_t LED_Animation_Angry(void);
 
+/* Touch lock indicator: while non-zero the PA6 backlight stays on, which is the
+ * persistent way to tell "the pads are muted" from "the pads are broken". It is
+ * OR'ed with anger for the backlight only -- the strip keeps animating, so a
+ * locked board still shows what pattern it would return to.
+ *
+ * The state itself belongs to touch_input.c (touch_input.h); this is the
+ * display half, pushed in from the caller that flips the lock. Kept here rather
+ * than reading Touch_Input_Locked() inside RenderFrame() so that the animation
+ * layer does not depend on the input layer. */
+void LED_Animation_SetLocked(uint8_t locked);
+uint8_t LED_Animation_Locked(void);
+
 /* acknowledge(), the confirmation flash: backlight on and the strip blanked
  * for 60 ms, then the strip returns at full strength. This is the skirt
  * touch's other half, ahead of the pattern change.

@@ -53,6 +53,32 @@ uint8_t Touch_Input_Active(uint8_t pad);
 /* 1 only on the call where the pad went from untouched to touched. */
 uint8_t Touch_Input_Pressed(uint8_t pad);
 
+/* ---- lock: pads in service, actions muted -------------------------------- */
+
+/* Take the three pad ACTIONS (head brightness, chest angry, skirt pattern) out
+ * of service without taking the pads themselves out of service.
+ *
+ * What a lock does: Touch_Input_Service() keeps polling, keeps the baseline
+ * tracking and stuck re-anchor running, and keeps reporting touch_active /
+ * touch_pressed -- it only drops the three LED actions. That is deliberate: a
+ * caller-side "skip the service call" would stop idle tracking for the length
+ * of the lock and hand back a stale baseline (and a phantom press) on unlock.
+ *
+ * When locking, any angry the chest is currently holding is cleared
+ * immediately, because the chest is a level input and the mood would otherwise
+ * stay up with no pad able to clear it.
+ *
+ * The lock is a property of this module rather than of the main loop so both
+ * shipped images and the telemetry image agree on what it means. */
+void Touch_Input_SetLocked(uint8_t locked);
+uint8_t Touch_Input_Locked(void);
+
+/* Flip the lock and play one acknowledge() as the confirmation that the key was
+ * accepted. The caller is expected to tell the animation layer about the new
+ * state (LED_Animation_SetLocked(Touch_Input_Locked())) and to call this from
+ * the physical key's debounced rising edge and from nowhere else. */
+void Touch_Input_ToggleLock(void);
+
 /* Compile-time tuning this image was built with, as one ASCII line:
  *   "thr=200/200/120 st=1/1/7 chg=200/200/800 smp=20 iso=0"
  * pads are skirt/chest/head, st is the ADC sample-time code, chg the charge

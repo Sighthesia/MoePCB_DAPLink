@@ -416,6 +416,17 @@ static uint8_t brightness;
 static uint8_t fury_gauge;
 static uint8_t fury_active;
 
+/* Touch lock state, mirrored here so RenderFrame() can light the backlight
+ * without knowing anything about the touch driver: led_animation.c is the layer
+ * *below* touch_input.c and must never include it. The owner of the lock
+ * (touch_input.c, driven by the key) pushes the state in through
+ * LED_Animation_SetLocked() whenever it changes.
+ *
+ * Only the backlight reads it. The strip keeps animating under a lock on
+ * purpose: a dark strip would be a second, ambiguous signal ("asleep? dead?")
+ * and the lock is about the pads, not about the lights. */
+static uint8_t lock_indicator;
+
 /* The reference's pulsation gauge: a sawtooth subtracted from the actual value
  * of every LED while anger holds at its ceiling. See CIRNO_PULSATION_*. */
 static uint8_t pulsation;
@@ -1726,8 +1737,17 @@ static void RenderFrame(void)
          * is held: update() ends every frame with digitalWrite(LED0, HIGH)
          * (off) and then re-asserts LOW (on) inside the angly_flag branch, so
          * the light is effectively on for the whole hold. Anger therefore stays
-         * visible on the backlight even when the strip happens to be dim. */
-        Backlight_Set((fury_active != 0U) ? 1U : 0U);
+         * visible on the backlight even when the strip happens to be dim.
+         *
+         * The touch lock shares this one LED, and it is the persistent half of
+         * the lock signal: on for as long as the pads are muted, so "the pads do
+         * not answer" is always accompanied by a light that says so. Both the
+         * acknowledge branch above and this one therefore drive the backlight
+         * from "angry or locked", never from fury_active alone -- otherwise the
+         * 60 ms confirmation blink would kill the steady light and the panel
+         * would flicker between two states that mean different things. */
+        Backlight_Set(((fury_active != 0U) || (lock_indicator != 0U)) ? 1U
+                                                                     : 0U);
 
         if (boot_frames < CIRNO_BOOT_FRAMES)
         {
@@ -1958,6 +1978,21 @@ void LED_Animation_SetAngry(uint8_t angry)
 uint8_t LED_Animation_Angry(void)
 {
     return fury_active;
+}
+
+void LED_Animation_SetLocked(uint8_t locked)
+{
+    /* Push-only, like LED_Animation_SetAngry(): the state lives in the module
+     * that owns the input (touch_input.c) and this one just renders it. The
+     * backlight is repainted on the next frame; nothing is forced here, because
+     * a lock can arrive from a key press at any point in the frame cycle and
+     * the frame clock is the one place that owns the LED. */
+    lock_indicator = (locked != 0U) ? 1U : 0U;
+}
+
+uint8_t LED_Animation_Locked(void)
+{
+    return lock_indicator;
 }
 
 void LED_Animation_Acknowledge(void)

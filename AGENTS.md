@@ -188,7 +188,7 @@ done
 
 | 路径 | 内容 |
 |---|---|
-| `firmware/dap/` | WCH USBFS/HID 驱动、DAP 传输适配层、WS2812、触摸、背光；`led_animation.c/.h` 是共享灯效层 |
+| `firmware/dap/` | WCH USBFS/HID 驱动、DAP 传输适配层、WS2812、触摸、背光、PB8 按键（`key_input.c`）；`led_animation.c/.h` 是共享灯效层 |
 | `firmware/cmsis_dap/` | CMSIS-DAP 核心与本板 `DAP_config.h` |
 | `firmware/tools/` | hidraw 探测、SWD 波形触发与解码脚本 + 自检文档 |
 | `firmware/build/` | Make 产物 `.bin/.hex/.elf/.map`，**不要手工编辑** |
@@ -205,6 +205,24 @@ done
 - 背光单色 LED 在 **PA6**，极性靠 `touch-selftest` 实测（亮在 `Set(1)` 段就加 `-DCIRNO_BACKLIGHT_ACTIVE_HIGH=1`）
 - `TOUCH_THRESHOLD` 是**全固件唯一必须上机实测才能定的数**，不要靠推理改默认值
 - 触摸语义：头=上升沿切亮度档、胸=电平持续 angry、裙=上升沿先 `acknowledge()` 再切图案。**服务在主循环调用，绝不放中断**（ADC 转换阻塞）
+- **触摸锁定（PB8 物理按键）**：按一下 → 三路焊盘动作全部静音；再按一下 → 恢复。
+  锁定期间**照常** `Touch_Input_Poll()`（基线跟踪/stuck re-anchor 不能停，否则解锁瞬间用旧基线会误触发），
+  只挡掉三个动作；胸的 angry 是电平，锁定那一刻显式 `SetAngry(0)`，免得亮着又解不掉。
+  判定入口是 `Touch_Input_SetLocked()/Locked()/ToggleLock()`（`touch_input.c`），按键驱动是 `key_input.c`。
+  视觉：锁定期间 PA6 背光常亮（`LED_Animation_SetLocked()`，在 `RenderFrame()` 里和 angry 取或），
+  每次翻转再打一次 `LED_Animation_Acknowledge()`。只用短按，**不做多击**。
+  两个镜像的主循环写法一致：`Key_Input_Service(); if (Key_Input_Pressed()) { Touch_Input_ToggleLock(); LED_Animation_SetLocked(Touch_Input_Locked()); }`，
+  且排在 `Touch_Input_Service()` 之前（锁定的那一下不能同时点到焊盘）。
+  ⚠️ `Key_Input_Pressed()` 是**读后即清**的一次性边沿，不是"保持到下一次 Service"的标志位。
+  主循环比 20 ms 服务周期快几个数量级，标志位会被每圈迭代各消费一次——实测一次按压报了 10000 次，
+  锁定无限翻转，按键看起来完全失效。`firmware/tools/test_key_input.py` 用宿主 gcc + stub 头部
+  编译真实的 `key_input.c` 守这条（把实现改回去它会失败），`python3 -m unittest firmware/tools/test_key_input.py`。
+- **按键引脚是 PB8，依据是用户确认的实物版本，不是网表**。已知冲突、**未解决、未上机验证**：
+  cirno 网表把用户按键 `U7` 放在 `KEY2` 网络（`U2.65`），而 CH32V208WBU6 QFN68 引脚表里
+  `U2.65` = **PB9**、`U2.64` = **PB8**；同一份网表里 PB8 又和 BOOT0 同网络
+  （`BOOT0 ; R25.2 U2.63 U2.64 U9.1`），数据手册注 6 要求 PB8 与 BOOT0 短接时不能作输入。
+  代码按 PB8 实现，可用 `-DKEY_INPUT_GPIO=GPIOB -DKEY_INPUT_PIN=GPIO_Pin_9` 一行切到 PB9 验证，
+  不要据此认为"网表已确认 PB8"。另需上机确认：PB8 与 BOOT0 同网络时，上电瞬间按键按下是否影响启动模式。
 - **头部触摸是负向响应的**（2026-10-25 实测，`docs/BENCH_LOG.md`）：重按 delta 稳定在
   −200~−290，轻按才落在正向一侧。所以头部判定用 `|delta|`
   （`TOUCH_POLARITY_HEAD=TOUCH_POLARITY_EITHER`），阈值 80、释放 60，
