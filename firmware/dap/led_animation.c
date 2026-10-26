@@ -1685,6 +1685,95 @@ static void AdvancePattern(void)
     }
 }
 
+/* The USB-MIDI personality's hit level: a Note On is a message from the host
+ * rather than decoration, so it lands high on the scale like the reference's
+ * "D" pattern ("強制キラッ", its brightest). LED_Animation_NoteOn() floors the
+ * amount against the current level's icy flare, so a dim level still puts
+ * something visible on the strip. */
+#define CIRNO_NOTE_VALUE           100U
+/* Hue rotation per key: a chromatic step moves one degree, so an octave walks
+ * twelve and a four-octave keyboard covers the wheel once. */
+#define CIRNO_NOTE_HUE_PER_KEY_DEG 1U
+
+/* ---- USB-MIDI note hits ----------------------------------------------------- */
+
+/* A Note On lights one LED, the reference's rainbow(phase, "D") forced twinkle
+ * (KNMK-0002A_Cirduino_MIDI_Twinkle). It is a second user of flash[] /
+ * flash_hue[] / flash_sat[] / snap_pending[], NOT a second effect layer:
+ * whichever pattern is selected already renders a flash amount into its output
+ * (icy and rainbow as a fraction of their own level, ripple as a full blend
+ * back to the resting colour), so a note only has to write those arrays and the
+ * running pattern shows it.
+ *
+ * The one pattern that cannot share them is twinklestar. RenderStar() reads
+ * snap_pending[] as "struck on this very frame" and never looks at flash[] at
+ * all, so an amount written there would be invisible. A note during STAR
+ * therefore writes the strike fields directly, with the pattern's own hue and
+ * saturation, and reads exactly like one of its struck points.
+ *
+ * Nothing here touches ack_frames_left or the backlight: those belong to the
+ * panel gestures, and a MIDI stream that blanked the strip for 60 ms per note
+ * would turn a chord into a strobe. */
+static const uint8_t note_led_order[WS2812_LED_COUNT] = {
+    /* Chain order, starting at logical index 3. Logical index 3 is LED5, the
+     * top-right LED, which is where the animation cycle starts on this board
+     * (see AGENTS.md, "cirno 分支硬件事实"). The reference's random(0, 6)
+     * walks its own LED1..LED7 list in that board's wiring order; walking this
+     * board's chain order from the same starting point reproduces "a random
+     * LED", not "one of six uniformly random indices", and the difference
+     * is what keeps a sweep of notes from looking like a sweep along the wire.
+     * Wrapped through the array so a chain shorter than the count would still
+     * index inside it. */
+    (uint8_t)((0U + 3U) % WS2812_LED_COUNT),
+    (uint8_t)((1U + 3U) % WS2812_LED_COUNT),
+    (uint8_t)((2U + 3U) % WS2812_LED_COUNT),
+    (uint8_t)((3U + 3U) % WS2812_LED_COUNT),
+    (uint8_t)((4U + 3U) % WS2812_LED_COUNT),
+    (uint8_t)((5U + 3U) % WS2812_LED_COUNT),
+};
+
+/* Hue of a hit, in degrees: the reference fans 60 degrees per LED along the
+ * chain, and the note number rotates the whole fan one step per chromatic
+ * degree. Folding the note in is a deliberate deviation -- the reference draws
+ * purely at random and never looks at the message, so on a six-LED board the
+ * same key pressed twice in a row often lights the same LED in the same colour,
+ * which is indistinguishable from a dropped note. */
+void LED_Animation_NoteOn(uint8_t note)
+{
+    uint16_t draw = NextRandom();
+    uint16_t slot;
+    uint8_t  index;
+    uint32_t degrees;
+
+    /* Widened before the modulo for the same reason RandomFlashValue() does it:
+     * a 0..255 range would wrap `high - low + 1` to zero in uint8_t. One draw
+     * is spent per call, always, so the LFSR's sample point stays put (see
+     * NextRandom()). */
+    slot = (uint16_t)(draw % (uint16_t)WS2812_LED_COUNT);
+    index = note_led_order[slot];
+
+    degrees = (uint32_t)note * CIRNO_NOTE_HUE_PER_KEY_DEG +
+              (uint32_t)slot * CIRNO_RAINBOW_PHASE_STEP_DEG;
+    degrees %= CIRNO_HUE_DEGREES;
+
+    if (pattern_mode == LED_PATTERN_STAR)
+    {
+        flash_hue[index] = HueFromDegrees(degrees);
+        flash_sat[index] = CIRNO_STAR_SATURATION;
+        snap_pending[index] = 1U; /* a point is struck, it does not swell */
+        return;
+    }
+
+    /* CIRNO_NOTE_VALUE floored against the current level's flare, so a note is
+     * never dimmer than the sparkles the pattern is already producing. */
+    flash[index] = (uint8_t)((icy_flare_table[brightness] > CIRNO_NOTE_VALUE)
+                                 ? icy_flare_table[brightness]
+                                 : (uint8_t)CIRNO_NOTE_VALUE);
+    flash_hue[index] = HueFromDegrees(degrees);
+    flash_sat[index] = CIRNO_FLASH_SATURATION;
+    snap_pending[index] = 1U; /* a note lands, it does not swell */
+}
+
 /* ---- acknowledge() ---------------------------------------------------------- */
 
 /* Blank the strip for the acknowledge window, with the backlight on.

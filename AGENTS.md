@@ -42,7 +42,7 @@ CH32V208WBU6 调试器固件。通过 USB HID 提供 ARM CMSIS-DAP/SWD 探针功
 | [`docs/PROBES.md`](docs/PROBES.md) | 探针矩阵、动态序列号规则 |
 | [`docs/BENCH_LOG.md`](docs/BENCH_LOG.md) | 追加式实验日志 |
 | [`docs/ARCHIVE/`](docs/ARCHIVE/) | **已归档**的排障历史，不可作当前结论 |
-| [`firmware/tools/`](firmware/tools/) | `SWD_SELFTEST.md`（SWD 上电自检）、`TOUCH_SELFTEST.md`（触摸阈值/背光极性）、`TOUCH_TELEMETRY.md`（触摸数值遥测）、`CROSSCHECK.md`（换探针对照）、`H1_PINMAP.md`（H1 针脚实测）；`check_moepcb_ref.py`（校验灯效技能引用的参考库数值/行号，`docs/ref/MoePCB` 缺失时跳过） |
+| [`firmware/tools/`](firmware/tools/) | `MIDI_MODE.md`（**USB-MIDI 镜像**：描述符逐字节表 + 主机验证）、`SWD_SELFTEST.md`（SWD 上电自检）、`TOUCH_SELFTEST.md`（触摸阈值/背光极性）、`TOUCH_TELEMETRY.md`（触摸数值遥测）、`CROSSCHECK.md`（换探针对照）、`H1_PINMAP.md`（H1 针脚实测）；`check_moepcb_ref.py`（校验灯效技能引用的参考库数值/行号，`docs/ref/MoePCB` 缺失时跳过） |
 
 ---
 
@@ -95,6 +95,11 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=$TC <target>
 `usb-dap-native-runtime`（出货镜像去掉第三个接口，台面对照用）、
 `usb-dap-native-runtime-observe`（VCP 镜像 + **对端扫描**（Central 角色），读数见 `BLE_DIAG.md` 0x16 节；
 Observer 角色已被库否决 `0x18`，勿回退；共存已上机 7/7 PASS，扫描不受 NUS 连接影响）、
+`usb-dap-native-runtime-midi`（**USB-MIDI 实验镜像**，产物 `build/cirno_usb_dap_native_runtime_midi.bin`：
+接口 1 的 CMSIS-DAP v2 换成 AudioControl + MIDIStreaming，收 Note On 点亮一颗随机 LED；
+DAP v1(HID)、CDC 虚拟串口、BLE、灯效、触摸全不变。⚠️ **这个镜像里没有 DAP v2，
+所以 OpenOCD 用不了**（它的 cmsis-dap 驱动要厂商 bulk 接口），pyOCD 自动回落到 HID v1。
+不进 `build.sh` 出货清单；验证见 `firmware/tools/MIDI_MODE.md`）、
 `daplink` / `usb-dap-native` / `usb-hid-probe`、
 `swd-selftest` / `swd-selftest-reimu`（SWD 上电自检，PB13/PB15 与 PA5/PA7 两版）、
 `touch-selftest` / `touch-selftest-baseline`（触摸阈值 / 基线自检）、

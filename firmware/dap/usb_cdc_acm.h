@@ -30,6 +30,10 @@
  * added to an image that already uses all eight. Today nothing does: only
  * REIMU_DAP_V2 exists above and it stops at EP4.
  *
+ * A REIMU_MIDI_MODE image takes EP3/EP4 away from the v2 transport for a
+ * USB-MIDI function instead, which moves both CDC interfaces up by two
+ * (2/3 -> 4/5). The endpoint assignments are unchanged; see usb_midi.h.
+ *
  * Everything here is gated on REIMU_CDC_VCP so that images built without it
  * keep byte-identical descriptors and an unchanged interrupt handler, the same
  * contract REIMU_DAP_V2 follows.
@@ -58,9 +62,26 @@ typedef struct __attribute__((packed))
 /* Interface numbers. These are load-bearing: the class-request handler keys
  * off wIndex, because HID (interface 0) and CDC (interface 2) share the same
  * bRequest opcode space on endpoint 0 and only the recipient tells them apart.
- * They must stay equal to bInterfaceNumber in MyCfgDescr. */
+ * They must stay equal to bInterfaceNumber in MyCfgDescr.
+ *
+ * A MIDI image inserts the two Audio class interfaces in front of the serial
+ * pair, so the numbers move by two there; the vendor image keeps 2/3. The
+ * descriptor in usb_hid_probe_desc.c has the same #ifdef, and nothing else may
+ * hard-code either pair. */
+/* These two have to match bInterfaceNumber in MyCfgDescr, one by one: the CDC
+ * class requests are routed on wIndex (see USB_CDC_OnSetupClass), and
+ * SERIAL_STATE notifications are addressed to DEF_USB_CDC_IF_CONTROL.
+ * usb_hid_probe_desc.c cannot #include this header (it only has the descriptor
+ * header), so its copy of the numbers is a literal -- firmware/tools/
+ * check_cfg_desc.py checks the descriptor, not the header, and a mismatch shows
+ * up as an unopened port rather than as a build error. */
+#ifdef REIMU_MIDI_MODE
+#define DEF_USB_CDC_IF_CONTROL   0x03U
+#define DEF_USB_CDC_IF_DATA      0x04U
+#else
 #define DEF_USB_CDC_IF_CONTROL   0x02U
 #define DEF_USB_CDC_IF_DATA      0x03U
+#endif
 
 /* CDC-ACM class-specific control requests, PSTN1200 section 6.3 / table 13.
  * The SDK's ch32v20x_usb.h already defines CDC_SET_LINE_CODING (0x20),

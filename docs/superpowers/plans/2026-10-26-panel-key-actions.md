@@ -1,6 +1,6 @@
 # 面板键的三个动作：触摸锁定 / 蓝牙开关 / MIDI 模式
 
-2026-10-26。实现前的设计稿。**状态：步 1、步 2 已实现（均未上机），步 3、步 4 待做。**
+2026-10-26。实现前的设计稿。**状态：步 1、步 2、步 3 已实现（均未上机），步 4 待做。**
 
 ## 1. 目标与已定决策
 
@@ -141,7 +141,7 @@ USB-MIDI 事件包是 4 字节固定长度，天然对齐，不需要 running st
 |---|---|---|---|
 | 1 | 按键手势分级（仅时长 → 动作映射），三个动作先用占位回调 | ✅ 上机看背光闪几次 | 低 |
 | 2 | 蓝牙广播开关 + 断连门控（**完成，未上机**） | ✅ `nRF Connect` 看广播消失 | 中 |
-| 3 | MIDI 描述符 + 端点复用 + Note On 驱动灯 | ✅ 主机认出 MIDI 设备 → 弹个音 | 高（描述符/枚举） |
+| 3 | MIDI 描述符 + 端点复用 + Note On 驱动灯（**静态构建完成，未上机**） | ✅ 主机认出 MIDI 设备 → 弹个音 | 高（描述符/枚举） |
 | 4 | 运行时切换 + 重新枚举 | ✅ 来回切 10 次不挂 | 最高 |
 
 **步 4 必须单独上机验证**，且要先证明"切回 DAP 后 pyOCD 仍能 attach"。
@@ -181,6 +181,26 @@ USB-MIDI 事件包是 4 字节固定长度，天然对齐，不需要 running st
   两个方向都做过突变验证（去掉门控 / 整个删掉重开段）确认会失败。
 - **未做的**：上机。广播在 `nRF Connect` 里是否真的消失、重开延迟、`GAPRole_TerminateLink()`
   在主循环上下文是否会被拒，都还没实测。
+
+### 步 3 状态：2026-10-26 完成（未上机）
+
+- 新 target `usb-dap-native-runtime-midi` → `build/cirno_usb_dap_native_runtime_midi.bin`。
+  源列表 = VCP 的源列表把 `usb_dap_v2.c` 换成 `usb_midi.c`，加 `-DREIMU_MIDI_MODE`；
+  `-DREIMU_DAP_V2` **仍然定义**，因为那组 `#ifdef` 管的正是 EP3/EP4 的接线，
+  真正区分"有没有 v2 接口"的是 `REIMU_MIDI_MODE`。**不进 `build.sh` 的出货清单。**
+- 描述符：接口 0 HID / 1 AudioControl / 2 MIDIStreaming / 3 CDC 控制 / 4 CDC 数据，
+  `bNumInterfaces 5`、`wTotalLength 230`。AC 头 51、MS 头 42，逐字节表见
+  `firmware/tools/MIDI_MODE.md`。字符串索引 4 在 MIDI 版是 "Cirno MIDI"（不再是
+  "CMSIS-DAP v2"，那个接口不存在），复用同一个号，两个符号永不共存。
+- `usb_midi.c/.h`：ISR 只把 4 字节事件包解成 Note On 入环（32 个，满了丢并计数），
+  解析与灯效在 `USB_MIDI_Service()` 主循环侧；**ISR 里不碰灯效**。
+- `LED_Animation_NoteOn(note)`：复用 `flash[]` 一套，`LED_PATTERN_STAR` 走它自己的拍点路径；
+  不碰背光、不调 `Acknowledge()`。
+- `check_cfg_desc.py` 现在能同时校验两套描述符：它不认识 `wTotalLength` 的字面值，
+  而是从 ELF 字节重算 AC/MS 两个类特定头、每个管道的 CS 端点块、
+  jack/element 的关联与可达性。DAP 版的 7 个变异测试仍全中，MIDI 版另跑 6 个全中。
+- **未做的**：上机。MIDI 端口能否枚举、Note On 是否点亮对应 LED、Windows 是否免驱，
+  都还没实测（`firmware/tools/MIDI_MODE.md` §5）。
 
 ## 7. 不做什么
 

@@ -14,6 +14,7 @@
 #include "usb_hid_probe_class.h"
 #include "usb_dap_v2.h"
 #include "usb_cdc_acm.h"
+#include "usb_midi.h"
 /*******************************************************************************/
 /* Variable Definition */
 
@@ -42,8 +43,10 @@ volatile uint8_t USBFS_HidProtocol;
 __attribute__ ((aligned(4))) uint8_t USBFS_EP0_Buf[DEF_USBD_UEP0_SIZE];   
 __attribute__ ((aligned(4))) uint8_t USBFS_EP2_Buf[DEF_USB_EP2_FS_SIZE]; 
 
-#ifdef REIMU_DAP_V2
-/* CMSIS-DAP v2 bulk pair. One 64-byte buffer each, exactly like the HID pair:
+#if defined(REIMU_DAP_V2) || defined(REIMU_MIDI_MODE)
+/* CMSIS-DAP v2 bulk pair, or the USB-MIDI pair -- the same two endpoints either
+ * way, so the arrays are shared and only the class layer above them differs.
+ * One 64-byte buffer each, exactly like the HID pair:
  * the reply is a bare DAP response of at most DAP_PACKET_SIZE bytes, and
  * DAP_PACKET_SIZE is what DAP_Info(0x04) advertises, so nothing ever has to
  * leave in a single transfer. Alignment and placement match
@@ -106,6 +109,20 @@ __attribute__((weak)) void USB_DAP_V2_OnEp3Out(const uint8_t *buf, uint16_t len)
 
 __attribute__((weak)) void USB_DAP_V2_OnBusReset(void)
 {
+}
+
+__attribute__((weak)) void USB_MIDI_OnBusReset(void)
+{
+}
+
+/* USB-MIDI's EP3 OUT hook, same arrangement. In a REIMU_MIDI_MODE image the
+ * EP3 interrupt case below calls this instead of USB_DAP_V2_OnEp3Out();
+ * usb_midi.c supplies the strong definition. Weak here so the images that
+ * define REIMU_DAP_V2 without a MIDI personality (every v2 image) link with an
+ * unused no-op instead of an undefined symbol. */
+__attribute__((weak)) void USB_MIDI_OnEp3Out(const uint8_t *buf, uint16_t len)
+{
+    (void)buf; (void)len;
 }
 
 #ifdef REIMU_CDC_VCP
@@ -278,9 +295,13 @@ void USBFS_Device_Endp_Init( void )
     USBFSD->UEP1_RX_CTRL = USBFS_UEP_R_RES_ACK;
     USBFSD->UEP2_TX_CTRL = USBFS_UEP_T_RES_NAK;
 
-#ifdef REIMU_DAP_V2
+#if defined(REIMU_DAP_V2) || defined(REIMU_MIDI_MODE)
     /* Same starting state as the HID pair: OUT arms, IN NAKs until the main
-     * loop has a reply staged. */
+     * loop has a reply staged. A MIDI image arms the same two endpoints even
+     * though it never transmits: leaving EP4 out of the MOD register would
+     * make the descriptor claim a pipe the hardware does not implement, and a
+     * host that opens it (amidi does, to write the OUT jack) would hang on the
+     * first zero-length check instead of being NAKed. */
     USBFSD->UEP4_1_MOD |= USBFS_UEP4_TX_EN;
     USBFSD->UEP2_3_MOD |= USBFS_UEP3_RX_EN;
     USBFSD->UEP3_DMA = (uint32_t)USBFS_EP3_Buf;
@@ -539,8 +560,9 @@ void USBFS_IRQHandler_C( void )
                             USBFS_Endp_Busy[ DEF_UEP2 ] = 0;
                             break;
 
-#ifdef REIMU_DAP_V2
-                    /* end-point 4 data in interrupt (CMSIS-DAP v2 replies).
+#if defined(REIMU_DAP_V2) || defined(REIMU_MIDI_MODE)
+                    /* end-point 4 data in interrupt (CMSIS-DAP v2 replies, or
+                     * the USB-MIDI IN pipe this device never stages).
                      * Same shape as UEP2: back to NAK, flip the prepared
                      * toggle, drop the busy flag. Nothing else: a reply is at
                      * most one packet long, so the next one can be staged as
@@ -678,18 +700,28 @@ void USBFS_IRQHandler_C( void )
                             }
                         }
                         break;
-#ifdef REIMU_DAP_V2
-                    /* end-point 3 data out interrupt (CMSIS-DAP v2 commands).
+#if defined(REIMU_DAP_V2) || defined(REIMU_MIDI_MODE)
+                    /* end-point 3 data out interrupt (CMSIS-DAP v2 commands, or
+                     * USB-MIDI event packets).
                      * EP3 uses a single buffer that never moves, so unlike EP1
                      * there is no ring pointer to rewind: flipping the toggle
                      * and staying in ACK is all the re-arming it needs. One
-                     * packet is one DAP command; usb_dap_v2.c copies it out
+                     * packet is one DAP command; the class layer copies it out
                      * before the next packet lands on the same buffer. */
                     case USBFS_UIS_TOKEN_OUT | DEF_UEP3:
                         if ( intst & USBFS_UIS_TOG_OK )
                         {
                             USBFSD->UEP3_RX_CTRL ^= USBFS_UEP_R_TOG;
+#if defined(REIMU_MIDI_MODE)
+                            /* A MIDI transfer is up to 16 event packets, all
+                             * of which have to reach the interpretation ring in
+                             * one go -- splitting them would still work, but
+                             * the packets are already aligned to the buffer and
+                             * there is no reason to make the hook stateful. */
+                            USB_MIDI_OnEp3Out( USBFS_EP3_Buf, (uint16_t)USBFSD->RX_LEN );
+#else
                             USB_DAP_V2_OnEp3Out( USBFS_EP3_Buf, (uint16_t)USBFSD->RX_LEN );
+#endif
                         }
                         break;
 #endif
@@ -903,7 +935,21 @@ void USBFS_IRQHandler_C( void )
                                             pUSBFS_Descr = MySerNumInfo;
                                             len = DEF_USBD_SN_DESC_LEN;
                                             break;
-#ifdef REIMU_DAP_V2
+#if defined(REIMU_MIDI_MODE)
+                                            /* String descriptor 4 in a MIDI
+                                             * image: the MIDIStreaming
+                                             * interface's name. Same index,
+                                             * different interface -- the v2
+                                             * interface does not exist here,
+                                             * and a host that asked for 4 would
+                                             * otherwise get a STALL for the
+                                             * name this device's own descriptor
+                                             * points at. */
+                                            case DEF_STRING_DESC_MIDI:
+                                                pUSBFS_Descr = MyMidiInfo;
+                                                len = DEF_USBD_MIDI_DESC_LEN;
+                                                break;
+#elif defined(REIMU_DAP_V2)
                                             /* String descriptor 4: the name of
                                              * the v2 interface, which is what
                                              * iInterface 4 in that interface
@@ -1173,6 +1219,12 @@ void USBFS_IRQHandler_C( void )
         /* Separate from the HID hook so a target that only speaks v2 still
          * gets told; both are weak no-ops when neither transport is built. */
         USB_DAP_V2_OnBusReset();
+#ifdef REIMU_MIDI_MODE
+        /* Same endpoints, so the MIDI interpretation ring needs the same
+         * notice: anything queued from the session that just ended refers to
+         * notes the new host never sent. */
+        USB_MIDI_OnBusReset();
+#endif
 #ifdef REIMU_CDC_VCP
         /* And the same for the serial port. USBFS_Device_Endp_Init() above has
          * already cleared USBFS_Endp_Busy[] and re-armed EP5, so the class layer

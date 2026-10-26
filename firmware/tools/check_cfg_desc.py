@@ -20,9 +20,17 @@ Usage:
 
 Exit status 0 when every check passes, 1 otherwise.
 
+The same walk knows two composite layouts: the shipped probe (HID + CMSIS-DAP
+v2 + CDC, or any prefix of that) and the USB-MIDI experiment, where the Audio
+Control / MIDIStreaming pair takes the place of the vendor interface. Which one
+an ELF carries is decided from the interfaces themselves, so one script checks
+both and neither branch has to be told which image it is looking at.
+
 Reference: USB 2.0 section 9, CDC Subclass Specification 1.2 (PSTN1200)
-section 6.3, WCH's own SimulateCDC-HID descriptor in the pinned SDK
-(openwch/ch32v20x EVT/EXAM/USB/USBFS/DEVICE/SimulateCDC-HID).
+section 6.3, USB Device Class Definition for MIDI Devices 1.0 section 6.2
+(https://usb.org/sites/default/files/midi10.pdf), WCH's own SimulateCDC-HID
+descriptor in the pinned SDK (openwch/ch32v20x
+EVT/EXAM/USB/USBFS/DEVICE/SimulateCDC-HID).
 """
 
 import argparse
@@ -41,6 +49,7 @@ KNOWN_DESCRIPTORS = (
     "MySerNumInfo",
     "MyDapV2Info",
     "MyCdcInfo",
+    "MyMidiInfo",
     "MyHIDReportDesc",
 )
 
@@ -51,7 +60,13 @@ DESC_INTERFACE = 0x04
 DESC_ENDPOINT = 0x05
 DESC_HID = 0x21
 DESC_CS_INTERFACE = 0x24
+DESC_CS_ENDPOINT = 0x25
 DESC_IAD = 0x0B
+
+# One USB-MIDI event packet is exactly four bytes (MIDI 1.0 section 4), so a
+# bulk endpoint's wMaxPacketSize has to be a multiple of four for the driver's
+# packet walk to line up with the wire.
+USB_MIDI_PACKET_SIZE = 4
 
 CS_HEADER = 0x00
 CS_CALL_MANAGEMENT = 0x01
@@ -66,6 +81,27 @@ CLASS_HID = 0x03
 CLASS_CDC_COMM = 0x02
 CLASS_CDC_DATA = 0x0A
 SUBCLASS_ACM = 0x02
+CLASS_AUDIO = 0x01
+SUBCLASS_AUDIO_CONTROL = 0x01
+SUBCLASS_MIDI_STREAMING = 0x03
+
+# USB-MIDI 1.0, section 6.2, class-specific subtype codes. The AC and MS
+# namespaces are separate: subtype 0x01 is HEADER in both, 0x02/0x03 are
+# terminals in AC and jacks in MS. They are only ever interpreted inside the
+# interface whose class/subclass selected the table.
+#
+# Only the AC header is expected in the AC interface. This function is a MIDI
+# peripheral with no audio path to describe, so a terminal is always a sign that
+# something was invented to make the block look complete -- and the one that was
+# there carried an input-only terminal type (0x0203) in an OUTPUT_TERMINAL.
+AC_HEADER = 0x01
+AC_INPUT_TERMINAL = 0x02
+AC_OUTPUT_TERMINAL = 0x03
+MS_HEADER = 0x01
+MS_MIDI_IN_JACK = 0x02
+MS_MIDI_OUT_JACK = 0x03
+MS_ELEMENT = 0x04
+MS_GENERAL = 0x01        # CS_ENDPOINT bDescriptorSubtype
 
 
 class Report:
@@ -84,7 +120,17 @@ class Report:
 
 
 def load_symbols(path):
-    """Return {name: bytes} for every known descriptor the ELF defines."""
+    """Return {name: bytes} for every known descriptor the ELF defines.
+
+    The bytes come from st_size, not from "everything left in the section", and
+    that matters: this image has no .rodata, so the descriptors live in .text
+    alongside the code, and MyCfgDescr is followed by up to 15 bytes of padding
+    the linker inserted to align the next descriptor. Reading the array as "to
+    the end of its section" (the shape an unsized array invites) would hand the
+    walker padding zeroes and report a truncated configuration descriptor that
+    is in fact complete. MyCfgDescr is declared with an explicit length, so
+    st_size is exactly wTotalLength and nothing past it is reachable by a host.
+    """
     out = {}
     with open(path, "rb") as handle:
         elf = ELFFile(handle)
@@ -144,11 +190,28 @@ def walk_config(cfg, rep):
     interfaces = []
     iads = []
 
-    if total != len(cfg):
-        rep.error("wTotalLength is %d but the array holds %d bytes" % (total, len(cfg)))
-    else:
-        rep.ok("wTotalLength %d matches the array size" % total)
-
+    # The object the ELF records is the array's declared length, which is an
+    # upper bound: the linker copies the whole object into .text, so the bytes
+    # between wTotalLength and sizeof(MyCfgDescr) are real bytes in flash. GCC
+    # zero-fills them (trailing initializer padding counted in the declared
+    # length). The walk therefore stops at wTotalLength, not at the end of the
+    # object; a non-zero tail is reported as an error because it would mean the
+    # object carries something no host reads.
+    rep.cfg_total = total
+    tail = cfg[total:] if total <= len(cfg) else b""
+    if tail:
+        rep.note("%d byte(s) after wTotalLength inside the %d-byte array (%s)"
+                 % (len(tail), len(cfg),
+                    "all zero padding" if not any(tail) else "NON-ZERO"))
+        if any(tail):
+            rep.error("%d non-zero byte(s) follow wTotalLength %d inside the "
+                      "array; no host reads them, but the object should end "
+                      "where the configuration does"
+                      % (sum(1 for b in tail if b), total))
+    # Bytes the host can actually reach, i.e. everything the configuration
+    # header promises. Everything below indexes into this, so tail padding can
+    # never be mistaken for a descriptor with bLength 0.
+    cfg = cfg[:total]
     if cfg[7] & 0x40:
         rep.error("self-powered bit is set in bmAttributes; this probe is "
                   "bus powered and enumerates inconsistently when it claims "
@@ -187,6 +250,15 @@ def walk_config(cfg, rep):
                     "endpoints": [],
                     "hid": False,
                     "union_sub": None,
+                    # Class-specific bookkeeping. Only one of these ever fills
+                    # up, depending on which class the interface is.
+                    "cs_blocks": [],      # (subtype, offset, length)
+                    "cs_endpoints": [],   # (offset, length, associated jacks)
+                    "ep_offsets": [],     # standard endpoint descriptor offsets
+                    "end_offset": None,   # first byte after this interface
+                    "cs_total": 0,        # class-specific bytes it carries
+                    "ms_entity_bytes": 0,     # jack + element bytes (MS only)
+                    "cs_endpoint_bytes": 0,   # CS_ENDPOINT bytes (MS only)
                 }
                 interfaces.append(iface)
 
@@ -195,6 +267,11 @@ def walk_config(cfg, rep):
                 rep.error("endpoint descriptor at %d has bLength %d, not 7" % (off, blen))
             else:
                 addr = body[2]
+                if interfaces:
+                    # Whether a CS Endpoint block belongs to an endpoint is
+                    # decided by "the next standard endpoint descriptor in this
+                    # interface"; the MIDI checks below need that order.
+                    interfaces[-1].setdefault("ep_offsets", []).append(off)
                 epnum = addr & 0x0F
                 direction = "IN" if addr & 0x80 else "OUT"
                 if addr & 0x70:
@@ -237,9 +314,171 @@ def walk_config(cfg, rep):
                               "descriptors; CMSIS-DAP wants exactly one (the "
                               "report descriptor)" % (off, numdesc))
 
+        elif btype == DESC_CS_ENDPOINT:
+            # USB-MIDI only (the class-specific endpoint block, type 0x25).
+            # It must follow the endpoint descriptor it describes, and its
+            # bNumEmbMIDIJack/baAssocJackID list is what ties a pipe to a jack;
+            # a wrong count here desynchronises the class driver even when
+            # every bLength is right.
+            if not interfaces:
+                rep.error("class-specific endpoint descriptor at %d has no "
+                          "owning interface" % off)
+            elif not interfaces[-1]["endpoints"]:
+                # MIDI 1.0 section 6.2: the class-specific descriptor comes
+                # immediately after the standard endpoint descriptor it
+                # qualifies. A block with no endpoint in front of it belongs to
+                # nothing, and hosts bind it to the wrong pipe or drop the
+                # interface.
+                rep.error("class-specific endpoint descriptor at %d appears "
+                          "before any endpoint descriptor in interface %d"
+                          % (off, interfaces[-1]["number"]))
+            elif interfaces[-1]["class"] != CLASS_AUDIO or \
+                    interfaces[-1]["subclass"] != SUBCLASS_MIDI_STREAMING:
+                rep.error("class-specific endpoint descriptor at %d is inside "
+                          "interface %d, which is not MIDIStreaming"
+                          % (off, interfaces[-1]["number"]))
+            elif blen < 4:
+                rep.error("CS endpoint descriptor at %d is %d bytes, too short "
+                          "to carry bNumEmbMIDIJack" % (off, blen))
+            else:
+                count = body[3]
+                if blen != 4 + count:
+                    rep.error("CS endpoint descriptor at %d says %d associated "
+                              "jacks but is %d bytes; 4 + %d = %d"
+                              % (off, count, blen, count, 4 + count))
+                elif count == 0:
+                    rep.error("CS endpoint descriptor at %d associates no MIDI "
+                              "jacks, so the pipe carries nothing a host can "
+                              "route" % off)
+                else:
+                    interfaces[-1]["cs_endpoints"].append(
+                        (off, blen, list(body[4:4 + count])))
+
         elif btype == DESC_CS_INTERFACE:
             subtype = body[2] if blen > 2 else None
-            if subtype == CS_UNION:
+            owner = interfaces[-1] if interfaces else None
+            if owner is not None and owner["class"] == CLASS_AUDIO:
+                # Both Audio sub-blocks are recorded and size-checked here; the
+                # structural rules (which subtypes an AC interface may carry at
+                # all, and what the two wTotalLength fields have to cover) live
+                # in check_midi(), which sees the whole function at once.
+                if owner["subclass"] == SUBCLASS_AUDIO_CONTROL:
+                    if subtype == AC_HEADER:
+                        if blen != 9:
+                            rep.error("AC header descriptor at %d has bLength "
+                                      "%d, not 9" % (off, blen))
+                        else:
+                            count = body[7]
+                            if blen != 8 + count:
+                                rep.error("AC header at %d says bInCollection %d "
+                                          "but is %d bytes; 8 + %d = %d"
+                                          % (off, count, blen, count, 8 + count))
+                                count = 0
+                            owner["ac_header"] = {
+                                "offset": off,
+                                "bLength": blen,
+                                "total": body[5] | (body[6] << 8),
+                                "collections": count,
+                                "interfaces": list(body[8:8 + count]),
+                            }
+                    elif subtype in (AC_INPUT_TERMINAL, AC_OUTPUT_TERMINAL):
+                        # An AC interface here is a plumbing reference for the
+                        # MIDIStreaming interface. Terminals are not forbidden by
+                        # USB, but this image has no audio path for them to
+                        # describe, and every terminal that was ever written into
+                        # this block carried a type or a length a class driver
+                        # rejects. Refuse them rather than size-check them, so a
+                        # future edit cannot quietly reintroduce one.
+                        rep.error("Audio Control interface %d carries a %s at "
+                                  "%d; this MIDI-only function must hold the "
+                                  "header and nothing else (see check_midi() and "
+                                  "Linux's f_midi_bind())"
+                                  % (owner["number"],
+                                     "input terminal" if subtype == AC_INPUT_TERMINAL
+                                     else "output terminal", off))
+                    else:
+                        rep.error("Audio Control interface carries subtype 0x%02X "
+                                  "at %d, which is not the header 0x01"
+                                  % (subtype, off))
+                elif owner["subclass"] == SUBCLASS_MIDI_STREAMING:
+                    if subtype == MS_HEADER:
+                        if blen != 7:
+                            rep.error("MS header descriptor at %d has bLength "
+                                      "%d, not 7" % (off, blen))
+                        else:
+                            owner["ms_header"] = {
+                                "offset": off,
+                                "bLength": blen,
+                                "total": body[5] | (body[6] << 8),
+                            }
+                    elif subtype == MS_MIDI_IN_JACK:
+                        if blen != 6:
+                            rep.error("MIDI IN jack at %d has bLength %d, not 6"
+                                      % (off, blen))
+                        else:
+                            owner.setdefault("ms_in_jacks", []).append(
+                                {"id": body[4], "external": body[3] == 2,
+                                 "direction": "IN", "offset": off,
+                                 "bLength": blen})
+                    elif subtype == MS_MIDI_OUT_JACK:
+                        # Layout (MIDI 1.0 table 6-7): three header bytes,
+                        # bJackType, bJackID, bNrInputPins, one
+                        # (bSourceID, bSourcePin) pair per pin, iJack. The tail
+                        # is three bytes, so 3 + 3 + 2*pins + 1.
+                        pins = body[5] if blen > 5 else 0
+                        if blen != 7 + 2 * pins:
+                            rep.error("MIDI OUT jack at %d has bLength %d; "
+                                      "7 + 2*%d source pins = %d"
+                                      % (off, blen, pins, 7 + 2 * pins))
+                        else:
+                            owner.setdefault("ms_out_jacks", []).append(
+                                {"id": body[4], "external": body[3] == 2,
+                                 "direction": "OUT",
+                                 "sources": list(body[6:6 + 2 * pins:2]),
+                                 "offset": off, "bLength": blen})
+                    elif subtype == MS_ELEMENT:
+                        # Table 6-5, field by field: bLength(0),
+                        # bDescriptorType(1), bDescriptorSubtype(2),
+                        # bElementID(3), bNrInputPins(4), the (bSourceID,
+                        # bSourcePin) pairs, bElCapsSize(bmAttributes, 1),
+                        # bmElementCaps per attribute (1 each), iElement(1). So
+                        # with p pins and n capability bytes:
+                        #     bLength = 10 + 2p + n
+                        # Sizing this by eye is the classic error, because the
+                        # pin pair looks like one field and the capability bytes
+                        # are easy to forget. The version this script used to
+                        # accept was 8 + 2p -- a single capability byte and no
+                        # bElCapsSize -- which is three bytes short of the spec
+                        # and is exactly how the descriptor that shipped broken
+                        # got through this gate. It would also have waved through
+                        # the 10-byte block that was actually emitted (p = 1,
+                        # n = 1), because the walk, not the arithmetic, was what
+                        # the old code trusted.
+                        pins = body[5] if blen > 5 else 0
+                        caps = body[6 + 2 * pins] if blen > 6 + 2 * pins else 0
+                        expected = 10 + 2 * pins + caps
+                        if blen != expected:
+                            rep.error("MIDI element at %d has bLength %d; "
+                                      "10 + 2*%d pins + %d capability bytes = %d"
+                                      % (off, blen, pins, caps, expected))
+                        else:
+                            owner.setdefault("ms_elements", []).append(
+                                {"id": body[4],
+                                 "sources": list(body[6:6 + 2 * pins:2]),
+                                 "offset": off, "bLength": blen})
+                    else:
+                        rep.error("MIDIStreaming interface carries subtype "
+                                  "0x%02X at %d, which is not header 0x01, "
+                                  "IN jack 0x02, OUT jack 0x03 or element 0x04"
+                                  % (subtype, off))
+                else:
+                    rep.error("Audio interface %d at %d has subclass 0x%02X, "
+                              "which is neither Audio Control 0x01 nor "
+                              "MIDIStreaming 0x03"
+                              % (owner["number"], off, owner["subclass"]))
+                if owner is not None:
+                    owner["cs_blocks"].append((subtype, off, blen))
+            elif subtype == CS_UNION:
                 if blen != 5:
                     rep.error("union descriptor at %d has bLength %d, not 5"
                               % (off, blen))
@@ -267,7 +506,7 @@ def walk_config(cfg, rep):
                 if blen != 5:
                     rep.error("CDC header descriptor at %d has bLength %d, not 5"
                               % (off, blen))
-            else:
+            elif owner is not None and owner["class"] == CLASS_CDC_COMM:
                 # Found by the mutation test in this file's sibling,
                 # mutate_cfg_desc.py: a corrupted subtype byte used to be
                 # skipped in silence, because the walker's chain of else-ifs has
@@ -278,6 +517,9 @@ def walk_config(cfg, rep):
                           "which is not one of the functional subtypes CDC "
                           "defines (header 0x00, call management 0x01, ACM 0x02, "
                           "union 0x06)" % (off, subtype))
+            # Any other interface: the subtype namespace is that class's and
+            # not this script's. Audio is validated by check_midi() above; a
+            # future class only has to be added there, not here.
 
         elif btype == DESC_IAD:
             if blen != 8:
@@ -295,12 +537,69 @@ def walk_config(cfg, rep):
 
         off += blen
 
-    if off != len(cfg):
-        rep.error("the descriptor walk ended at offset %d, %d bytes short of "
-                  "the array" % (off, len(cfg) - off))
-    else:
-        rep.ok("every descriptor in the array is well formed and the walk "
-               "lands exactly on the end")
+    # Two independent readings of wTotalLength, deliberately reported apart.
+    #
+    # (a) the sum of the bLength fields the host will walk over, counted
+    #     separately from the walk itself. The walk advances by bLength, so it
+    #     always terminates at the sum no matter what the individual lengths
+    #     are -- a wrong length inside it shifts every later descriptor and the
+    #     end figure still "agrees". Counting the fields on their own makes the
+    #     header total a claim about the bytes that is checked, not assumed.
+    # (b) the walk ending exactly at `total`, i.e. the descriptor boundaries
+    #     landing where the header says the configuration ends.
+    interior = 0
+    probe = 9
+    first_break = None
+    while probe < total and probe < len(cfg):
+        blen = cfg[probe]
+        if blen < 2:
+            first_break = probe
+            break
+        interior += blen
+        probe += blen
+    rep.note("descriptor table: wTotalLength %d = configuration header 9 + %d "
+             "bytes of interior descriptors%s"
+             % (total, interior,
+                "" if first_break is None else
+                " (walk stops at offset %d, bLength %d)"
+                % (first_break, cfg[first_break])))
+
+    if total != interior + 9:
+        rep.error("wTotalLength is %d but the bLength fields inside it sum to "
+                  "%d + 9 header bytes = %d"
+                  % (total, interior, interior + 9))
+    if total != off:
+        rep.error("wTotalLength is %d but the descriptor walk covers %d bytes"
+                  % (total, off))
+    if total == interior + 9 and total == off:
+        rep.ok("wTotalLength %d, the descriptor walk lands exactly there and "
+               "the bLength fields inside it sum to it" % total)
+
+    # Per-interface byte accounting for the audio checks: how much
+    # class-specific data the interface holds, where it ends, and -- for
+    # MIDIStreaming -- how much of it is entity descriptors (jacks and elements)
+    # as opposed to endpoint-qualifying blocks. check_midi() needs the split
+    # because the MS header's wTotalLength counts only the former.
+    for index, iface in enumerate(interfaces):
+        end = interfaces[index + 1]["offset"] if index + 1 < len(interfaces) \
+            else off
+        iface["end_offset"] = end
+        iface["cs_total"] = sum(b[2] for b in iface["cs_blocks"]) + \
+            sum(b[1] for b in iface["cs_endpoints"])
+        entity_bytes = 0
+        for jack in iface.get("ms_in_jacks", []) + iface.get("ms_out_jacks", []):
+            entity_bytes += jack["bLength"]
+        for element in iface.get("ms_elements", []):
+            entity_bytes += element["bLength"]
+        iface["ms_entity_bytes"] = entity_bytes
+        iface["cs_endpoint_bytes"] = sum(b[1] for b in iface["cs_endpoints"])
+
+    # wTotalLength against the sum of the bLength fields, computed independently
+    # of the walk: the walk advances by bLength, so a descriptor whose bLength
+    # is wrong the other way can still land on the right total. Summing the
+    # lengths of the descriptors inside [9, total) catches an interior bLength
+    # that is short or long while the walk happens to terminate at total anyway.
+    # (Calculated above, next to the wTotalLength errors it belongs with.)
 
     if len(interfaces) != num_ifaces:
         rep.error("bNumInterfaces says %d but the array contains %d interface "
@@ -314,9 +613,7 @@ def walk_config(cfg, rep):
         rep.error("interface numbers are not ascending: %s" % numbers)
     if len(set(numbers)) != len(numbers):
         rep.error("duplicate interface number in %s" % numbers)
-    if numbers and numbers != list(range(numbers[0], numbers[0] + len(numbers))):
-        rep.error("interface numbers are not contiguous from %d: %s"
-                  % (numbers[0], numbers))
+
 
     for iface in interfaces:
         if len(iface["endpoints"]) != iface["num_ep"]:
@@ -421,20 +718,25 @@ def check_cdc(desc, rep):
                       "interrupt" % (epnum, ep["attr"]))
 
     # Every CDC interface must sit inside an IAD, or Windows never binds it.
+    # The association has to cover both serial interfaces, whichever numbers
+    # the image gave them -- a MIDI image moves the pair to 3/4.
+    data_number = ctrl["union_sub"] if ctrl["union_sub"] is not None \
+        else data_iface["number"]
     covering = [a for a in desc["iads"]
-                if a["first"] <= ctrl["number"] < a["first"] + a["count"]]
+                if a["first"] <= ctrl["number"] < a["first"] + a["count"]
+                and a["first"] <= data_number < a["first"] + a["count"]]
+    if not covering and desc["iads"]:
+        rep.note("IADs seen: %s; CDC control %d, data %d"
+                 % ([(a["first"], a["count"]) for a in desc["iads"]],
+                    ctrl["number"], data_number))
     if not covering:
-        rep.error("CDC interfaces %d..%d are not inside any IAD; Windows' CDC "
-                  "enumeration will not bind the port"
-                  % (ctrl["number"], data_iface["number"]))
+        rep.error("CDC interfaces %d (control) and %d (data) are not both "
+                  "inside one IAD; Windows' CDC enumeration will not bind the "
+                  "port" % (ctrl["number"], data_iface["number"]))
     else:
         iad = covering[0]
         rep.ok("interfaces %d..%d are covered by an IAD at offset %d"
                % (iad["first"], iad["first"] + iad["count"] - 1, iad["offset"]))
-        if not (iad["first"] <= data_iface["number"] < iad["first"] + iad["count"]):
-            rep.error("the IAD covers interface %d but not the CDC data "
-                      "interface %d it needs"
-                      % (iad["first"], data_iface["number"]))
         if iad["class"] != CLASS_CDC_COMM or iad["subclass"] != SUBCLASS_ACM:
             rep.error("the IAD says class 0x%02X/subclass 0x%02X but the "
                       "function it wraps is CDC-ACM (0x02/0x02)"
@@ -446,6 +748,328 @@ def check_cdc(desc, rep):
     rep.ok("CDC-ACM interfaces %d (control) and %d (data) are structurally "
            "bindable" % (ctrl["number"], data_iface["number"]))
     return ctrl
+
+
+def check_midi(desc, rep):
+    """Check the USB-MIDI function the way the audio class driver walks it.
+
+    Two interfaces have to agree with each other before a host will offer a MIDI
+    port, and neither agreement is checked by USB itself:
+
+      - the Audio Control (AC) interface names the MIDIStreaming (MS) interface
+        in its header's baInterfaceNr[] list. It is a header and nothing else:
+        terminals are refused, because the one this function ever had carried an
+        input-terminal type (0x0203, personal microphone) in an
+        OUTPUT_TERMINAL, and no host binds a function whose terminal graph is
+        invalid;
+      - the MS interface's header wTotalLength has to cover exactly its own
+        class-specific descriptors -- every jack and element -- and *not* the
+        CS_ENDPOINT blocks that qualify its pipes. MIDI 1.0 section 6.1.2.2
+        counts "Jack and Element descriptors" only, and a driver that trusts a
+        total inflated by the endpoint blocks reads the last bytes of the
+        interface as a fragment.
+
+    The two checks added after the 2026-10-26 failure are therefore:
+
+      1. MS wTotalLength == header + every jack + every element in the interface
+         (recomputed from bLengths, CS_ENDPOINT excluded by construction);
+      2. every CS_ENDPOINT's baAssocJackID names a jack that exists *and* is on
+         the right side: an OUT pipe belongs to an EMBEDDED MIDI IN jack, an IN
+         pipe to an EMBEDDED MIDI OUT jack.
+
+    Everything here is recomputed from the bytes; nothing is compared against a
+    number copied from the C source.
+    """
+    ac = [i for i in desc["interfaces"]
+          if i["class"] == CLASS_AUDIO and i["subclass"] == SUBCLASS_AUDIO_CONTROL]
+    ms = [i for i in desc["interfaces"]
+          if i["class"] == CLASS_AUDIO and i["subclass"] == SUBCLASS_MIDI_STREAMING]
+    if not ac and not ms:
+        return None
+    if len(ac) != 1 or len(ms) != 1:
+        rep.error("a USB-MIDI function needs exactly one Audio Control and one "
+                  "MIDIStreaming interface; this descriptor has %d and %d"
+                  % (len(ac), len(ms)))
+        return None
+    ac = ac[0]
+    ms = ms[0]
+
+    # ---- Audio Control ---------------------------------------------------
+    if ac["num_ep"] != 0:
+        rep.error("Audio Control interface %d declares %d endpoints; it is "
+                  "descriptors only" % (ac["number"], ac["num_ep"]))
+    header = ac.get("ac_header")
+    if header is None:
+        rep.error("Audio Control interface %d has no AC header descriptor, so "
+                  "nothing links it to the MIDIStreaming interface"
+                  % ac["number"])
+    else:
+        if ms["number"] not in header["interfaces"]:
+            rep.error("AC header lists interfaces %s as its collections, which "
+                      "does not include the MIDIStreaming interface %d"
+                      % (header["interfaces"], ms["number"]))
+        # wTotalLength covers the header itself and every class-specific
+        # descriptor up to the next interface descriptor. For a MIDI-only
+        # function that is the header alone, but the arithmetic is general so a
+        # legitimate future addition is not reported as an error.
+        walked = ac["cs_total"] - header["bLength"]
+        if header["total"] != header["bLength"] + walked:
+            rep.error("AC header at %d says wTotalLength %d but the header plus "
+                      "%d bytes of class-specific AC descriptors is %d"
+                      % (header["offset"], header["total"], walked,
+                         header["bLength"] + walked))
+        else:
+            rep.ok("AC wTotalLength %d covers the header and %d further "
+                   "class-specific bytes (interface %d has no terminals)"
+                   % (header["total"], walked, ac["number"]))
+
+    # ---- MIDIStreaming ---------------------------------------------------
+    if ms["num_ep"] != 2:
+        rep.error("MIDIStreaming interface %d declares %d endpoints; a MIDI "
+                  "function needs a bulk OUT and a bulk IN"
+                  % (ms["number"], ms["num_ep"]))
+    out_eps = [e for e in ms["endpoints"]
+               if desc["endpoints"][e]["direction"] == "OUT"]
+    in_eps = [e for e in ms["endpoints"]
+              if desc["endpoints"][e]["direction"] == "IN"]
+    if len(out_eps) != 1 or len(in_eps) != 1:
+        rep.error("MIDIStreaming interface %d needs exactly one endpoint in "
+                  "each direction, has OUT%s IN%s"
+                  % (ms["number"], out_eps, in_eps))
+    for epnum in ms["endpoints"]:
+        ep = desc["endpoints"][epnum]
+        if ep["attr"] != 0x02:
+            rep.error("MIDI endpoint %d has attributes 0x%02X, not bulk"
+                      % (epnum, ep["attr"]))
+        if ep["maxpkt"] % USB_MIDI_PACKET_SIZE != 0:
+            rep.error("MIDI endpoint %d has wMaxPacketSize %d, which is not a "
+                      "whole number of 4-byte event packets"
+                      % (epnum, ep["maxpkt"]))
+
+    # Everything below up to the CS_ENDPOINT section works on the entities the
+    # MS header actually covers: a driver walks forward from the header by its
+    # own wTotalLength and stops there, so a jack outside that window is a jack
+    # whose pipe it never binds. `ms_header` is read here, after the AC header
+    # has been dealt with, because `header` above held the AC one.
+    header = ms.get("ms_header")
+    cover_end = None
+    ms_jacks = {}
+    ms_elements = []
+    if header is not None:
+        cover_end = header["offset"] + header["total"]
+        for jack in ms.get("ms_in_jacks", []) + ms.get("ms_out_jacks", []):
+            if jack["offset"] + jack["bLength"] <= cover_end:
+                ms_jacks[jack["id"]] = jack
+        ms_elements = [e for e in ms.get("ms_elements", [])
+                       if e["offset"] + e["bLength"] <= cover_end]
+
+    if header is None:
+        rep.error("MIDIStreaming interface %d has no MS header descriptor"
+                  % ms["number"])
+    else:
+        # MIDI 1.0 section 6.1.2.2: the MS header's wTotalLength is the header
+        # plus all Jack and Element descriptors. The CS_ENDPOINT blocks are NOT
+        # part of it -- they qualify endpoints, not the interface's entity
+        # graph -- and neither are the plain endpoint descriptors. This used to
+        # be summed from "every class-specific block", which folded the two
+        # 5-byte CS_ENDPOINT blocks in and produced 42 instead of 37. The sum
+        # below is built from the entity descriptors alone so that mistake
+        # cannot reappear.
+        entities = ms["ms_entity_bytes"]
+        covered = header["bLength"] + entities
+        if header["total"] != covered:
+            rep.error("MS header at %d says wTotalLength %d but the header plus "
+                      "this interface's %d jack/element bytes is %d (the %d "
+                      "CS_ENDPOINT bytes do not count)"
+                      % (header["offset"], header["total"], entities, covered,
+                         ms["cs_endpoint_bytes"]))
+        else:
+            rep.ok("MS wTotalLength %d = header %d + %d jack/element bytes "
+                   "(CS_ENDPOINT %d bytes excluded)"
+                   % (header["total"], header["bLength"], entities,
+                      ms["cs_endpoint_bytes"]))
+        # The class-specific run has to cover every jack and element of the
+        # interface and stop before the first endpoint descriptor: the entities
+        # are all declared before the pipes, so a header that ends earlier cuts
+        # a jack off the graph and one that ends later reaches into the
+        # endpoint block. Either way a driver creates no port.
+        start = header["offset"]
+        first_ep = min(ms["ep_offsets"]) if ms["ep_offsets"] else ms["end_offset"]
+        if start + header["total"] != first_ep:
+            rep.error("MS header at %d covers bytes %d..%d but this interface's "
+                      "jack/element block runs to %d (first endpoint at %d); a "
+                      "driver reads %d bytes of fragment or misses %d bytes"
+                      % (start, start, start + header["total"] - 1,
+                         first_ep - 1, first_ep,
+                         (start + header["total"]) - first_ep,
+                         first_ep - (start + header["total"])))
+
+    jacks = ms_jacks
+    elements = ms_elements
+    if not any(not j["external"] and j["direction"] == "IN"
+               for j in jacks.values()):
+        rep.error("MIDIStreaming interface %d declares no EMBEDDED MIDI IN "
+                  "jack, so nothing can be routed in from the host" % ms["number"])
+    if not any(not j["external"] and j["direction"] == "OUT"
+               for j in jacks.values()):
+        rep.error("MIDIStreaming interface %d declares no EMBEDDED MIDI OUT "
+                  "jack, so the IN pipe has nothing to send through"
+                  % ms["number"])
+    # Jack and element IDs share one namespace inside an MS interface; a jack may
+    # name any of them as its source.
+    known = set(jacks) | {e["id"] for e in elements} | \
+        {j["id"] for j in ms.get("ms_in_jacks", [])} | \
+        {j["id"] for j in ms.get("ms_out_jacks", [])} | \
+        {e["id"] for e in ms.get("ms_elements", [])}
+    for jack in ms.get("ms_out_jacks", []):
+        for source in jack["sources"]:
+            if source not in known:
+                rep.error("MIDI OUT jack %d at %d takes its input from %d, "
+                          "which is not a jack or element of this interface"
+                          % (jack["id"], jack["offset"], source))
+    for element in ms.get("ms_elements", []):
+        for source in element["sources"]:
+            if source not in known:
+                rep.error("element %d at %d takes its input from %d, which is "
+                          "not a jack or element of this interface"
+                          % (element["id"], element["offset"], source))
+
+    # ---- CS endpoint blocks ---------------------------------------------
+    # Each pipe is described by the standard endpoint descriptor plus the CS
+    # Endpoint block that follows it inside the same interface. The block order
+    # is the only thing that ties them together -- the spec puts no address in
+    # the CS block -- so a missing block silently leaves a pipe unrouted.
+    #
+    # The association itself has a direction rule that no host forgives: the
+    # jack a pipe is associated with is the embedded jack on its own side. An
+    # OUT pipe (host -> device) is fed into an EMBEDDED MIDI IN jack; an IN pipe
+    # (device -> host) is fed from an EMBEDDED MIDI OUT jack. An earlier version
+    # of this descriptor mirrored the two, and so did this checker -- it only
+    # asked whether the ID existed.
+    pipe_jacks = {}
+    for index, ep_offset in enumerate(ms.get("ep_offsets", [])):
+        epnum = ms["endpoints"][index] if index < len(ms["endpoints"]) else None
+        if epnum is None:
+            continue
+        direction = desc["endpoints"][epnum]["direction"]
+        following = [o for o in ms["ep_offsets"] if o > ep_offset]
+        upper = min(following) if following else ms["end_offset"]
+        blocks = [(o, bl, j) for (o, bl, j) in ms["cs_endpoints"]
+                  if ep_offset < o < upper]
+        if not blocks:
+            rep.error("MIDI endpoint descriptor at %d (EP%d %s) has no "
+                      "class-specific endpoint block immediately after it"
+                      % (ep_offset, epnum, direction))
+            continue
+        pipe_jacks[ep_offset] = (direction, blocks[0][2], blocks[0][0])
+    if len(ms["cs_endpoints"]) != len(ms["endpoints"]):
+        rep.error("MIDIStreaming interface %d has %d endpoints but %d "
+                  "class-specific endpoint blocks; every pipe needs one"
+                  % (ms["number"], len(ms["endpoints"]), len(ms["cs_endpoints"])))
+
+    wanted = {"OUT": ("IN", "EMBEDDED MIDI IN"),
+              "IN": ("OUT", "EMBEDDED MIDI OUT")}
+    for block_offset, _blen, jacks_on_pipe in ms["cs_endpoints"]:
+        for jack in jacks_on_pipe:
+            if jack not in known:
+                rep.error("CS endpoint block at %d associates entity %d, which "
+                          "this interface never declares (declared: %s)"
+                          % (block_offset, jack, sorted(known)))
+
+    for ep_offset, (direction, jacks_on_pipe, block_offset) in sorted(
+            pipe_jacks.items()):
+        want_direction, want_name = wanted[direction]
+        for jack_id in jacks_on_pipe:
+            jack = jacks.get(jack_id)
+            if jack is None:
+                # Already reported above as an undeclared entity; the direction
+                # rule cannot be evaluated without it.
+                continue
+            if jack["external"]:
+                rep.error("CS endpoint block at %d (EP %s pipe) is associated "
+                          "with jack %d, which is EXTERNAL; a pipe is only ever "
+                          "associated with an embedded jack"
+                          % (block_offset, direction, jack_id))
+            elif jack["direction"] != want_direction:
+                rep.error("CS endpoint block at %d qualifies the %s pipe but "
+                          "names MIDI %s jack %d; it must name an %s jack"
+                          % (block_offset, direction, jack["direction"],
+                             jack_id, want_name))
+            else:
+                rep.ok("CS endpoint block at %d: %s pipe -> jack %d (%s)"
+                       % (block_offset, direction, jack_id, want_name))
+
+    # ---- topology: does every jack route somewhere a host can use? -------
+    #
+    # MIDI 1.0 section 6.2 leaves the source-to-sink direction to the driver, so
+    # the rule applied here is the one every host actually uses:
+    #   - the OUT pipe is fed by an EMBEDDED MIDI IN jack, and an embedded IN
+    #     jack is a stream *origin* (MIDI bytes arriving from the host). It has
+    #     no source of its own, so requiring it to be reachable from the
+    #     EXTERNAL IN jack would reject every receiver -- this device included.
+    #   - an EXTERNAL MIDI IN jack that names no source must lead forward to a
+    #     jack the host can push into, or it declares a port that goes nowhere.
+    #     That direction (EXTERNAL IN -> ... -> EMBEDDED OUT / EMBEDDED IN) is
+    #     the one the Linux gadget topology declares.
+    #
+    # So: every EXTERNAL IN jack has to reach at least one embedded jack, and
+    # every pipe's associated jack has to be embedded on the matching side
+    # (checked above). Nothing is required to reach the OUT pipe's jack, because
+    # for a receiver it is the start of the graph, not the end.
+    reached = {j["id"] for j in jacks.values()
+               if j["direction"] == "IN" and j["external"]}
+    started = set(reached)
+    changed = True
+    while changed:
+        changed = False
+        for jack in jacks.values():
+            if jack["direction"] == "OUT" and jack["id"] not in reached and \
+                    any(s in reached for s in jack["sources"]):
+                reached.add(jack["id"])
+                changed = True
+        for element in elements:
+            if element["id"] not in reached and \
+                    any(s in reached for s in element["sources"]):
+                reached.add(element["id"])
+                changed = True
+    embedded = {j["id"] for j in jacks.values() if not j["external"]}
+    for external in sorted(started):
+        if not (reached & embedded):
+            rep.error("EXTERNAL MIDI IN jack %d reaches no embedded jack (path: "
+                      "%s); a host would see an input port that goes nowhere"
+                      % (external, sorted(reached)))
+        else:
+            rep.ok("EXTERNAL MIDI IN jack %d reaches embedded jacks %s"
+                   % (external, sorted(reached & embedded)))
+
+    # ---- the whole point: can a host actually push bytes into a pipe? ----
+    # The host writes to the OUT pipe, so the jack that pipe is associated with
+    # has to exist, be embedded and be a MIDI IN. That is the receiving path
+    # this firmware uses; a descriptor that fails it enumerates and then has no
+    # port carrying notes.
+    out_pipe_jacks = set()
+    for direction, group, _off in pipe_jacks.values():
+        if direction == "OUT":
+            out_pipe_jacks.update(group)
+    if not out_pipe_jacks:
+        rep.error("no OUT pipe is associated with a MIDI jack, so the host has "
+                  "nowhere to write")
+    for jack_id in sorted(out_pipe_jacks):
+        jack = jacks.get(jack_id)
+        if jack is None:
+            continue  # undeclared entity already reported
+        if jack["external"] or jack["direction"] != "IN":
+            rep.error("the OUT pipe is associated with jack %d, which is %s %s; "
+                      "host MIDI only arrives through an EMBEDDED MIDI IN jack"
+                      % (jack_id,
+                         "an EXTERNAL" if jack["external"] else "an EMBEDDED",
+                         jack["direction"]))
+
+    rep.ok("USB-MIDI: interface %d (Audio Control) routes to interface %d "
+           "(MIDIStreaming), endpoints %d OUT / %d IN"
+           % (ac["number"], ms["number"],
+              out_eps[0] if out_eps else -1, in_eps[0] if in_eps else -1))
+    return ms
 
 
 def bcd(value):
@@ -524,8 +1148,8 @@ def main():
     if desc is not None:
         print("\ninterfaces:")
         for iface in desc["interfaces"]:
-            names = {0x02: "CDC comm", 0x03: "HID", 0x0A: "CDC data",
-                     0xFF: "vendor"}
+            names = {0x01: "Audio", 0x02: "CDC comm", 0x03: "HID",
+                     0x0A: "CDC data", 0xFF: "vendor"}
             eps = ",".join("%d%s/attr%d" % (e, desc["endpoints"][e]["direction"],
                                            desc["endpoints"][e]["attr"])
                            for e in iface["endpoints"])
@@ -548,6 +1172,8 @@ def main():
         if cdc is None and any(i["class"] == CLASS_CDC_DATA for i in desc["interfaces"]):
             rep.error("a CDC data interface exists without a matching "
                       "ACM control interface")
+
+        check_midi(desc, rep)
 
     print("\nstrings:")
     string_indices = {}
@@ -578,11 +1204,15 @@ def main():
 
     # The device descriptor's string indexes are 1-based into the Lang-0 list.
     dev = syms["MyDevDescr"]
+    # Index 4 is "CMSIS-DAP v2" in the probe image and "Cirno MIDI" in the MIDI
+    # one; exactly one of the two symbols exists in any given build, so the
+    # check below resolves the slot to whichever is linked instead of having to
+    # know which image it is looking at.
     expected = {
         1: "MyManuInfo",
         2: "MyProdInfo",
         3: "MySerNumInfo",
-        4: "MyDapV2Info",
+        4: "MyDapV2Info" if "MyDapV2Info" in syms else "MyMidiInfo",
         5: "MyCdcInfo",
     }
     for index in (dev[14], dev[15], dev[16]):

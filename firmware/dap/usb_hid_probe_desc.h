@@ -74,6 +74,16 @@
 #define DEF_STRING_DESC_CDC          0x05
 #define DEF_USBD_CDC_DESC_LEN        ((uint16_t)MyCdcInfo[0])
 #endif
+#ifdef REIMU_MIDI_MODE
+/* String descriptor 4's slot, reused. In a MIDI image nothing points at
+ * "CMSIS-DAP v2" (that interface does not exist there), and index 4 is the one
+ * free number in the list -- so the MIDI Streaming interface is named with it
+ * instead of inventing a sixth entry. The array is still a different symbol
+ * (MyMidiInfo), which is what keeps string 4 meaning two different things in
+ * two different images without them ever being built together. */
+#define DEF_STRING_DESC_MIDI         0x04
+#define DEF_USBD_MIDI_DESC_LEN       ((uint16_t)MyMidiInfo[0])
+#endif
 
 /******************************************************************************/
 /* external variables */
@@ -89,5 +99,8 @@ extern const uint8_t MyDapV2Info[];
 #endif
 #ifdef REIMU_CDC_VCP
 extern const uint8_t MyCdcInfo[];
+#endif
+#ifdef REIMU_MIDI_MODE
+extern const uint8_t MyMidiInfo[];
 #endif
 #endif /* USER_USB_DESC_H_ */

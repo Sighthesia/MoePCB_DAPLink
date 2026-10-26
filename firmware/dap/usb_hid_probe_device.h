@@ -99,7 +99,12 @@ extern __attribute__ ((aligned(4))) uint8_t USBFS_EP2_Buf[];
 
 /* CMSIS-DAP v2 bulk pair, one 64-byte buffer each. Defined only by
  * usb_hid_probe_device.c in a REIMU_DAP_V2 build -- the same images that also
- * link usb_dap_v2.c, which is the only user. */
+ * link usb_dap_v2.c, which is the only user.
+ *
+ * A REIMU_MIDI_MODE image defines the same two arrays for the same endpoints
+ * (EP3 OUT / EP4 IN) but hands them to usb_midi.c. The symbols are shared
+ * because the hardware objects are: EP3 and EP4 are one pair of endpoints
+ * either way, and the two modes never exist in one image. */
 extern __attribute__ ((aligned(4))) uint8_t USBFS_EP3_Buf[];
 extern __attribute__ ((aligned(4))) uint8_t USBFS_EP4_Buf[];
 
@@ -138,6 +143,14 @@ extern void     USB_HID_Probe_OnBusReset(void);
 /* CMSIS-DAP v2 (bulk) hooks, declared in usb_dap_v2.h and weak here. */
 extern void     USB_DAP_V2_OnEp3Out(const uint8_t *buf, uint16_t len);
 extern void     USB_DAP_V2_OnBusReset(void);
+
+/* USB-MIDI hooks, declared in usb_midi.h and weak in the driver. In a
+ * REIMU_MIDI_MODE build the EP3 interrupt hands packets to
+ * USB_MIDI_OnEp3Out() in place of USB_DAP_V2_OnEp3Out(), and the reset branch
+ * calls USB_MIDI_OnBusReset(). EP4 is armed but never staged to transmit,
+ * because this personality only listens. */
+extern void     USB_MIDI_OnEp3Out(const uint8_t *buf, uint16_t len);
+extern void     USB_MIDI_OnBusReset(void);
 
 /* CDC-ACM hooks, all weak no-ops here and defined by usb_cdc_acm.c in the
  * REIMU_CDC_VCP images. USB_CDC_OnSetupClass serves the SETUP stage (fills the

@@ -16,6 +16,9 @@
 #ifdef REIMU_DAP_V2
 #include "usb_dap_v2.h"
 #endif
+#ifdef REIMU_MIDI_MODE
+#include "usb_midi.h"
+#endif
 #ifdef REIMU_CDC_VCP
 #include "usb_cdc_acm.h"
 #include "uart_bridge.h"
@@ -109,6 +112,12 @@ int main(void)
      * side. Non-BLE images keep their original order unchanged (this block is
      * the only place the order differs, and they do not compile it). */
     USBFS_RCC_Init();
+#ifdef REIMU_MIDI_MODE
+    /* Before the device is enabled: Init() only touches the interpretation
+     * ring, and doing it first means the first note of the first session
+     * cannot land in a ring that was never rewound. */
+    USB_MIDI_Init();
+#endif
     USBFS_Device_Init(ENABLE);
 
 #ifdef MOEPCB_BLE_RUNTIME
@@ -313,13 +322,23 @@ int main(void)
         {
 #if !defined(REIMU_RT_SETUP_ONLY)
             DAP_Native_Runtime_Service();
-#if defined(REIMU_DAP_V2)
+#if defined(REIMU_DAP_V2) && !defined(REIMU_MIDI_MODE)
             /* The v2 bulk interface shares the same DAP_ExecuteCommand()
              * core, so it gets its own service call right behind the HID one.
              * It gates itself on nothing: EP3/EP4 only carry traffic after
              * the host has configured the device, which is exactly the
              * dap_started condition this whole block is inside. */
             USB_DAP_V2_Service();
+#endif
+#if defined(REIMU_MIDI_MODE)
+            /* EP3/EP4 carry USB-MIDI here instead of CMSIS-DAP v2, so this
+             * takes the slot the call above would have had. Same gating
+             * argument: EP3 only carries packets after SET_CONFIGURATION,
+             * and the MIDI service only consumes a ring the interrupt fills.
+             * Before LED_Animation_Service() on the next pass is early enough
+             * -- a note is a one-shot flash, not something that has to land
+             * inside the frame it arrived in. */
+            USB_MIDI_Service();
 #endif
 #ifdef REIMU_CDC_VCP
             /* The virtual serial port is a third consumer of this loop. It

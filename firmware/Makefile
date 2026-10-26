@@ -490,6 +490,15 @@ USB_DAP_NATIVE_RUNTIME_HEADERS := $(DAP_DIR)/led_animation.h \
 # usb-dap-isolation, the self-tests) do not build usb_dap_v2.c and must not
 # define it: without the second interface in the descriptor they would claim
 # endpoints they never configure.
+#
+# REIMU_MIDI_MODE is the third personality: the same EP3/EP4 pair presented as a
+# USB-MIDI function instead of CMSIS-DAP v2 (usb_midi.h). It is layered ON TOP
+# of REIMU_DAP_V2 rather than replacing it, because REIMU_DAP_V2 is what wires
+# the endpoint pair in the driver; the MIDI flag is what removes the v2
+# interface from the descriptor, drops usb_dap_v2.c from the source list and
+# swaps in the Note On path. Only the usb-dap-native-runtime-midi rule may set
+# it. Never pass it to an image that also links usb_dap_v2.c: two definitions of
+# USB_DAP_V2_OnEp3Out would collide and the descriptor would describe neither.
 RUNTIME_DEFS := -DREIMU_DAP_V2
 
 $(USB_DAP_NATIVE_RUNTIME_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
@@ -681,6 +690,83 @@ USB_DAP_NATIVE_RUNTIME_VCP_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_vcp
 
 .PHONY: usb-dap-native-runtime-vcp
 usb-dap-native-runtime-vcp: $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).hex $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).bin
+
+# USB-MIDI image. The VCP image with EP3/EP4 repurposed: CMSIS-DAP v1 (HID) and
+# the virtual serial port stay exactly as they are, the CMSIS-DAP v2 vendor
+# interface is replaced by a USB-MIDI function (Audio Control + MIDIStreaming),
+# and an incoming Note On lights one LED. BLE, lights and touch are unchanged.
+#
+#   make usb-dap-native-runtime-midi
+#   wchisp flash build/cirno_usb_dap_native_runtime_midi.bin
+#
+# This is still an experiment (step 3 of docs/superpowers/plans/
+# 2026-10-26-panel-key-actions.md): the personality is chosen at build time, the
+# panel key does not switch to it yet, and build.sh deliberately does not ship
+# it. With no v2 interface, OpenOCD cannot talk to this image at all (its
+# cmsis-dap driver needs the vendor bulk interface) and pyOCD falls back to the
+# HID v1 transport.
+USB_DAP_NATIVE_RUNTIME_MIDI_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_midi
+USB_DAP_NATIVE_RUNTIME_MIDI_SOURCES := $(DAP_DIR)/usb_midi.c
+
+.PHONY: usb-dap-native-runtime-midi
+usb-dap-native-runtime-midi: $(USB_DAP_NATIVE_RUNTIME_MIDI_TARGET).hex $(USB_DAP_NATIVE_RUNTIME_MIDI_TARGET).bin
+
+$(USB_DAP_NATIVE_RUNTIME_MIDI_TARGET).elf: $(filter-out $(DAP_DIR)/dap_util.c $(DAP_DIR)/usb_dap_v2.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
+                                           $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_BLE_PANEL_SOURCES) \
+                                           $(USB_DAP_NATIVE_RUNTIME_MIDI_SOURCES) \
+                                           $(BLE_ADAPTER_SOURCES) $(DAP_DIR)/moepcb_ble_irq.c \
+                                           $(DAP_DIR)/moepcb_fault_report.c \
+                                           $(SRC)/Peripheral/src/ch32v20x_flash.c \
+                                           $(SRC)/Peripheral/src/ch32v20x_rtc.c \
+                                           $(SRC)/Peripheral/src/ch32v20x_pwr.c \
+                                           $(SRC)/Peripheral/src/ch32v20x_bkp.c \
+                                           $(SRC)/Peripheral/src/ch32v20x_iwdg.c \
+                                           $(DEBUG)/debug.c $(STARTUP) \
+                                           $(USB_DAP_NATIVE_RUNTIME_HEADERS) \
+                                           $(DAP_DIR)/usb_midi.h \
+                                           $(DAP_DIR)/uart_dma.h \
+                                           $(DAP_DIR)/moepcb_fault_report.h \
+                                           $(BLE_SCHEDULER_SOURCE) $(BLE_LINKER_SCRIPT) Makefile | \
+                                           $(BUILD) check-ble-sdk
+	$(CC) $(CPPFLAGS) $(BLE_SDK_CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) \
+		-DREIMU_CDC_VCP -DREIMU_MIDI_MODE -DMOEPCB_BLE_RUNTIME -DMOEPCB_BLE_ROLE=MOEPCB_BLE_ROLE_PERIPHERAL \
+		-DMOEPCB_BLE_EXTERNAL_PA $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) \
+		$(filter-out $(DAP_DIR)/dap_util.c $(DAP_DIR)/usb_dap_v2.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
+		$(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_BLE_PANEL_SOURCES) \
+		$(USB_DAP_NATIVE_RUNTIME_MIDI_SOURCES) $(BLE_ADAPTER_SOURCES) \
+		$(DAP_DIR)/moepcb_ble_irq.c \
+		$(DAP_DIR)/moepcb_fault_report.c \
+		$(SRC)/Peripheral/src/ch32v20x_flash.c \
+		$(SRC)/Peripheral/src/ch32v20x_rtc.c \
+		$(SRC)/Peripheral/src/ch32v20x_pwr.c \
+		$(SRC)/Peripheral/src/ch32v20x_bkp.c \
+		$(SRC)/Peripheral/src/ch32v20x_iwdg.c $(DEBUG)/debug.c \
+		$(BLE_SCHEDULER_SOURCE) $(STARTUP) -nostdlib \
+		-T$(BLE_LINKER_SCRIPT) $(BLE_SDK_LDFLAGS) \
+		-Wl,--gc-sections,-Map=$(USB_DAP_NATIVE_RUNTIME_MIDI_TARGET).map -o $@
+	@if $(CROSS_COMPILE)nm $@ | grep -qE '^[0-9a-fA-F]+ [TtWw] USB_DAP_V2_(Service|OnEp3Out)$$'; then \
+		echo "FAIL: the MIDI image linked the CMSIS-DAP v2 transport" >&2; \
+		exit 1; \
+	elif $(CROSS_COMPILE)nm $@ | grep -qE '^[0-9a-fA-F]+ [TtWw] USB_MIDI_OnEp3Out$$'; then \
+		echo "PASS: USB+MIDI+VCP+BLE image carries USB-MIDI and no CMSIS-DAP v2 transport"; \
+	else \
+		echo "FAIL: the MIDI image has no USB_MIDI_OnEp3Out; it is not a MIDI image" >&2; \
+		exit 1; \
+	fi
+	@if $(CROSS_COMPILE)nm -n $@ | awk '$$3 == "BB_IRQHandler" && $$2 ~ /^[Tt]$$/ { found = 1 } END { exit found ? 0 : 1 }'; then \
+		echo "PASS: USB+MIDI+VCP+BLE runtime BB_IRQHandler is a strong definition"; \
+	else \
+		echo "FAIL: USB+MIDI+VCP+BLE runtime BB_IRQHandler is missing or weak" >&2; \
+		exit 1; \
+	fi
+	$(IRQ_MRET_CHECK) $@
+	$(SIZE) $@
+
+$(USB_DAP_NATIVE_RUNTIME_MIDI_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_MIDI_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(USB_DAP_NATIVE_RUNTIME_MIDI_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_MIDI_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
 
 $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf: $(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_BLE_PANEL_SOURCES) $(BLE_ADAPTER_SOURCES) $(DAP_DIR)/moepcb_ble_irq.c \
                                            $(DAP_DIR)/moepcb_fault_report.c \
@@ -1408,4 +1494,12 @@ check: check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DTOUCH_SELFTEST_PER_PAD $(TOUCH_TUNING_DEFS) -fsyntax-only $(TOUCH_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -DTOUCH_SELFTEST_FROZEN_BASELINE -fsyntax-only $(TOUCH_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DREIMU_CDC_VCP $(TOUCH_TUNING_DEFS) -fsyntax-only $(TOUCH_TELEMETRY_SOURCES)
+# The MIDI personality reuses every shared file the v2 image does, so it has to
+# be syntax-checked with its own two flags: the descriptor has a third branch
+# inside MyCfgDescr[] and usb_cdc_acm.h renumbers the serial pair under it. A
+# check that only ever sees the v2 branch proves nothing about this one.
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DREIMU_CDC_VCP -DREIMU_MIDI_MODE -fsyntax-only \
+		$(filter-out $(DAP_DIR)/usb_dap_v2.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
+		$(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_MIDI_SOURCES) \
+		$(USB_DAP_NATIVE_RUNTIME_VCP_BLE_PANEL_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -nostartfiles -fsyntax-only $(DAP_DIR)/h1_pinmap_main.c

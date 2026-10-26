@@ -115,4 +115,19 @@ uint8_t LED_Animation_Locked(void);
  */
 void LED_Animation_Acknowledge(void);
 
+/* A USB-MIDI Note On: light one LED on the chain immediately and let the
+ * selected pattern fade it out. The LED is drawn at random and the hue rotates
+ * with the note number, so pressing the same key twice does not land on the
+ * same LED in the same colour twice. This is the reference's rainbow(phase,
+ * "D") "forced twinkle" (docs/ref/MoePCB, KNMK-0002A_Cirduino_MIDI_Twinkle),
+ * driven by a USB-MIDI Note On instead of a touch.
+ *
+ * It is not a second effect layer: it writes the same flash[] state the icy,
+ * rainbow and ripple patterns already draw from, with a twinklestar-specific
+ * path because that pattern owns those fields differently. Nothing is cleared,
+ * so a stream of notes adds hits rather than replacing them, and the backlight
+ * is untouched -- a MIDI chord must not look like the confirmation blink.
+ * Non-MIDI images simply never call it. */
+void LED_Animation_NoteOn(uint8_t note);
+
 #endif
