@@ -461,6 +461,14 @@ USB_DAP_NATIVE_RUNTIME_VCP_SOURCES := $(DAP_DIR)/usb_cdc_acm.c \
                                       $(SRC)/Peripheral/src/ch32v20x_usart.c \
                                       $(SRC)/Peripheral/src/ch32v20x_dma.c
 
+# The panel key's radio tier. Compiled ONLY here: it is the strong definition of
+# Panel_Key_OnBleToggle() and calls into the WCH runtime, so an image without
+# the BLE stack (lights_touch*, touch-telemetry) must not see it -- without the
+# radio those images compile the weak, silent placeholder in panel_key.c
+# instead. Kept in its own variable so the VCP rule is the only place that
+# decides whether the board's radio switch exists.
+USB_DAP_NATIVE_RUNTIME_VCP_BLE_PANEL_SOURCES := $(DAP_DIR)/panel_key_ble.c
+
 USB_DAP_NATIVE_RUNTIME_HEADERS := $(DAP_DIR)/led_animation.h \
                                   $(DAP_DIR)/touch_input.h \
                                   $(DAP_DIR)/key_input.h \
@@ -674,7 +682,7 @@ USB_DAP_NATIVE_RUNTIME_VCP_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_vcp
 .PHONY: usb-dap-native-runtime-vcp
 usb-dap-native-runtime-vcp: $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).hex $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).bin
 
-$(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf: $(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(BLE_ADAPTER_SOURCES) $(DAP_DIR)/moepcb_ble_irq.c \
+$(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf: $(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_BLE_PANEL_SOURCES) $(BLE_ADAPTER_SOURCES) $(DAP_DIR)/moepcb_ble_irq.c \
                                            $(DAP_DIR)/moepcb_fault_report.c \
                                            $(SRC)/Peripheral/src/ch32v20x_flash.c \
                                            $(SRC)/Peripheral/src/ch32v20x_rtc.c \
@@ -682,7 +690,8 @@ $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf: $(filter-out $(DAP_DIR)/dap_util.c,$(U
                                            $(SRC)/Peripheral/src/ch32v20x_bkp.c \
                                            $(SRC)/Peripheral/src/ch32v20x_iwdg.c \
                                            $(DEBUG)/debug.c $(STARTUP) \
-                                           $(USB_DAP_NATIVE_RUNTIME_HEADERS) $(DAP_DIR)/uart_dma.h \
+                                           $(USB_DAP_NATIVE_RUNTIME_HEADERS) \
+                                           $(DAP_DIR)/uart_dma.h \
                                            $(DAP_DIR)/moepcb_fault_report.h \
                                            $(BLE_SCHEDULER_SOURCE) $(BLE_LINKER_SCRIPT) Makefile | \
                                            $(BUILD) check-ble-sdk
@@ -690,7 +699,7 @@ $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf: $(filter-out $(DAP_DIR)/dap_util.c,$(U
 		-DREIMU_CDC_VCP -DMOEPCB_BLE_RUNTIME -DMOEPCB_BLE_ROLE=MOEPCB_BLE_ROLE_PERIPHERAL \
 		-DMOEPCB_BLE_EXTERNAL_PA $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) \
 		$(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
-		$(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(BLE_ADAPTER_SOURCES) \
+		$(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_BLE_PANEL_SOURCES) $(BLE_ADAPTER_SOURCES) \
 		$(DAP_DIR)/moepcb_ble_irq.c \
 		$(DAP_DIR)/moepcb_fault_report.c \
 		$(SRC)/Peripheral/src/ch32v20x_flash.c \
@@ -1390,6 +1399,7 @@ check: check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -fsyntax-only $(USB_DAP_NATIVE_RUNTIME_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -fsyntax-only $(USB_DAP_NATIVE_RUNTIME_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DREIMU_CDC_VCP -fsyntax-only $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES)
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DREIMU_CDC_VCP -DMOEPCB_BLE_RUNTIME -fsyntax-only $(USB_DAP_NATIVE_RUNTIME_VCP_BLE_PANEL_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(SWD_SELFTEST_CLOCK_DEFS) -fsyntax-only $(SWD_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(SWD_SELFTEST_CLOCK_DEFS) -DSWD_PINS_REIMU -fsyntax-only $(SWD_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(TOUCH_TUNING_DEFS) -fsyntax-only $(LIGHTS_TOUCH_SOURCES)

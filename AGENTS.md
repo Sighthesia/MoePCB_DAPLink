@@ -216,19 +216,21 @@ done
   | 按住时长 | `cirno_usb_dap_native_runtime_vcp` | `cirno_lights_touch` / `_hsi` |
   |---|---|---|
   | < 1.5 s | 切触摸锁定 | 切触摸锁定 |
-  | ≥ 1.5 s | 蓝牙开关（**目前是占位**：背光闪 2 次） | 忽略（静默，连闪都不闪） |
-  | ≥ 3 s | MIDI/DAP 模式（**目前是占位**：背光闪 3 次） | 忽略（静默） |
+  | ≥ 1.5 s | **蓝牙广播开关**（1 闪=开、2 闪=关、4 闪=栈拒绝） | 忽略（静默，连闪都不闪） |
+  | ≥ 3 s | MIDI/DAP 模式（**目前仍是占位**：背光闪 3 次） | 忽略（静默） |
 
   - **判定在松开时做**，不在按下时做：按时长分级就必须知道按了多久，按下即触发会让"想长按"先被当成短按。
     代价是短按锁定在松手后约 50 ms 才响应，手感上察觉不到。
   - 按住期间**每跨过一档背光闪一次**（1.5 s 一次、3 s 再一次）。跨档只闪一次、不是在 3 s 闪两次：
     `LED_Animation_Acknowledge()` 会把 `ack_frames_left` 重置，连调两次只会合并成一次闪，
-    而"你在下一档"这个信息一次闪已经表达完。
+    而"你在下一档"这个信息一次闪已经表达完。**所以一次 1.5 s 长按总共会看到 2 次闪（跨档 + 动作反馈），
+    不是"关=2 闪"里的那 2 次单独出现**，数闪要数松手之后的那一串。
   - `lights_touch` 的两个长档由 Makefile 的 `-DPANEL_KEY_NO_RADIO` 编译掉：那镜像没有蓝牙也没有 USB，
     让它承认一个不存在的开关是骗人的，所以长按什么都不做、也不闪。
-  - 两个占位动作是**弱符号** `Panel_Key_OnBleToggle()` / `Panel_Key_OnMidiToggle()`（与
-    `firmware/cmsis_dap/DAP_vendor.c` 里 `__attribute__((weak))` 的惯例一致）。下一步实现真实蓝牙开关、
-    再下一步实现 MIDI 时，只需在别处给出同名强定义，`panel_key.c` 不用改。
+  - `Panel_Key_OnMidiToggle()` 仍是**弱符号占位**（3 闪）。蓝牙那一档已是真实实现：
+    `firmware/dap/panel_key_ble.c` 里的**强定义**，只编进 VCP 镜像。
+    ⚠️ 强/弱靠 `panel_key.h` 的声明决定：那里**不能**给这两个钩子加 `__attribute__((weak))`——
+    定义会继承 weak，链接器于是留下 `panel_key.c` 的占位、丢掉真实实现，而所有构建检查照样全绿（踩过一次）。
   - 时长是 `LED_Animation_Millis()` 毫秒（轮询时基，会被 ADC 阻塞吃 tick），**不是墙上时间**：
     实测按住会比秒表略短，方向是"要多按一点"，对 1.5 s/3 s 无影响，**不能当精确定时器用**。
   - `touch_telemetry` 镜像**故意不接手势分级**，它只保留 `Key_Input_Pressed()` 的短按锁定（只翻 lock 列）。
@@ -302,6 +304,35 @@ done
 - Linux 上 hidraw 写入必须是 **65 字节** `[0x00, 64-byte DAP packet]`，不要直接写 64 字节；首次访问若无权限运行 `sudo firmware/tools/enable_dap_access.sh`。
 - **不要并发运行多个 hidraw 客户端**，响应会互相错位。USB 重插后等 hidraw 节点重建再测。
 - **一次只能接一块探针**的 SWD 线，两块并联会给出假 `0b111` 且不报错。见 [`docs/PROBES.md`](docs/PROBES.md)。
+
+### 蓝牙广播开关（面板键长按 ≥1.5 s）
+
+`MoEPCB_BleWchSetAdvertising(on)` / `MoEPCB_BleWchAdvertisingEnabled()`
+（`firmware/dap/moepcb_ble_wch_runtime.c`，只在 `-DMOEPCB_BLE_RUNTIME` 的 TU 里）驱动面板键那一档。
+
+- **只停广播，不拆 BLE 栈**：`BLE_LibInit()`、TMOS 定时器、基带中断都继续跑，
+  板子变成"扫不到、连不上"，但**电流不归零**。不要把它理解成"彻底关蓝牙"，也不要用功耗判它生没生效。
+  不拆栈是刻意的：重新进一次启动流程是本固件最脆的一段（`docs/BENCH_LOG.md`），
+  回来还要重建 GATT 库和设备名。
+- **关的时候先断链再关广播**（`GAPRole_TerminateLink()` → `GAPROLE_ADVERT_ENABLED = 0`）：
+  只关广播不动连接的话，界面说"关了"而链路还挂着，看起来就是开关没用。
+- **用户意图记在 `adv_user_enabled` 里，且断连后重开广播受它门控**。WCH V1.4 例程在
+  `GAP_LINK_TERMINATED_EVENT` 里无条件重开广播（栈自己不会重开），这段**保留**——
+  但只在用户没关过时才执行。删掉它：从没碰过开关的人第一次断连就永远消失；
+  不门控它：用户关掉广播后丢一次连接，广播自己回来了，开关等于没用。
+  不随复位保持：重新上电=广播开。
+- 失败不翻转状态：`GAPRole_SetParameter()` 被拒时返回 -1，意图与栈都不动，遥测记 `0x16`。
+- **遥测**：用户关掉后 `0x12` 的 stage 是 **`0x15 ADV_USER_OFF`**（不是 `0x07`），
+  这是唯一一个"用户动作"而非启动步骤的码，回开时回到 `0x14 STARTED`。详见
+  [`firmware/tools/BLE_DIAG.md`](firmware/tools/BLE_DIAG.md)。
+- 反馈只走背光：**1 闪=开、2 闪=关、4 闪=栈拒绝**（`Panel_Key_AnnounceBlink()`，`panel_key.c` 里的排队闪烁）。
+  注意长按本身在跨过 1.5 s 时已经闪了一次，松手后的那一串才是动作反馈。
+- 宿主回归：`python3 -m unittest firmware/tools/test_panel_key_ble.py`
+  —— `stub` 掉 `GAPRole_SetParameter()`/`GAPRole_TerminateLink()`，直接驱动真实的
+  `ble_state_changed()`，守「关掉后断连仍是关」和「没关过则断连后重开」两个方向，
+  以及"断链先于关广播"的调用顺序。
+- **未上机**：空中是否真的安静、重开广播的延迟、`GAPRole_TerminateLink()` 在主循环里被拒的可能性，
+  都还没有实测。
 
 ### 灯效选型
 

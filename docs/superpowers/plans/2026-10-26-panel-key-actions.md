@@ -1,6 +1,6 @@
 # 面板键的三个动作：触摸锁定 / 蓝牙开关 / MIDI 模式
 
-2026-10-26。实现前的设计稿。**状态：已定方案，未实现。**
+2026-10-26。实现前的设计稿。**状态：步 1、步 2 已实现（均未上机），步 3、步 4 待做。**
 
 ## 1. 目标与已定决策
 
@@ -140,7 +140,7 @@ USB-MIDI 事件包是 4 字节固定长度，天然对齐，不需要 running st
 | 步 | 内容 | 可独立验证 | 风险 |
 |---|---|---|---|
 | 1 | 按键手势分级（仅时长 → 动作映射），三个动作先用占位回调 | ✅ 上机看背光闪几次 | 低 |
-| 2 | 蓝牙广播开关 + 断连门控 | ✅ `nRF Connect` 看广播消失 | 中 |
+| 2 | 蓝牙广播开关 + 断连门控（**完成，未上机**） | ✅ `nRF Connect` 看广播消失 | 中 |
 | 3 | MIDI 描述符 + 端点复用 + Note On 驱动灯 | ✅ 主机认出 MIDI 设备 → 弹个音 | 高（描述符/枚举） |
 | 4 | 运行时切换 + 重新枚举 | ✅ 来回切 10 次不挂 | 最高 |
 
@@ -160,6 +160,27 @@ USB-MIDI 事件包是 4 字节固定长度，天然对齐，不需要 running st
 - 宿主测试 `firmware/tools/test_panel_key.py` 覆盖三档边界、`PANEL_KEY_NO_RADIO` 下长按返回
   `NONE`、以及"一次手势只触发一次"（把边沿泄漏一圈 → 190000 次翻转，测试会失败）。
 - **未做的**：上机。背光闪法、1.5 s/3 s 的手感、以及"按住时 ADC 阻塞让时长偏短多少"都还没实测。
+
+### 步 2 状态：2026-10-26 完成（未上机）
+
+- `moepcb_ble_wch_runtime.c`：新增 `MoEPCB_BleWchSetAdvertising()` / `MoEPCB_BleWchAdvertisingEnabled()`
+  与意图字 `g_adv_user_enabled`；`GAP_LINK_TERMINATED_EVENT` 里那段重开广播**保留但受意图门控**
+  （删掉它 = 从没关过广播的人第一次断连就消失；不门控 = 用户关掉后丢一次连接就自己回来）。
+  关广播时先 `GAPRole_TerminateLink()` 再写 `GAPROLE_ADVERT_ENABLED`。
+- 反馈 1 / 2 / 4 闪，走 `panel_key.c` 已有的排队闪烁，对外只暴露 `Panel_Key_AnnounceBlink()`
+  （没有动灯效层）；`panel_key.c` 对蓝牙档的占位 2 闪已删除。
+- 真实动作在 `firmware/dap/panel_key_ble.c`（强定义 `Panel_Key_OnBleToggle()`），只编进 VCP 镜像；
+  `lights_touch*` 不链它，也不链 BLE 任何符号（`build.sh` 后 `nm` 为空）。
+- **踩过一次的坑**：`panel_key.h` 曾把两个钩子声明成 `__attribute__((weak))`，
+  定义继承了 weak，链接器留下 `panel_key.c` 的占位、丢掉真实实现，
+  而 `build.sh` 三道闸门全绿。现在头文件只给普通原型，weak 只落在 `panel_key.c` 自己的定义上。
+- 遥测：新增 stage `0x15 ADV_USER_OFF`（用户关的，不是故障）与 `0x16`（栈拒绝运行时切换），
+  `ble_diag_read.py` 同步认识。
+- 宿主测试 `firmware/tools/test_panel_key_ble.py` 直接驱动真实 `ble_state_changed()`：
+  关掉后断连仍为关、没关过断连会重开、断链先于关广播、被拒时不翻转且闪 4 次。
+  两个方向都做过突变验证（去掉门控 / 整个删掉重开段）确认会失败。
+- **未做的**：上机。广播在 `nRF Connect` 里是否真的消失、重开延迟、`GAPRole_TerminateLink()`
+  在主循环上下文是否会被拒，都还没实测。
 
 ## 7. 不做什么
 

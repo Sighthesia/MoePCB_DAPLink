@@ -24,20 +24,28 @@
  *
  * Placeholder flashes: why they are queued rather than called N times
  * -------------------------------------------------------------------
- * Panel_Key_OnBleToggle()/OnMidiToggle() are the two actions this step does
- * not implement. What they do instead is blink the backlight 2 / 3 times, so a
- * bench run can tell "the gesture was recognised" apart from "the button did
- * nothing" -- and that signal has to survive being replaced, which is why the
- * counting lives here and not in the placeholder bodies.
+ * Panel_Key_OnMidiToggle() is the one action this step still does not
+ * implement. What it does instead is blink the backlight 3 times, so a bench
+ * run can tell "the gesture was recognised" apart from "the button did
+ * nothing". The radio tier's placeholder is gone: step 2 gave
+ * Panel_Key_OnBleToggle() a real definition in panel_key_ble.c, and leaving the
+ * placeholder in place would have flashed twice for one press (placeholder +
+ * real feedback).
  *
- * The counting cannot be "call LED_Animation_Acknowledge() N times in a row":
- * a second call inside a running sequence restarts it, so N calls are one
- * blink. Instead the train is queued and armed one blink at a time, spaced by
- * PANEL_KEY_BLINK_MS (one full sequence plus slack) on the animation clock, so
- * the next blink is never armed while the previous one is still drawing. If the
- * loop stalls long enough to miss several gaps, the train compresses into fewer
- * late blinks instead of catching up with a burst: the blink is a hint, and a
- * loop that stalled is already late getting its frames out.
+ * The counting stays here for both of them. It cannot be "call
+ * LED_Animation_Acknowledge() N times in a row": a second call inside a
+ * running sequence restarts it, so N calls are one blink. Instead the train is
+ * queued and armed one blink at a time, spaced by PANEL_KEY_BLINK_MS (one full
+ * sequence plus slack) on the animation clock, so the next blink is never
+ * armed while the previous one is still drawing. If the loop stalls long
+ * enough to miss several gaps, the train compresses into fewer late blinks
+ * instead of catching up with a burst: the blink is a hint, and a loop that
+ * stalled is already late getting its frames out.
+ *
+ * Panel_Key_AnnounceBlink() is the same queue, for defined-elsewhere actions.
+ * The radio switch uses it to say which state it landed in (1 blink on,
+ * 2 off, 4 refused), which is why the counter lives behind an interface
+ * instead of inside this file's own actions.
  *
  * The lock is the two lines the main loops used to run inline
  * ---------------------------------------------------------
@@ -112,7 +120,7 @@ static void AnnounceTier(uint8_t bit, uint32_t hold_ms)
     LED_Animation_Acknowledge();
 }
 
-/* ---- placeholder actions -------------------------------------------------- */
+/* ---- action feedback ------------------------------------------------------ */
 
 static void QueueBlinkTrain(uint8_t times)
 {
@@ -142,18 +150,24 @@ static void ServiceBlinkTrain(void)
     blink_next_ms = now + PANEL_KEY_BLINK_MS;
 }
 
+void Panel_Key_AnnounceBlink(uint8_t times)
+{
+    /* Same gate as the tier crossing: an image without a radio must not blink
+     * for a radio action, including one it never reaches. */
+    QueueBlinkTrain(times);
+}
+
 __attribute__((weak)) void Panel_Key_OnBleToggle(void)
 {
-    /* No radio in this build. The gesture is still recognised (the tier flash
-     * already happened) and the two blinks are the trace that says so; step 2
-     * of the design replaces this by defining a strong function of the same
-     * name, and nothing in this file has to change. */
-    QueueBlinkTrain(2U);
+    /* No radio in this build (the BLE image's strong definition lives in
+     * panel_key_ble.c). Silent: the tier crossing already flashed, and there
+     * is nothing here to switch, so there is nothing to confirm. */
 }
 
 __attribute__((weak)) void Panel_Key_OnMidiToggle(void)
 {
-    /* No USB personality switch in this build; see Panel_Key_OnBleToggle(). */
+    /* No USB personality switch in this build; 3 blinks is the placeholder
+     * that step 3/4 replaces. */
     QueueBlinkTrain(3U);
 }
 

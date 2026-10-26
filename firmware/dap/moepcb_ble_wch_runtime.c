@@ -40,6 +40,28 @@ uint32_t g_LLE_IRQLibHandlerLocation;
 static tmosTaskID g_ble_task_id = INVALID_TASK_ID;
 static uint16_t g_peripheral_conn_handle;
 
+/*
+ * The user's advertising intent: 1 = advertising should be on (the power-up
+ * default), 0 = the user switched it off with the panel key.
+ *
+ * Two things hang on this word and nothing else can stand in for it:
+ *
+ *  - The link-terminated handler below used to restart advertising
+ *    unconditionally, because the WCH V1.4 Peripheral example does
+ *    (Peripheral_LinkTerminated) and the stack does not resume advertising on
+ *    its own. Unconditional means "switch the radio off, lose one connection,
+ *    and the radio is back" -- the switch would be useless. The restart is
+ *    now gated on this word.
+ *  - The intent must not be inferred from the stack: GAPROLE_ADVERT_ENABLED
+ *    is not something this module reads back (the stack rejects a write it
+ *    cannot honour, and we record the refusal), so the intent is kept here
+ *    where a failed write cannot fake it.
+ *
+ * Initialised to 1 to match the power-up state MoEPCB_BleWchRuntimeInit()
+ * asks for; MoEPCB_BleWchSetAdvertising() is the only writer.
+ */
+static volatile uint8_t g_adv_user_enabled = 1U;
+
 static uint8_t g_att_device_name[MOEPCB_BLE_DEVICE_NAME_LEN];
 static uint8_t g_adv_data[MOEPCB_BLE_ADV_MAX_BYTES];
 static uint8_t g_scan_rsp_data[MOEPCB_BLE_ADV_MAX_BYTES];
@@ -88,6 +110,17 @@ static gattCharCfg_t g_att_tx_cccd[1];
 #define MOEPCB_BLE_STAGE_QUEUED          0x12U /* start event queued        */
 #define MOEPCB_BLE_STAGE_START_FAIL      0x13U /* GAPRole_PeripheralStartDevice failed */
 #define MOEPCB_BLE_STAGE_STARTED         0x14U /* advertising start accepted */
+/* The only two codes that are not bring-up steps. Everything 0x00..0x14 is a
+ * fact about MoEPCB_BleWchRuntimeInit(); these describe what happened to the
+ * radio afterwards, from the panel key.
+ *
+ * They get their own codes instead of reusing ADV_ENABLE_FAIL (0x07) for two
+ * reasons: a deliberate "off" must never read as a broken bring-up in the
+ * readout a person reaches for when the board stops advertising, and a refused
+ * runtime toggle must be tellable apart from both. Switching advertising back
+ * on returns the stage to STARTED, i.e. the state the bring-up leaves behind. */
+#define MOEPCB_BLE_STAGE_ADV_USER_OFF    0x15U /* user switched advertising off   */
+#define MOEPCB_BLE_STAGE_ADV_TOGGLE_FAIL 0x16U /* runtime advert toggle rejected  */
 
 static volatile uint8_t g_ble_diag_stage = MOEPCB_BLE_STAGE_IDLE;
 static volatile int32_t g_ble_diag_detail;
@@ -271,7 +304,23 @@ static void ble_state_changed(gapRole_States_t state, gapRoleEvent_t *event)
         /* The WCH V1.4 Peripheral example restarts advertising from the
          * link-terminated event (Peripheral_LinkTerminated); the stack does
          * not resume it on its own.  Without this the board stays silent
-         * after the first disconnect. */
+         * after the first disconnect.
+         *
+         * Keep the restart, but gate it on the user's intent. Deleting the
+         * whole block would be wrong in the other direction: then a user who
+         * never touched the switch would lose the radio on the first
+         * disconnect, which is the bug this block was added to fix. The gate
+         * is one word and it is also what makes "switch the radio off"
+         * survive: switching off while connected terminates the link, that
+         * termination arrives here, and an ungated restart would put the
+         * advertiser straight back on -- the switch would visibly do nothing.
+         *
+         * Read it once per event, never twice: the writer is the main loop,
+         * this runs inside the stack's callback, and one byte load is the only
+         * access whose consistency matters. Inside the gate the set is
+         * unconditional -- by the time this event runs the role is in WAITING,
+         * and asking for advertising again is exactly what the example does. */
+        if (g_adv_user_enabled != 0U)
         {
             uint8_t advertising = TRUE;
             (void)GAPRole_SetParameter(GAPROLE_ADVERT_ENABLED,
@@ -527,6 +576,112 @@ static int ble_register_nus(void)
     return 0;
 }
 
+/*
+ * Runtime advertising switch (the panel key's >= 1.5 s tier).
+ *
+ * What it does and does not do
+ * ----------------------------
+ * It moves GAPROLE_ADVERT_ENABLED and, when switching off, drops the current
+ * link first. It does NOT tear the BLE stack down: BLE_LibInit(), the TMOS
+ * timer and the baseband interrupts all keep running, so the radio is still
+ * clocked and the current draw does not go to zero. That is a deliberate
+ * trade, not an oversight -- a stop/start of the library would re-enter the
+ * bring-up path that docs/BENCH_LOG.md records as the most fragile part of
+ * this firmware, and it would have to rebuild the GATT database, the bond
+ * callbacks and the MAC-dependent device name to come back. Stopping the
+ * advertiser is reversible, has one failure mode, and is what the user asked
+ * for ("stop being visible/connectable"), so the README-level promise is
+ * exactly that much and no more.
+ *
+ * Why the link is terminated before the advertiser is switched off
+ * ----------------------------------------------------------------
+ * GAPROLE_ADVERT_ENABLED = 0 stops advertising; it says nothing about an
+ * existing connection. Switching the key while a peer (nRF Connect, a NUS
+ * link) is attached would therefore leave the link up with the switch reading
+ * "off", and the user would conclude the switch does not work. So the order is
+ * fixed: terminate the link, then switch the advertiser off. The termination
+ * completes later, in ble_state_changed(), and the link-terminated branch
+ * there is gated on the same intent word this function writes -- so the
+ * "restart advertising after a disconnect" path cannot undo a user "off".
+ *
+ * Why the intent word, and not GAPRole_GetParameter()
+ * ---------------------------------------------------
+ * The switch state the user sees must be "what I asked for, and what the stack
+ * accepted", never "what the stack currently thinks". A failed write leaves
+ * both the stack and this module exactly as they were, so the caller can
+ * report the failure instead of a state change that did not happen. The write
+ * order matters for the same reason: the intent is committed only after the
+ * stack accepted the value. If it were committed first, a refused write would
+ * leave the intent saying "off" while the air still shows the device -- and
+ * then the next disconnect would keep it off, hiding the failure behind a
+ * state change the stack never performed.
+ *
+ * The word is not persisted. It survives disconnects and stack-internal
+ * events, but not a reset: the board either reboots with the key down (a
+ * gesture that can switch the radio off again) or the switch is one press
+ * away, and a flash write on every toggle would put the intent in the same
+ * place the crash record lives, for no benefit anyone can observe.
+ *
+ * Context: main loop only
+ * -----------------------
+ * Called from Panel_Key_Service(), i.e. the cooperative main loop, which is
+ * the same context GAPRole_PeripheralStartDevice() is driven from. It must
+ * never be called from a BLE callback or interrupt: GAPRole_SetParameter()
+ * ends up in the role's own parameter handling, which the stack is already
+ * inside while a callback of its own is running. The callback side only reads
+ * the intent word, which is why that word is volatile and written before any
+ * handler that consults it can run to completion.
+ *
+ * Return value: 0 when the stack accepted the request, -1 when it refused;
+ * the refusal is published in the stage telemetry as 0x16 ADV_TOGGLE_FAIL with
+ * the raw bStatus_t in `detail` (see firmware/tools/BLE_DIAG.md).
+ *
+ * Reference: WCH V1.4 BLE Peripheral role (GAPROLE_ADVERT_ENABLED,
+ * GAPRole_TerminateLink), https://github.com/openwch/ch32v20x
+ */
+int MoEPCB_BleWchSetAdvertising(uint8_t on)
+{
+    uint8_t advertising = (on != 0U) ? TRUE : FALSE;
+    bStatus_t status;
+
+    if ((on != 0U) == (g_adv_user_enabled != 0U))
+    {
+        return 0;
+    }
+
+    if (advertising == FALSE)
+    {
+        /* Drop the link first (see above). A failed termination is not
+         * reported as a failed switch: the advertiser is still switched off
+         * below, so the user's request is honoured either way, and the only
+         * consequence of a refusal is a link that will terminate on its own
+         * supervision timeout. The link-terminated handler is already gated on
+         * the intent word, so "off" survives that later event. */
+        if (g_peripheral_conn_handle != 0U)
+        {
+            (void)GAPRole_TerminateLink(g_peripheral_conn_handle);
+        }
+    }
+
+    status = GAPRole_SetParameter(GAPROLE_ADVERT_ENABLED,
+                                  sizeof(advertising), &advertising);
+    if (status != SUCCESS)
+    {
+        ble_diag_fail(MOEPCB_BLE_STAGE_ADV_TOGGLE_FAIL, (int32_t)status);
+        return -1;
+    }
+
+    g_adv_user_enabled = advertising;
+    ble_diag_stage((advertising != FALSE) ? MOEPCB_BLE_STAGE_STARTED
+                                          : MOEPCB_BLE_STAGE_ADV_USER_OFF);
+    return 0;
+}
+
+uint8_t MoEPCB_BleWchAdvertisingEnabled(void)
+{
+    return g_adv_user_enabled;
+}
+
 #ifdef MOEPCB_BLE_EXTERNAL_PA
 static void ble_external_pa_init(void)
 {
@@ -756,6 +911,12 @@ int MoEPCB_BleWchRuntimeInit(void)
     {
         return -1;
     }
+    /* The bring-up asks for advertising (Peripheral branch above); the intent
+     * word has to agree with it, or the first link-terminated event would read
+     * "the user switched it off" and leave the board silent. This is the
+     * power-up value, and it is also what a re-init after an error resolves
+     * to. */
+    g_adv_user_enabled = 1U;
     return g_ble_task_id == INVALID_TASK_ID ? -1 : 0;
 }
 

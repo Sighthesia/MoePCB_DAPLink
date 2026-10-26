@@ -12,7 +12,8 @@ normal USB (VCP) image while USB stays up.
 Response payload (framed by the magic byte, see DAP_vendor.c):
 
     [0]      0x5A magic
-    [1]      stage    last bring-up stage (table below)
+    [1]      stage    last bring-up stage (table below); 0x15 is the one value
+                     that is a user action, not a bring-up step
     [2]      flags    bit0 = BLE runtime present in this image
     [3]      state    MoEPCB_BleWchState(): 0 OFFLINE .. 6 ERROR
     [4..7]   detail   int32 LE, raw code the stage rejected (0 = accepted)
@@ -78,6 +79,7 @@ STAGES = {
     0x12: "QUEUED          start event queued, TMOS has not run it yet",
     0x13: "START_FAIL      GAPRole_PeripheralStartDevice() failed",
     0x14: "STARTED         advertising start accepted",
+    0x15: "ADV_USER_OFF    user switched advertising off (panel key, not a fault)",
 }
 
 STATES = ["OFFLINE", "INITIALIZING", "ADVERTISING", "SCANNING",
@@ -468,6 +470,15 @@ def describe(decoded):
     elif stage == 0x12:
         lines.append("note    waiting for TMOS to run the start event: "
                      "check MoEPCB_BleWchRuntimeService() in the main loop")
+    elif stage == 0x15:
+        # Deliberately not worded as a failure: the panel key switched the
+        # advertiser off, and the next long press switches it back on. Say so,
+        # because the alternative reading ("the radio died") is what sends
+        # someone looking at the bring-up stages below 0x14.
+        lines.append("note    the user switched advertising off with the panel key; "
+                     "this is not a fault. Hold the key >= 1.5 s again to turn it "
+                     "back on (stage returns to 0x14). The BLE stack is still "
+                     "running -- only the advertiser stopped")
     return lines
 
 

@@ -57,6 +57,42 @@ uint32_t MoEPCB_BleWchErrorCount(void);
 uint32_t MoEPCB_BleWchConnectionGeneration(void);
 
 /*
+ * Runtime advertising switch (the panel key's >= 1.5 s tier).
+ *
+ * `on != 0` lets the board be discovered and connected again; `on == 0` stops
+ * the advertiser and, because a switch that leaves the existing link up reads
+ * as "it did not work", terminates the current connection first.
+ *
+ * It does NOT tear the BLE stack down. BLE_LibInit(), the TMOS timer and the
+ * baseband keep running: the board stops being visible and connectable, but
+ * the radio is still clocked and the current draw does not fall to zero.
+ * Tearing the stack down is avoided on purpose -- re-entering the bring-up is
+ * the fragile part of this firmware (docs/BENCH_LOG.md), and coming back would
+ * mean rebuilding the GATT database and the device name.
+ *
+ * The intent survives disconnects (the link-terminated restart is gated on it,
+ * so a disconnect cannot undo a user "off") but not a reset.
+ *
+ * Return: 0 when the stack accepted the request, -1 when it refused -- in
+ * which case nothing changed and the refusal is in the 0x12 stage telemetry as
+ * 0x16 ADV_TOGGLE_FAIL. Asking for the state it is already in is a success and
+ * writes nothing.
+ *
+ * Main loop only (it is called from Panel_Key_Service()). Never call it from a
+ * BLE callback or an interrupt: it enters the role's parameter handling, which
+ * is not reentrant with the stack's own callbacks.
+ *
+ * Only exists where the WCH runtime is compiled (-DMOEPCB_BLE_RUNTIME). Images
+ * without a BLE stack (cirno_lights_touch*) must not link it.
+ */
+int MoEPCB_BleWchSetAdvertising(uint8_t on);
+
+/* The intent last accepted by the stack: 1 = advertising on (power-up
+ * default), 0 = the user switched it off. Read-only for everyone else; the one
+ * writer is MoEPCB_BleWchSetAdvertising(). */
+uint8_t MoEPCB_BleWchAdvertisingEnabled(void);
+
+/*
  * Bring-up telemetry from MoEPCB_BleWchRuntimeInit(). `stage` names the last
  * step entered, `detail` carries the raw code that step rejected (0 on
  * success). The running image publishes both over CMSIS-DAP vendor command
@@ -65,7 +101,8 @@ uint32_t MoEPCB_BleWchConnectionGeneration(void);
  *   python3 firmware/tools/ble_diag_read.py
  *
  * Stage values are listed in firmware/dap/moepcb_ble_wch_runtime.c and in
- * firmware/tools/BLE_DIAG.md.
+ * firmware/tools/BLE_DIAG.md. 0x15 is the one non-bring-up value: the user
+ * switched advertising off, which is a state and not a failure.
  */
 uint8_t MoEPCB_BleWchDiagStage(void);
 int32_t MoEPCB_BleWchDiagDetail(void);

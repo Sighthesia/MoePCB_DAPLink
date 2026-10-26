@@ -84,18 +84,45 @@ uint8_t Panel_Key_LastAction(void);
 
 /* ---- the actions ---------------------------------------------------------
  *
- * These are the layer above this module, and they are deliberately outside it:
- * switching the radio (step 2 of the design) and switching the USB personality
- * (steps 3-4) each need code in places this module has no business reaching
- * into. Each is defined WEAK in panel_key.c -- an image without a radio boots
- * and answers "done" -- and a later step overrides it with a strong definition.
- * Same convention as the weak hooks in firmware/cmsis_dap/DAP_vendor.c and
- * firmware/dap/usb_hid_probe_device.c.
+ * The actions themselves live above this module, deliberately: switching the
+ * radio (panel_key_ble.c, step 2) and switching the USB personality (steps 3-4)
+ * each need code in places this module has no business reaching into. Each is
+ * defined WEAK in panel_key.c -- an image without a radio boots and answers
+ * "done" -- and the image that has the hardware overrides it with a strong
+ * definition of the same name. Same convention as the weak hooks in
+ * firmware/cmsis_dap/DAP_vendor.c and firmware/dap/usb_hid_probe_device.c.
  *
- * Until then the weak versions only flash the backlight (2 flashes for the
- * radio, 3 for MIDI) so a bench run can tell "the gesture was recognised"
- * apart from "the button did nothing". */
-__attribute__((weak)) void Panel_Key_OnBleToggle(void);
-__attribute__((weak)) void Panel_Key_OnMidiToggle(void);
+ * The weak radio hook is silent; the weak MIDI hook still blinks 3 times so a
+ * bench run can tell "the gesture was recognised" from "the button did
+ * nothing" until step 3 lands. An action reports its outcome through
+ * Panel_Key_AnnounceBlink(), which is the only thing this module exposes to the
+ * layer above.
+ *
+ * The declarations must NOT be weak and nothing here may be, because a
+ * definition that has seen a weak declaration of the same name INHERITS the
+ * attribute. Declaring them weak is what once turned the override in
+ * panel_key_ble.c into a second weak symbol, and the linker then keeps the
+ * placeholder in panel_key.c (it is linked first / defined first) -- the board
+ * silently loses the radio switch while every build check still passes.
+ * panel_key.c attaches `__attribute__((weak))` to its own definition directly,
+ * and panel_key_ble.c therefore only sees a plain prototype.
+ */
+void Panel_Key_OnBleToggle(void);
+void Panel_Key_OnMidiToggle(void);
+
+/* Queue `times` backlight blinks, one every PANEL_KEY_BLINK_MS on the animation
+ * clock. For action feedback only -- the tier crossings use their own
+ * single-flash rule and must not go through here.
+ *
+ * It does not blink immediately: the first blink is armed on the next
+ * Panel_Key_Service() pass, so an action may call it from anywhere in the main
+ * loop and the blink still lands after the action's own work. A new call
+ * replaces whatever was still queued (the newest outcome is the one the user
+ * is waiting for). Nothing is queued in an image built with
+ * -DPANEL_KEY_NO_RADIO.
+ *
+ * Why not LED_Animation_Acknowledge() N times: that call restarts its
+ * sequence, so N calls in a row are one blink. See panel_key.c. */
+void Panel_Key_AnnounceBlink(uint8_t times);
 
 #endif
