@@ -33,6 +33,7 @@
 #include "led_animation.h"
 #include "touch_input.h"
 #include "key_input.h"
+#include "panel_key.h"
 
 #if defined(REIMU_RT_PAD_FLASH) || defined(REIMU_RT_PAD_BIG) || defined(REIMU_RT_PAD_HUGE)
 /* Bisection debug-e/k/n: grow flash usage with inert padding while keeping
@@ -152,6 +153,11 @@ int main(void)
      * SET_CONFIGURATION: the panel has to answer a press on a board that is
      * only on a charger. */
     Key_Input_Init();
+    /* The gesture tiers above the key: short = lock, >=1.5 s = radio, >=3 s =
+     * MIDI/DAP. The two long actions are placeholders until steps 2-4 of the
+     * design land (panel_key.h); the tiering itself is what this image adds
+     * over lights-touch. */
+    Panel_Key_Init();
 #ifdef MOEPCB_BLE_RUNTIME
     if (fault_report_mode)
     {
@@ -212,17 +218,15 @@ int main(void)
         }
 #endif
 #if !defined(REIMU_RT_NO_DAP)
-        /* The panel: key first, then the pads it mutes. The lock flip lands
-         * before the poll it has to mute, so the press that locks cannot also
-         * fire the pad under the same hand. Same level as the animation
-         * service and never in an interrupt, for the same reason the touch poll
-         * is not: an ADC conversion there would stall the USB endpoint. */
+        /* The panel: key first, then the pads it mutes. The gesture and the
+         * lock flip it may cause both land before the poll they have to
+         * affect, so a press that locks cannot also fire the pad under the same
+         * hand. Panel_Key_Service() reads the key's edges itself and judges the
+         * gesture on release (panel_key.h). Same level as the animation service
+         * and never in an interrupt, for the same reason the touch poll is not:
+         * an ADC conversion there would stall the USB endpoint. */
         Key_Input_Service();
-        if (Key_Input_Pressed())
-        {
-            Touch_Input_ToggleLock();
-            LED_Animation_SetLocked(Touch_Input_Locked());
-        }
+        Panel_Key_Service();
         /* Same level as the animation service and never in an interrupt: an
          * ADC conversion is blocking, and a blocking conversion in an ISR
          * would stall the USB endpoint mid-packet. */

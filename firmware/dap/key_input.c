@@ -59,6 +59,31 @@
  * loop that also runs USB and ADC is a much larger failure surface than one
  * toggle per press is worth.
  *
+ * Hold duration
+ * -------------
+ * "How long was it held" is reported as a level (Key_Input_HoldMillis()) plus a
+ * one-shot falling edge (Key_Input_Released()), and panel_key.c does the
+ * tiering. This file deliberately does not know what 1.5 s or 3 s mean: the
+ * duration semantics belong to whoever assigns actions to tiers, and keeping
+ * the edge/duration reporting here means the tiering can be tested on the host
+ * without a button.
+ *
+ * The duration is counted in LED_Animation_Millis() milliseconds, which is a
+ * polled 1 kHz SysTick whose tick is only noticed when the loop passes by. It
+ * is NOT wall-clock time: the touch poll blocks the loop for about 1.1 ms per
+ * pad per pass, so a held key can accumulate noticeably fewer milliseconds than
+ * the stopwatch says. For the 1.5 s / 3 s tiers that bias (a few percent, in
+ * the direction of "longer press needed") is irrelevant; it would not be
+ * acceptable for a stopwatch, and nobody should ever build one on this number.
+ * Do not "fix" it by wrapping the key read in its own timer: the SysTick
+ * configuration has to stay exactly as LED_Animation_Init() left it, and a
+ * second timebase is the one thing that would tempt anyone to disturb STRE.
+ *
+ * Why the report is on the falling edge: the tiering is by duration, so a
+ * decision taken on the make edge would always be the shortest tier. The cost
+ * is that a short press is acted on at release (~50 ms of debounce plus the
+ * service period), which is not perceivable.
+ *
  * CH32V20x SDK (RCC_APB2Periph_GPIOB, GPIO_Mode_IPU, GPIO_ReadInputDataBit):
  * https://github.com/openwch/ch32v20x
  * MoePCB's single-pin input convention on the same family of boards:
@@ -110,12 +135,41 @@
 #define KEY_INPUT_DEBOUNCE_POLLS 2U
 #endif
 
+/* Upper bound on a reported hold duration. LED_Animation_Millis() is a polled
+ * tick counter; a second timebase it is not, and if anything ever perturbs it
+ * (the USB driver's Delay_Us() reprograms SysTick and can leave the counter
+ * stopped, see LED_Millis()) a hold that straddles that window can come out
+ * arbitrarily large. A tier decision only ever compares against 3 s, so
+ * clamping at a minute keeps a garbage number from looking like a plausible
+ * "held for an hour" and makes the anomaly obvious in telemetry instead. */
+#ifndef KEY_INPUT_HOLD_CLAMP_MS
+#define KEY_INPUT_HOLD_CLAMP_MS 60000U
+#endif
+
 /* ---- state ---------------------------------------------------------------- */
 
 static uint8_t key_active;   /* debounced level: 1 = held down            */
 static uint8_t key_pressed;  /* rising edge, consumed by Key_Input_Pressed() */
+static uint8_t key_released; /* falling edge, consumed by Key_Input_Released() */
 static uint8_t key_count;    /* consecutive polls that disagree with active */
 static uint32_t key_next_ms;
+static uint32_t key_down_ms; /* LED_Animation_Millis() at the accepted make edge */
+static uint32_t key_hold_ms; /* running hold while down, frozen on release */
+
+/* Milliseconds between the accepted make edge and `now`, clamped.
+ *
+ * The subtraction is done in the unsigned domain so a millisecond counter that
+ * wrapped (or was reset to a smaller value by something reprogramming SysTick)
+ * still yields a sane small number rather than a 4-billion-millisecond hold. A
+ * genuinely huge difference -- a counter that jumped forward, which is the
+ * observable form of a stopped tick -- is clamped so a tier comparison can
+ * never be decided by garbage. */
+static uint32_t HoldSince(uint32_t down_ms, uint32_t now)
+{
+    uint32_t held = now - down_ms;
+
+    return (held > KEY_INPUT_HOLD_CLAMP_MS) ? KEY_INPUT_HOLD_CLAMP_MS : held;
+}
 
 void Key_Input_Init(void)
 {
@@ -143,7 +197,10 @@ void Key_Input_Init(void)
      * never produced. */
     key_active = 0U;
     key_pressed = 0U;
+    key_released = 0U;
     key_count = 0U;
+    key_down_ms = 0U;
+    key_hold_ms = 0U;
     key_next_ms = LED_Animation_Millis();
 }
 
@@ -171,8 +228,17 @@ void Key_Input_Service(void)
 
     if (raw == key_active)
     {
-        /* Still agreeing with the last accepted state (the common case). */
+        /* Still agreeing with the last accepted state (the common case). The
+         * running hold duration is refreshed here rather than only on the two
+         * edges: it is what panel_key.c samples every loop pass to know when a
+         * tier has been crossed, and a duration that only moved at the edges
+         * would leave the tier feedback arriving at release -- after the sound
+         * it was supposed to warn about. */
         key_count = 0U;
+        if (raw != 0U)
+        {
+            key_hold_ms = HoldSince(key_down_ms, now);
+        }
         return;
     }
 
@@ -185,18 +251,25 @@ void Key_Input_Service(void)
         return;
     }
 
-    /* Debounced transition. Only the make edge is reported: the caller's whole
-     * vocabulary is "a press happened", and a break edge would only be consumed
-     * by a multi-click detector this module deliberately does not have. */
+    /* Debounced transition. The make edge is reported once through
+     * Key_Input_Pressed(); the break edge once through Key_Input_Released(),
+     * with the duration frozen at the moment the release was accepted. */
     key_count = 0U;
     if (raw != 0U)
     {
         key_active = 1U;
         key_pressed = 1U;
+        key_down_ms = now;
+        /* key_hold_ms is deliberately left alone here: on the make edge it is
+         * a scratch cell nobody looks at (the release edge is what validates
+         * it), and zeroing it would only matter if some caller sampled it
+         * mid-press -- which is exactly when the running value is wanted. */
     }
     else
     {
         key_active = 0U;
+        key_hold_ms = HoldSince(key_down_ms, now);
+        key_released = 1U;
     }
 }
 
@@ -226,4 +299,29 @@ uint8_t Key_Input_Pressed(void)
 uint8_t Key_Input_Active(void)
 {
     return key_active;
+}
+
+uint8_t Key_Input_Released(void)
+{
+    /* Same read-and-clear contract as Key_Input_Pressed(), for the same
+     * measured reason: a flag that survived until the next service call is
+     * consumed again by every main-loop iteration in between, and a gesture
+     * that fires per iteration instead of per press is exactly the bug the
+     * make edge already had to be taught not to have. */
+    uint8_t released = key_released;
+
+    key_released = 0U;
+    return released;
+}
+
+uint32_t Key_Input_HoldMillis(void)
+{
+    /* Running duration while the key is down, zero before the first press, and
+     * the frozen duration of the completed hold once Key_Input_Released() has
+     * been read -- from then on it is only meaningful together with that
+     * one-shot, so a caller that keeps polling it between gestures sees a
+     * stale number rather than a fresh timer. That is the point: the tier
+     * decision must come from one number taken at one edge, not from a value
+     * that changes while it is being judged. */
+    return key_hold_ms;
 }

@@ -433,6 +433,7 @@ USB_DAP_NATIVE_RUNTIME_SOURCES := $(DAP_DIR)/usb_dap_native_runtime_main.c \
                                    $(DAP_DIR)/led_animation.c \
                                    $(DAP_DIR)/touch_input.c \
                                    $(DAP_DIR)/key_input.c \
+                                   $(DAP_DIR)/panel_key.c \
                                    $(DAP_DIR)/backlight.c \
                                    $(DAP_DIR)/ws2812.c \
                                   $(DAP_DIR)/usb_hid_probe_device.c \
@@ -463,6 +464,7 @@ USB_DAP_NATIVE_RUNTIME_VCP_SOURCES := $(DAP_DIR)/usb_cdc_acm.c \
 USB_DAP_NATIVE_RUNTIME_HEADERS := $(DAP_DIR)/led_animation.h \
                                   $(DAP_DIR)/touch_input.h \
                                   $(DAP_DIR)/key_input.h \
+                                  $(DAP_DIR)/panel_key.h \
                                   $(DAP_DIR)/backlight.h \
                                   $(DAP_DIR)/usb_dap_v2.h \
                                   $(DAP_DIR)/usb_cdc_acm.h \
@@ -604,6 +606,7 @@ LIGHTS_TOUCH_COMMON_SOURCES := $(DAP_DIR)/lights_touch_main.c \
                                $(DAP_DIR)/led_animation.c \
                                $(DAP_DIR)/touch_input.c \
                                $(DAP_DIR)/key_input.c \
+                               $(DAP_DIR)/panel_key.c \
                                $(DAP_DIR)/backlight.c \
                                $(DAP_DIR)/ws2812.c \
                                $(SRC)/Peripheral/src/ch32v20x_gpio.c \
@@ -619,12 +622,22 @@ LIGHTS_TOUCH_HSI_SOURCES := $(LIGHTS_TOUCH_COMMON_SOURCES) $(DAP_DIR)/system_ch3
 LIGHTS_TOUCH_HEADERS := $(DAP_DIR)/led_animation.h \
                         $(DAP_DIR)/touch_input.h \
                         $(DAP_DIR)/key_input.h \
+                        $(DAP_DIR)/panel_key.h \
                         $(DAP_DIR)/backlight.h \
                         $(DAP_DIR)/ws2812.h
+
+# PANEL_KEY_NO_RADIO: the key's press-duration tiers are shared with the
+# runtime image (panel_key.c), but this image has neither a radio nor a USB
+# second personality. Without the gate the long presses would be recognised and
+# acknowledged with a backlight flash for a switch that does not exist here, so
+# the two long tiers are compiled out of the gesture vocabulary instead. The
+# image difference is deliberate and is what AGENTS.md documents.
+LIGHTS_TOUCH_PANEL_DEFS := -DPANEL_KEY_NO_RADIO
 
 $(LIGHTS_TOUCH_TARGET).elf: $(LIGHTS_TOUCH_SOURCES) $(STARTUP) $(LIGHTS_TOUCH_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) \
 		$(LIGHTS_TOUCH_BACKLIGHT_DEFS) $(TOUCH_TUNING_DEFS) \
+		$(LIGHTS_TOUCH_PANEL_DEFS) \
 		$(LIGHTS_TOUCH_SOURCES) $(STARTUP) \
 		$(DAP_LDFLAGS) -Wl,-Map=$(LIGHTS_TOUCH_TARGET).map -o $@
 	$(SIZE) $@
@@ -638,6 +651,7 @@ $(LIGHTS_TOUCH_TARGET).bin: $(LIGHTS_TOUCH_TARGET).elf
 $(LIGHTS_TOUCH_HSI_TARGET).elf: $(LIGHTS_TOUCH_HSI_SOURCES) $(STARTUP) $(LIGHTS_TOUCH_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) \
 		$(LIGHTS_TOUCH_BACKLIGHT_DEFS) $(TOUCH_TUNING_DEFS) \
+		$(LIGHTS_TOUCH_PANEL_DEFS) \
 		$(LIGHTS_TOUCH_HSI_SOURCES) $(STARTUP) \
 		$(DAP_LDFLAGS) -Wl,-Map=$(LIGHTS_TOUCH_HSI_TARGET).map -o $@
 	$(SIZE) $@

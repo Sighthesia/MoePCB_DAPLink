@@ -205,18 +205,42 @@ done
 - 背光单色 LED 在 **PA6**，极性靠 `touch-selftest` 实测（亮在 `Set(1)` 段就加 `-DCIRNO_BACKLIGHT_ACTIVE_HIGH=1`）
 - `TOUCH_THRESHOLD` 是**全固件唯一必须上机实测才能定的数**，不要靠推理改默认值
 - 触摸语义：头=上升沿切亮度档、胸=电平持续 angry、裙=上升沿先 `acknowledge()` 再切图案。**服务在主循环调用，绝不放中断**（ADC 转换阻塞）
-- **触摸锁定（PB8 物理按键）**：按一下 → 三路焊盘动作全部静音；再按一下 → 恢复。
+- **触摸锁定（PB8 物理按键）**：短按一下 → 三路焊盘动作全部静音；再短按一下 → 恢复。
   锁定期间**照常** `Touch_Input_Poll()`（基线跟踪/stuck re-anchor 不能停，否则解锁瞬间用旧基线会误触发），
   只挡掉三个动作；胸的 angry 是电平，锁定那一刻显式 `SetAngry(0)`，免得亮着又解不掉。
   判定入口是 `Touch_Input_SetLocked()/Locked()/ToggleLock()`（`touch_input.c`），按键驱动是 `key_input.c`。
   视觉：锁定期间 PA6 背光常亮（`LED_Animation_SetLocked()`，在 `RenderFrame()` 里和 angry 取或），
-  每次翻转再打一次 `LED_Animation_Acknowledge()`。只用短按，**不做多击**。
-  两个镜像的主循环写法一致：`Key_Input_Service(); if (Key_Input_Pressed()) { Touch_Input_ToggleLock(); LED_Animation_SetLocked(Touch_Input_Locked()); }`，
-  且排在 `Touch_Input_Service()` 之前（锁定的那一下不能同时点到焊盘）。
-  ⚠️ `Key_Input_Pressed()` 是**读后即清**的一次性边沿，不是"保持到下一次 Service"的标志位。
+  每次翻转再打一次 `LED_Animation_Acknowledge()`。**不做多击**。
+- **按键按时长分三档**（`firmware/dap/panel_key.c`，两个镜像共用）：
+
+  | 按住时长 | `cirno_usb_dap_native_runtime_vcp` | `cirno_lights_touch` / `_hsi` |
+  |---|---|---|
+  | < 1.5 s | 切触摸锁定 | 切触摸锁定 |
+  | ≥ 1.5 s | 蓝牙开关（**目前是占位**：背光闪 2 次） | 忽略（静默，连闪都不闪） |
+  | ≥ 3 s | MIDI/DAP 模式（**目前是占位**：背光闪 3 次） | 忽略（静默） |
+
+  - **判定在松开时做**，不在按下时做：按时长分级就必须知道按了多久，按下即触发会让"想长按"先被当成短按。
+    代价是短按锁定在松手后约 50 ms 才响应，手感上察觉不到。
+  - 按住期间**每跨过一档背光闪一次**（1.5 s 一次、3 s 再一次）。跨档只闪一次、不是在 3 s 闪两次：
+    `LED_Animation_Acknowledge()` 会把 `ack_frames_left` 重置，连调两次只会合并成一次闪，
+    而"你在下一档"这个信息一次闪已经表达完。
+  - `lights_touch` 的两个长档由 Makefile 的 `-DPANEL_KEY_NO_RADIO` 编译掉：那镜像没有蓝牙也没有 USB，
+    让它承认一个不存在的开关是骗人的，所以长按什么都不做、也不闪。
+  - 两个占位动作是**弱符号** `Panel_Key_OnBleToggle()` / `Panel_Key_OnMidiToggle()`（与
+    `firmware/cmsis_dap/DAP_vendor.c` 里 `__attribute__((weak))` 的惯例一致）。下一步实现真实蓝牙开关、
+    再下一步实现 MIDI 时，只需在别处给出同名强定义，`panel_key.c` 不用改。
+  - 时长是 `LED_Animation_Millis()` 毫秒（轮询时基，会被 ADC 阻塞吃 tick），**不是墙上时间**：
+    实测按住会比秒表略短，方向是"要多按一点"，对 1.5 s/3 s 无影响，**不能当精确定时器用**。
+  - `touch_telemetry` 镜像**故意不接手势分级**，它只保留 `Key_Input_Pressed()` 的短按锁定（只翻 lock 列）。
+- 两个镜像的主循环写法一致：`Key_Input_Service(); Panel_Key_Service();` —— 后者自己问
+  `Key_Input_Pressed()/Released()` 并执行动作，所以主循环只有一次调用、不可能把顺序搞错；
+  它仍排在 `Touch_Input_Service()` 之前（锁定的那一下不能同时点到焊盘）。
+  ⚠️ `Key_Input_Pressed()` / `Key_Input_Released()` 都是**读后即清**的一次性边沿，不是"保持到下一次 Service"的标志位。
   主循环比 20 ms 服务周期快几个数量级，标志位会被每圈迭代各消费一次——实测一次按压报了 10000 次，
   锁定无限翻转，按键看起来完全失效。`firmware/tools/test_key_input.py` 用宿主 gcc + stub 头部
-  编译真实的 `key_input.c` 守这条（把实现改回去它会失败），`python3 -m unittest firmware/tools/test_key_input.py`。
+  编译真实的 `key_input.c` 守这条（把实现改回去它会失败），`python3 -m unittest firmware/tools/test_key_input.py`；
+  `firmware/tools/test_panel_key.py` 用同样方式编 `key_input.c` + `panel_key.c` 守三档边界和"一次手势只触发一次"
+  （两个方向都试过会失败：把边沿泄漏一圈 → 190000 次翻转；不加跨档锁存 → 840000 次闪烁）。
 - **按键引脚是 PB8，依据是用户确认的实物版本，不是网表**。已知冲突、**未解决、未上机验证**：
   cirno 网表把用户按键 `U7` 放在 `KEY2` 网络（`U2.65`），而 CH32V208WBU6 QFN68 引脚表里
   `U2.65` = **PB9**、`U2.64` = **PB8**；同一份网表里 PB8 又和 BOOT0 同网络

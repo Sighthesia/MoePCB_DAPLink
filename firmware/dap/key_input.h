@@ -18,9 +18,10 @@
  * -DKEY_INPUT_PORT_CLOCK=RCC_APB2Periph_GPIOB if it moves off port B).
 
  *
- * Ownership: this module only debounces. It does not know what the button is
- * for -- the caller decides, which keeps the lock state in touch_input.c where
- * the state it gates lives. */
+ * Ownership: this module only debounces and measures how long the key was
+ * held. It does not know what the button is for -- the caller decides, both for
+ * the lock (touch_input.c owns that state) and for the press-duration tiers
+ * (panel_key.c owns those). */
 
 void Key_Input_Init(void);
 
@@ -39,5 +40,31 @@ uint8_t Key_Input_Active(void);  /* level: held down reads 1 */
  * until the next service call) is merged by every loop iteration into its own
  * toggle. Call it from one place only. */
 uint8_t Key_Input_Pressed(void);
+
+/* The falling edge, as a one-shot with the same read-and-clear contract as
+ * Key_Input_Pressed(): returns 1 exactly once per debounced release. It exists
+ * because "how long was it held" can only be answered at the release, and
+ * panel_key.c uses that edge -- not the make edge -- to decide between the
+ * short / long / longer tiers.
+ *
+ * Exactly one consumer may call this. A second call site would silently steal
+ * the edge from the first. */
+uint8_t Key_Input_Released(void);
+
+/* How long the key has been held, in LED_Animation_Millis() milliseconds.
+ *
+ * While the key is down this grows on every 20 ms service poll; on the release
+ * it freezes at the completed duration, which is the value that is valid on the
+ * call where Key_Input_Released() returns 1. Between gestures it keeps the last
+ * completed value -- it is not a free-running timer.
+ *
+ * It is a polled-clock duration, not wall-clock time: the cooperative loop also
+ * spends ~1.1 ms per pad in blocking ADC conversions, so a held key accumulates
+ * somewhat fewer milliseconds than a stopwatch would show. That bias only ever
+ * makes a tier need a slightly longer press, which is fine at 1.5 s / 3 s and
+ * would not be fine for anything that needs real elapsed time. Values are
+ * clamped (KEY_INPUT_HOLD_CLAMP_MS, 60 s by default) so a perturbed timebase
+ * cannot hand a caller a 49-day hold. */
+uint32_t Key_Input_HoldMillis(void);
 
 #endif

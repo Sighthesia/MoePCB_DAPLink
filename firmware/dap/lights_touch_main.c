@@ -16,10 +16,16 @@
  *   chest level       -> angry()
  *   head rising edge  -> cycle brightness
  * and the PB8 key (key_input.c) mutes or restores all three of them, with the
- * backlight left on while they are muted.
+ * backlight left on while they are muted. The key's gestures are tiered by
+ * press duration (panel_key.c), but this image is built with
+ * -DPANEL_KEY_NO_RADIO: it has no radio and no USB second personality, so the
+ * long tiers are not part of its vocabulary and only the short press (the lock)
+ * does anything. A long press here is deliberately silent -- it flashes nothing
+ * and changes nothing -- rather than confirming a switch that does not exist.
  *
  * WS2812 and animation layer: firmware/dap/ws2812.c, led_animation.c
  * Touch driver: firmware/dap/touch_input.c
+ * Key gesture tiers: firmware/dap/panel_key.c
  * CH32V20x SDK: openwch/ch32v20x
  * https://github.com/openwch/ch32v20x
  */
@@ -28,6 +34,7 @@
 #include "led_animation.h"
 #include "touch_input.h"
 #include "key_input.h"
+#include "panel_key.h"
 
 int main(void)
 {
@@ -49,18 +56,20 @@ int main(void)
      * its first poll is paced off the same LED_Animation_Millis() timebase the
      * touch service uses. */
     Key_Input_Init();
+    /* The gesture tiers. In this image that is the short press only (see
+     * -DPANEL_KEY_NO_RADIO); init is still needed so the module's baseline
+     * matches the timebase the key starts on. */
+    Panel_Key_Init();
 
     for (;;)
     {
         /* Key first and Touch_Input_Service() right behind it: the lock flip
          * lands before the poll it has to mute, so the press that locks cannot
-         * also fire the pad under the same hand. */
+         * also fire the pad under the same hand. Panel_Key_Service() asks the
+         * key for its edges itself, and it acts on the RELEASE (that is what
+         * duration tiering costs), so it still sits ahead of the touch poll. */
         Key_Input_Service();
-        if (Key_Input_Pressed())
-        {
-            Touch_Input_ToggleLock();
-            LED_Animation_SetLocked(Touch_Input_Locked());
-        }
+        Panel_Key_Service();
         Touch_Input_Service();
         LED_Animation_Service();
     }
