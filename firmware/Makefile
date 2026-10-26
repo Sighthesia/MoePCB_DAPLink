@@ -469,7 +469,14 @@ USB_DAP_NATIVE_RUNTIME_VCP_SOURCES := $(DAP_DIR)/usb_cdc_acm.c \
 # decides whether the board's radio switch exists.
 USB_DAP_NATIVE_RUNTIME_VCP_BLE_PANEL_SOURCES := $(DAP_DIR)/panel_key_ble.c
 
-USB_DAP_NATIVE_RUNTIME_HEADERS := $(DAP_DIR)/led_animation.h \
+# usb_personality.c is compiled into every image that links the USB driver, even
+# where it only provides static inline constants (see usb_personality.h): the
+# driver reads the live configuration through USB_Descriptor_Config(), and one
+# translation unit must not disagree with the others about whether that is a
+# function or an inline. In the single-personality images it emits no code at all.
+USB_DAP_NATIVE_RUNTIME_HEADERS := $(DAP_DIR)/usb_personality.h \
+                                  $(DAP_DIR)/usb_personality.c \
+                                  $(DAP_DIR)/led_animation.h \
                                   $(DAP_DIR)/touch_input.h \
                                   $(DAP_DIR)/key_input.h \
                                   $(DAP_DIR)/panel_key.h \
@@ -706,6 +713,12 @@ usb-dap-native-runtime-vcp: $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).hex $(USB_DAP_N
 # cmsis-dap driver needs the vendor bulk interface) and pyOCD falls back to the
 # HID v1 transport.
 USB_DAP_NATIVE_RUNTIME_MIDI_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_midi
+# usb_personality.c is in this list for its single-personality stub, not for a
+# switch: this image has one personality and nothing to toggle to (its macros
+# compile the real implementation out, leaving five static inline constants).
+# It is here because usb_hid_probe_device.c now reads the configuration and the
+# index-4 name through USB_Descriptor_Config()/USB_Personality_InterfaceName(),
+# and a translation unit must see the same inline definitions as everyone else.
 USB_DAP_NATIVE_RUNTIME_MIDI_SOURCES := $(DAP_DIR)/usb_midi.c
 
 .PHONY: usb-dap-native-runtime-midi
@@ -766,6 +779,90 @@ $(USB_DAP_NATIVE_RUNTIME_MIDI_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_MIDI_TARGET)
 	$(OBJCOPY) -O ihex $< $@
 
 $(USB_DAP_NATIVE_RUNTIME_MIDI_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_MIDI_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+
+# Dual-personality image: the VCP image with BOTH transports linked, and the
+# panel key's >= 3 s tier switching between them at run time (usb_personality.h).
+#
+#   make usb-dap-native-runtime-dual
+#   wchisp flash build/cirno_usb_dap_native_runtime_dual.bin
+#
+# Source list = the VCP image's, plus usb_midi.c (usb_dap_v2.c is already in it),
+# the switch itself and the key tier that drives it. REIMU_DUAL_TRANSPORT is
+# defined INSTEAD of REIMU_MIDI_MODE, not on top of it: that macro means "this
+# image has no v2 interface", which is the opposite of what this one does. See
+# usb_hid_probe_desc.c for the guard that refuses the combination.
+#
+# Not in build.sh's shipped list, and it should not be until the switch has been
+# exercised on hardware: the re-enumeration path is the one thing in this image
+# that can leave the board unenumerated, and a release that ships it by accident
+# would take the probe offline for anyone who holds the button for three seconds.
+#
+# What the switch costs a host is documented in AGENTS.md and
+# firmware/tools/MIDI_MODE.md: the device disconnects and comes back, so probe
+# sessions, tty and MIDI ports all drop; Windows may want the v2 interface bound
+# to WinUSB again after switching back.
+USB_DAP_NATIVE_RUNTIME_DUAL_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_dual
+USB_DAP_NATIVE_RUNTIME_DUAL_SOURCES := $(DAP_DIR)/usb_midi.c \
+                                       $(DAP_DIR)/usb_personality.c \
+                                       $(DAP_DIR)/panel_key_midi.c
+
+.PHONY: usb-dap-native-runtime-dual
+usb-dap-native-runtime-dual: $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).hex $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).bin
+
+$(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).elf: $(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
+                                           $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_BLE_PANEL_SOURCES) \
+                                           $(USB_DAP_NATIVE_RUNTIME_DUAL_SOURCES) \
+                                           $(BLE_ADAPTER_SOURCES) $(DAP_DIR)/moepcb_ble_irq.c \
+                                           $(DAP_DIR)/moepcb_fault_report.c \
+                                           $(SRC)/Peripheral/src/ch32v20x_flash.c \
+                                           $(SRC)/Peripheral/src/ch32v20x_rtc.c \
+                                           $(SRC)/Peripheral/src/ch32v20x_pwr.c \
+                                           $(SRC)/Peripheral/src/ch32v20x_bkp.c \
+                                           $(SRC)/Peripheral/src/ch32v20x_iwdg.c \
+                                           $(DEBUG)/debug.c $(STARTUP) \
+                                           $(USB_DAP_NATIVE_RUNTIME_HEADERS) \
+                                           $(DAP_DIR)/usb_midi.h \
+                                           $(DAP_DIR)/uart_dma.h \
+                                           $(DAP_DIR)/moepcb_fault_report.h \
+                                           $(BLE_SCHEDULER_SOURCE) $(BLE_LINKER_SCRIPT) Makefile | \
+                                           $(BUILD) check-ble-sdk
+	$(CC) $(CPPFLAGS) $(BLE_SDK_CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) \
+		-DREIMU_CDC_VCP -DREIMU_DUAL_TRANSPORT -DMOEPCB_BLE_RUNTIME -DMOEPCB_BLE_ROLE=MOEPCB_BLE_ROLE_PERIPHERAL \
+		-DMOEPCB_BLE_EXTERNAL_PA $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) \
+		$(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
+		$(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_BLE_PANEL_SOURCES) \
+		$(USB_DAP_NATIVE_RUNTIME_DUAL_SOURCES) $(BLE_ADAPTER_SOURCES) \
+		$(DAP_DIR)/moepcb_ble_irq.c \
+		$(DAP_DIR)/moepcb_fault_report.c \
+		$(SRC)/Peripheral/src/ch32v20x_flash.c \
+		$(SRC)/Peripheral/src/ch32v20x_rtc.c \
+		$(SRC)/Peripheral/src/ch32v20x_pwr.c \
+		$(SRC)/Peripheral/src/ch32v20x_bkp.c \
+		$(SRC)/Peripheral/src/ch32v20x_iwdg.c $(DEBUG)/debug.c \
+		$(BLE_SCHEDULER_SOURCE) $(STARTUP) -nostdlib \
+		-T$(BLE_LINKER_SCRIPT) $(BLE_SDK_LDFLAGS) \
+		-Wl,--gc-sections,-Map=$(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).map -o $@
+	@if $(CROSS_COMPILE)nm $@ | grep -qE '^[0-9a-fA-F]+ [Tt] Panel_Key_OnMidiToggle$$'; then \
+		echo "PASS: dual image overrides the panel key's MIDI tier"; \
+	else \
+		echo "FAIL: Panel_Key_OnMidiToggle is not a strong definition; the key would not switch" >&2; \
+		exit 1; \
+	fi
+	@if $(CROSS_COMPILE)nm -n $@ | awk '$$3 == "BB_IRQHandler" && $$2 ~ /^[Tt]$$/ { found = 1 } END { exit found ? 0 : 1 }'; then \
+		echo "PASS: USB+Dual+VCP+BLE runtime BB_IRQHandler is a strong definition"; \
+	else \
+		echo "FAIL: USB+Dual+VCP+BLE runtime BB_IRQHandler is missing or weak" >&2; \
+		exit 1; \
+	fi
+	$(IRQ_MRET_CHECK) $@
+	python3 tools/check_cfg_desc.py --cfg-symbol MyCfgDescrDapV2 --cfg-symbol MyCfgDescrMidi --quiet $@
+	$(SIZE) $@
+
+$(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
 $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf: $(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_BLE_PANEL_SOURCES) $(BLE_ADAPTER_SOURCES) $(DAP_DIR)/moepcb_ble_irq.c \
@@ -1502,4 +1599,12 @@ check: check-sdk
 		$(filter-out $(DAP_DIR)/usb_dap_v2.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
 		$(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_MIDI_SOURCES) \
 		$(USB_DAP_NATIVE_RUNTIME_VCP_BLE_PANEL_SOURCES)
+# ... and the run-time switch, which is a fourth shape: both personalities in one
+# image. Its descriptor file compiles both arms of the configuration table and
+# its driver has a dispatch neither single-personality build sees, so a check
+# that only ever saw those two proves nothing about this one.
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DREIMU_CDC_VCP -DREIMU_DUAL_TRANSPORT -fsyntax-only \
+		$(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
+		$(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_BLE_PANEL_SOURCES) \
+		$(USB_DAP_NATIVE_RUNTIME_DUAL_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -nostartfiles -fsyntax-only $(DAP_DIR)/h1_pinmap_main.c

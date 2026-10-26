@@ -2131,6 +2131,20 @@ uint32_t LED_Animation_Millis(void)
     return LED_Millis();
 }
 
+void LED_Animation_ResyncTimebase(void)
+{
+    /* Put SysTick back exactly as LED_TickStart() leaves it. Needed by callers
+     * that hand the timer to SDK code which reprograms and then stops it -- the
+     * USB driver's Delay_Us()/Delay_Ms() both do. LED_Millis() already repairs
+     * that lazily on its next call, so this is not a correctness fix; it is so
+     * the repair happens at a known point instead of inside whichever service
+     * touches the clock first, and so the phase reference is reset together
+     * with the counter. elapsed_ms is deliberately left alone: it is the
+     * animation's monotonic clock, not a wall clock, and rewinding it would
+     * restart frame scheduling from zero. */
+    LED_TickStart();
+}
+
 void LED_Animation_Service(void)
 {
     if ((int32_t)(LED_Millis() - next_frame_ms) < 0)

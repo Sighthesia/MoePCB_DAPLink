@@ -1,6 +1,8 @@
 # 面板键的三个动作：触摸锁定 / 蓝牙开关 / MIDI 模式
 
-2026-10-26。实现前的设计稿。**状态：步 1、步 2、步 3 已实现（均未上机），步 4 待做。**
+2026-10-26。实现前的设计稿。**状态：步 1~4 全部实现（均未上机）。**
+第 4 步（运行时切换）见 §6 与 `usb-dap-native-runtime-dual`。**§3 里「互斥规则」那一行
+是我写错的，已在原文位置改正并说明。**
 
 ## 1. 目标与已定决策
 
@@ -46,7 +48,7 @@ MIDI 类通常走系统自带 `usbd.sys`/`winmm`，不需要 Zadig，但**未实
 | 镜像 | 短按 | ≥1.5 s | ≥3 s |
 |---|---|---|---|
 | `cirno_lights_touch` / `_hsi` | 锁定 | *忽略* | *忽略* |
-| `cirno_usb_dap_native_runtime_vcp` | 锁定 | 蓝牙广播开/关 | MIDI 开/关 |
+| `cirno_usb_dap_native_runtime_dual` | 锁定 | 蓝牙广播开/关 | DAP v2 ⇄ MIDI 人格切换 |
 
 **判定在松开时做，不在按下时做。** 理由：按时长分级就必然要知道按了多久，
 按下即触发会让"想长按结果被当成短按"。代价是短按锁定的响应延迟约 50 ms（松手即响应），
@@ -64,8 +66,21 @@ MIDI 类通常走系统自带 `usbd.sys`/`winmm`，不需要 Zadig，但**未实
 但要避免连续调用被合并——需要一个新的小接口 `LED_Animation_Blink(uint8_t times)`
 或直接操作背光（`Backlight_Set` + 时长）。**倾向前者**：灯效层已经拥有背光。
 
-**互斥规则**：MIDI 模式下按键短按仍可锁定；长按蓝牙在 MIDI 模式下**改为切回 DAP**
-（因为 MIDI 模式下没有 BLE 可关）。
+**互斥规则**：MIDI 模式下按键短按仍可锁定。
+
+> ⚠️ 这一条原来是「长按蓝牙在 MIDI 模式下**改为切回 DAP**（因为 MIDI 模式下没有 BLE 可关）」——
+> **这是错的**，实现时已按下面的规则改掉。MIDI 人格与 DAP v2 人格是**同一个镜像**
+> （`usb-dap-native-runtime-dual`）里的两个 USB 配置，BLE 栈、广播开关、断连门控在两种人格下
+> 完全一样，MIDI 模式下蓝牙照样可以开关。所以三档在两种人格下语义**完全一致**：
+>
+> | 按住时长 | 两种人格下都是 |
+> |---|---|
+> | < 1.5 s | 触摸锁定 |
+> | ≥ 1.5 s | 蓝牙广播开/关 |
+> | ≥ 3 s | DAP v2 ⇄ MIDI 人格切换 |
+>
+> 只有"固件只有一种人格"的镜像（旧 `usb-dap-native-runtime-midi`、`lights_touch*`）例外：
+> 前者 ≥3 s 仍是占位 3 闪，后者两档都编掉。
 
 ## 4. 蓝牙开关
 
@@ -116,7 +131,17 @@ USB-MIDI 事件包是 4 字节固定长度，天然对齐，不需要 running st
 本板改用现有 `LED_Animation_Acknowledge()` + 一次短暂的单灯闪（复用
 `LED_PATTERN_STAR` 的闪点路径或 `led_animation.c` 新增 `LED_Animation_NoteOn(uint8_t note)`）。
 
-### 5.3 切换流程
+### 5.3 切换流程 —— **完成（未上机）**
+
+实现见 `firmware/dap/usb_personality.c/.h`。骨架与原设计一致，差别只有两点，都是为
+了让"拔插"真的发生，说明写在代码注释里：
+
+- 按键只**记录**请求，实际动作在主循环的 `USB_Personality_Service()` 里做（原设计没写谁做、
+  在哪个上下文做；不能在按键处理里做，那里离动画/触摸/ADC 太近，而这个动作要占住 USB 十几毫秒）。
+- 关设备之后、重开之前，额外把 D+ 拉低一段时间：`USBFS_Device_Init(DISABLE)` 只是清掉
+  `bUC_DEV_PU_EN`（上拉），要主机判定"拔掉"还得**保持**这段时间，且 `PD_DIS` 极性是反的
+  （0 = 下拉使能）。SDK 的 `Init(ENABLE)` 里那一行 `UD_PD_DIS | UD_PORT_EN` 从来不是
+  "拔插"，它只是"上下拉都就位"。
 
 ```
 切 MIDI:
@@ -142,9 +167,31 @@ USB-MIDI 事件包是 4 字节固定长度，天然对齐，不需要 running st
 | 1 | 按键手势分级（仅时长 → 动作映射），三个动作先用占位回调 | ✅ 上机看背光闪几次 | 低 |
 | 2 | 蓝牙广播开关 + 断连门控（**完成，未上机**） | ✅ `nRF Connect` 看广播消失 | 中 |
 | 3 | MIDI 描述符 + 端点复用 + Note On 驱动灯（**静态构建完成，未上机**） | ✅ 主机认出 MIDI 设备 → 弹个音 | 高（描述符/枚举） |
-| 4 | 运行时切换 + 重新枚举 | ✅ 来回切 10 次不挂 | 最高 |
+| 4 | 运行时切换 + 重新枚举（**完成，未上机**） | ✅ 来回切 10 次不挂 | 最高 |
 
-**步 4 必须单独上机验证**，且要先证明"切回 DAP 后 pyOCD 仍能 attach"。
+**步 4 已实现**（见下节），但**必须单独上机验证**，且要先证明"切回 DAP 后 pyOCD 仍能 attach"。
+
+### 步 4 状态：2026-10-26 完成（未上机）
+
+- 新 target `usb-dap-native-runtime-dual` → `build/cirno_usb_dap_native_runtime_dual.bin`。
+  源列表 = VCP 的 + `usb_midi.c` + `usb_personality.c` + `panel_key_midi.c`，
+  宏为 `-DREIMU_DUAL_TRANSPORT`，**不定义** `REIMU_MIDI_MODE`（那个宏的意思是"本镜像没有 v2 接口"，
+  与本镜像相反；两个同时定义在描述符文件里是 `#error`）。**不进 `build.sh` 出货清单。**
+- 描述符：`usb_hid_probe_desc.c` 里三块（HID / EP3·EP4 / CDC）拼出四套配置，
+  dual 镜像拿到 `MyCfgDescrDapV2`(130) 与 `MyCfgDescrMidi`(195) 两个数组，各自一条编译期长度断言。
+  两块描述符的字节与 `vcp` / `midi` 两个单人格镜像**逐字节相同**（同一份宏展开）。
+- `check_cfg_desc.py` 现在按符号名找**每一个** `MyCfgDescr*` 并逐个独立校验，报错带配置名；
+  `--cfg-symbol` 让 build 规则把"要检的集合"钉死（dual 规则用两次，`vcp` 规则不变）。
+  新增独立导出脚本 `dump_cfg_desc.py`（与校验器不共享代码）。
+- ISR 里的分派用"读一个字节 + 直接调用"，不用函数指针：理由写在 `usb_hid_probe_device.c`
+  的分派处（指针是第二个真相，与人格字节不同步时会把 DAP 命令喂给 MIDI 解码器）。
+- **新增闸门**：人格切换期间（`uUSB_Quiescing`）USB 中断清标志后直接返回，
+  所以切换窗口里的在途传输不会被重新入队、也不会在寄存器被重建时继续跑。
+- 撤销了一处原计划：不在切换窗口里逐个端点 NAK。`INT_EN` 只有 SUSPEND/BUS_RST/TRANSFER，
+  一次 OUT 只要 NAK 出去就再也进不来中断，直接 return 已经够了；逐个改 `UEPn_RX_CTRL`
+  反而多四条要维护的路径。
+- **未做的**：上机。主机是否真的看到断开→重连、来回切 10 次是否都恢复、切回后 pyOCD 能否
+  attach、Windows 上 WinUSB 绑定是否要重做，全部未实测。
 
 ### 步 1 状态：2026-10-26 完成（未上机）
 

@@ -95,11 +95,14 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=$TC <target>
 `usb-dap-native-runtime`（出货镜像去掉第三个接口，台面对照用）、
 `usb-dap-native-runtime-observe`（VCP 镜像 + **对端扫描**（Central 角色），读数见 `BLE_DIAG.md` 0x16 节；
 Observer 角色已被库否决 `0x18`，勿回退；共存已上机 7/7 PASS，扫描不受 NUS 连接影响）、
-`usb-dap-native-runtime-midi`（**USB-MIDI 实验镜像**，产物 `build/cirno_usb_dap_native_runtime_midi.bin`：
+`usb-dap-native-runtime-midi`（**USB-MIDI 单人格镜像**，产物 `build/cirno_usb_dap_native_runtime_midi.bin`：
 接口 1 的 CMSIS-DAP v2 换成 AudioControl + MIDIStreaming，收 Note On 点亮一颗随机 LED；
 DAP v1(HID)、CDC 虚拟串口、BLE、灯效、触摸全不变。⚠️ **这个镜像里没有 DAP v2，
 所以 OpenOCD 用不了**（它的 cmsis-dap 驱动要厂商 bulk 接口），pyOCD 自动回落到 HID v1。
 不进 `build.sh` 出货清单；验证见 `firmware/tools/MIDI_MODE.md`）、
+`usb-dap-native-runtime-dual`（**两套人格 + 运行时切换**，产物 `build/cirno_usb_dap_native_runtime_dual.bin`：
+VCP 镜像加 `usb_midi.c`，面板键 ≥3 s 在 DAP v2 与 USB-MIDI 之间切，切换会**重新枚举**。
+详见下面「USB 人格切换」节。不进 `build.sh` 出货清单）、
 `daplink` / `usb-dap-native` / `usb-hid-probe`、
 `swd-selftest` / `swd-selftest-reimu`（SWD 上电自检，PB13/PB15 与 PA5/PA7 两版）、
 `touch-selftest` / `touch-selftest-baseline`（触摸阈值 / 基线自检）、
@@ -216,13 +219,16 @@ done
   判定入口是 `Touch_Input_SetLocked()/Locked()/ToggleLock()`（`touch_input.c`），按键驱动是 `key_input.c`。
   视觉：锁定期间 PA6 背光常亮（`LED_Animation_SetLocked()`，在 `RenderFrame()` 里和 angry 取或），
   每次翻转再打一次 `LED_Animation_Acknowledge()`。**不做多击**。
-- **按键按时长分三档**（`firmware/dap/panel_key.c`，两个镜像共用）：
+- **按键按时长分三档**（`firmware/dap/panel_key.c`，各镜像共用）：
 
-  | 按住时长 | `cirno_usb_dap_native_runtime_vcp` | `cirno_lights_touch` / `_hsi` |
-  |---|---|---|
-  | < 1.5 s | 切触摸锁定 | 切触摸锁定 |
-  | ≥ 1.5 s | **蓝牙广播开关**（1 闪=开、2 闪=关、4 闪=栈拒绝） | 忽略（静默，连闪都不闪） |
-  | ≥ 3 s | MIDI/DAP 模式（**目前仍是占位**：背光闪 3 次） | 忽略（静默） |
+  | 按住时长 | `usb-dap-native-runtime-dual` | `cirno_usb_dap_native_runtime_vcp` | `cirno_lights_touch` / `_hsi` |
+  |---|---|---|---|
+  | < 1.5 s | 切触摸锁定 | 切触摸锁定 | 切触摸锁定 |
+  | ≥ 1.5 s | **蓝牙广播开关**（1 闪=开、2 闪=关、4 闪=栈拒绝） | 同左 | 忽略（静默，连闪都不闪） |
+  | ≥ 3 s | **DAP v2 ⇄ MIDI 人格切换**（3 闪=切到 MIDI、1 闪=切回、4 闪=没切） | 无实现，静默（单人格镜像没有可切的东西） | 忽略（静默） |
+
+  三档在 dual 镜像的**两种人格下语义完全一样**：BLE 是独立栈，与 USB 人格无关；
+  旧设计稿里"MIDI 模式下把长按蓝牙改成切回 DAP"是错的，已在设计稿 §3 改正。
 
   - **判定在松开时做**，不在按下时做：按时长分级就必须知道按了多久，按下即触发会让"想长按"先被当成短按。
     代价是短按锁定在松手后约 50 ms 才响应，手感上察觉不到。
@@ -232,14 +238,16 @@ done
     不是"关=2 闪"里的那 2 次单独出现**，数闪要数松手之后的那一串。
   - `lights_touch` 的两个长档由 Makefile 的 `-DPANEL_KEY_NO_RADIO` 编译掉：那镜像没有蓝牙也没有 USB，
     让它承认一个不存在的开关是骗人的，所以长按什么都不做、也不闪。
-  - `Panel_Key_OnMidiToggle()` 仍是**弱符号占位**（3 闪）。蓝牙那一档已是真实实现：
-    `firmware/dap/panel_key_ble.c` 里的**强定义**，只编进 VCP 镜像。
+  - 蓝牙那一档：`firmware/dap/panel_key_ble.c` 的**强定义**，编进 VCP 族镜像（含 dual）。
+    MIDI/人格那一档：`firmware/dap/panel_key_midi.c` 的**强定义**，只编进 dual 镜像；
+    其余镜像落回 `panel_key.c` 的弱占位（静默 —— 不再闪 3 次假反馈，单人格镜像没有可切的东西）。
     ⚠️ 强/弱靠 `panel_key.h` 的声明决定：那里**不能**给这两个钩子加 `__attribute__((weak))`——
     定义会继承 weak，链接器于是留下 `panel_key.c` 的占位、丢掉真实实现，而所有构建检查照样全绿（踩过一次）。
   - 时长是 `LED_Animation_Millis()` 毫秒（轮询时基，会被 ADC 阻塞吃 tick），**不是墙上时间**：
     实测按住会比秒表略短，方向是"要多按一点"，对 1.5 s/3 s 无影响，**不能当精确定时器用**。
   - `touch_telemetry` 镜像**故意不接手势分级**，它只保留 `Key_Input_Pressed()` 的短按锁定（只翻 lock 列）。
-- 两个镜像的主循环写法一致：`Key_Input_Service(); Panel_Key_Service();` —— 后者自己问
+- 各镜像主循环写法一致：`Key_Input_Service(); Panel_Key_Service();`（dual 镜像在其后多一行
+  `USB_Personality_Service()`）—— 后者自己问
   `Key_Input_Pressed()/Released()` 并执行动作，所以主循环只有一次调用、不可能把顺序搞错；
   它仍排在 `Touch_Input_Service()` 之前（锁定的那一下不能同时点到焊盘）。
   ⚠️ `Key_Input_Pressed()` / `Key_Input_Released()` 都是**读后即清**的一次性边沿，不是"保持到下一次 Service"的标志位。
@@ -338,6 +346,52 @@ done
   以及"断链先于关广播"的调用顺序。
 - **未上机**：空中是否真的安静、重开广播的延迟、`GAPRole_TerminateLink()` 在主循环里被拒的可能性，
   都还没有实测。
+
+### USB 人格切换（面板键长按 ≥3 s，仅 `usb-dap-native-runtime-dual`）
+
+DAP v2 与 USB-MIDI 抢同一对端点（EP3 OUT / EP4 IN），EP0~EP7 一个不多，**两种人格互斥**。
+用户已确认：**用 MIDI 的时候不需要探针**，所以这两者是"换一种设备"，不是"同时具备"。
+
+```bash
+make -C firmware usb-dap-native-runtime-dual
+wchisp flash firmware/build/cirno_usb_dap_native_runtime_dual.bin   # 先让芯片进 4348:55e0
+```
+
+| 按住时长 | 动作 | 背光反馈 |
+|---|---|---|
+| < 1.5 s | 触摸锁定 | 锁定状态常亮 |
+| ≥ 1.5 s | 蓝牙广播开/关 | 1 闪 = 开，2 闪 = 关，4 闪 = 栈拒绝 |
+| ≥ 3 s | **切到** MIDI / **切回** DAP v2 | 3 闪 = 切到 MIDI，1 闪 = 切回 DAP，4 闪 = 没切 |
+
+**切换 = 重新枚举。** 设备会消失再出现（同一 VID:PID `1a86:8019`），代价必须提前知道：
+
+- 主机侧一切会话全断：pyOCD/OpenOCD 会话、开着的 `/dev/ttyACM*`、开着的 MIDI 端口。
+- **v1 与串口在两种人格下都在**：CMSIS-DAP v1（HID，EP1/EP2）和 CDC 虚拟串口（EP5/6/7）随人格切换
+  一起重枚举，但都会回来。pyOCD 在 MIDI 人格下自动回落到 HID v1 继续能用；**OpenOCD 不行**
+  （它要厂商 bulk 接口），要在 DAP v2 人格下调试。
+- **Windows**：切到 MIDI 时 MI_01 位置变成 Audio/MIDIStreaming，**切回 DAP v2 后可能要重新用
+  Zadig 绑 WinUSB**（系统不会记住另一个配置下的绑定）。MIDI 类本身走系统驱动，不需要 Zadig。
+- 人格不落盘：重新上电永远回到 DAP v2。
+
+实现要点（改这块前先读）：
+
+- `firmware/dap/usb_personality.c/.h` 是唯一状态持有者。`USB_Personality_Set()` **只记录请求**，
+  真正断开/重开在 `USB_Personality_Service()`（主循环，紧跟 `Panel_Key_Service()`）里做。
+- **D+ 断开边沿**：`USBFS_Device_Init(DISABLE)` 只是让 `bUC_DEV_PU_EN` 归零（上拉没了），
+  之后必须把 `UDEV_CTRL` 写成 `PORT_EN`（即 `PD_DIS`=0，**下拉使能**：这个位是反极性）并保持 ~5 ms，
+  再 `Init(ENABLE)`。SDK 里 `UD_PD_DIS | UD_PORT_EN` 那一行是"上下拉就位"，**不是**拔插动作。
+  细节与 USB 2.0 的去抖数字写在 `usb_personality.c` 文件头。
+- 人格切换期间 `USBFS_IRQHandler_C()` 清中断标志后直接返回（`uUSB_Quiescing`）：
+  切换窗口里到达的包既不会被排队，也不会在寄存器被重建时继续跑。EP3 分派按人格字节走，
+  **不用函数指针**（理由写在分派处）。
+- **两块配置描述符**：`MyCfgDescrDapV2`(130) / `MyCfgDescrMidi`(195)，与 `vcp`/`midi` 两个单人格
+  镜像逐字节相同（同一份宏）。`MyCfgDescr` 在这个镜像里只是"启动人格的数组"的别名，
+  运行态一律经 `USB_Descriptor_Config()` / `USB_Descriptor_ConfigLen()`。
+- 字符串索引 4 有两种含义（"CMSIS-DAP v2" / "Cirno MIDI"），按人格取。
+- 闸门：`python3 firmware/tools/check_cfg_desc.py build/cirno_usb_dap_native_runtime_dual.elf`
+  —— **两套都要 PASS**，失败信息带配置名。想直接看字节用 `firmware/tools/dump_cfg_desc.py`。
+- **未上机**：主机是否真的看到断开→重连、来回切是否都恢复、切回后 pyOCD 能否 attach，全部未实测；
+  这也是它还不进出货清单的原因。
 
 ### 灯效选型
 

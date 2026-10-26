@@ -25,14 +25,21 @@
  *   EP6 IN     interface 4  CDC  data        bridge -> host
  *   EP7 IN     interface 3  CDC  ctl         SERIAL_STATE notification
  *
- * Everything here is gated on both REIMU_MIDI_MODE and REIMU_DAP_V2: the MIDI
- * function itself is the gate, but the endpoint wiring (buffers, UEPn_MOD, the
- * EP3/EP4 interrupt cases) is shared with the v2 transport in the driver and
- * lives under REIMU_DAP_V2 there. A MIDI image therefore defines both macros,
- * and REIMU_MIDI_MODE additionally says "there is no v2 interface": the
- * descriptor, the DAP runtime adapter and the panel key all read it that way.
+ * Everything here is gated on (REIMU_MIDI_MODE or REIMU_DUAL_TRANSPORT) and on
+ * REIMU_DAP_V2: the MIDI function itself is the gate, but the endpoint wiring
+ * (buffers, UEPn_MOD, the EP3/EP4 interrupt cases) is shared with the v2
+ * transport in the driver and lives under REIMU_DAP_V2 there. A MIDI image
+ * therefore defines REIMU_DAP_V2 as well.
+ *
+ * The two personalities that carry this file differ in one respect only:
+ * REIMU_MIDI_MODE additionally says "there is no v2 interface in this build"
+ * (the descriptor, the DAP runtime adapter and the panel key read it that way),
+ * while REIMU_DUAL_TRANSPORT keeps both interfaces compiled in and chooses at
+ * run time (usb_personality.h). Everything below is identical for both: the
+ * ring, the Note On decode and the service loop do not care which build they are
+ * in, only whether packets are arriving.
  */
-#if defined(REIMU_MIDI_MODE) && defined(REIMU_DAP_V2)
+#if (defined(REIMU_MIDI_MODE) || defined(REIMU_DUAL_TRANSPORT)) && defined(REIMU_DAP_V2)
 
 #ifndef REIMU_USB_MIDI_H
 #define REIMU_USB_MIDI_H
@@ -103,4 +110,4 @@ extern uint32_t USB_MIDI_GetDroppedEvents(void);
 extern uint32_t USB_MIDI_GetNoteOnCount(void);
 
 #endif /* REIMU_USB_MIDI_H */
-#endif /* REIMU_MIDI_MODE && REIMU_DAP_V2 */
+#endif /* (REIMU_MIDI_MODE || REIMU_DUAL_TRANSPORT) && REIMU_DAP_V2 */

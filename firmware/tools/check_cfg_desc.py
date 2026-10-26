@@ -43,6 +43,8 @@ from elftools.elf.sections import SymbolTableSection
 KNOWN_DESCRIPTORS = (
     "MyDevDescr",
     "MyCfgDescr",
+    "MyCfgDescrDapV2",
+    "MyCfgDescrMidi",
     "MyLangDescr",
     "MyManuInfo",
     "MyProdInfo",
@@ -52,6 +54,18 @@ KNOWN_DESCRIPTORS = (
     "MyMidiInfo",
     "MyHIDReportDesc",
 )
+
+# Configuration descriptors, in the order they are reported. A
+# single-personality image defines exactly one of them (MyCfgDescr); the dual
+# image (REIMU_DUAL_TRANSPORT) defines the other two and no MyCfgDescr at all,
+# because it presents one of them at a time and chooses at run time.
+#
+# Both of a dual image's configurations have to pass every check below, one at a
+# time and independently: they are two different devices as far as a host is
+# concerned, enumerated at different moments, and "the DAP one is fine" says
+# nothing about the MIDI one. Checking only the first symbol found would have
+# made this whole gate blind to exactly the configuration the switch exists for.
+CONFIG_DESCRIPTORS = ("MyCfgDescr", "MyCfgDescrDapV2", "MyCfgDescrMidi")
 
 DESC_DEVICE = 0x01
 DESC_CONFIG = 0x02
@@ -1125,6 +1139,14 @@ def main():
     ap.add_argument("elf", help="built ELF to inspect")
     ap.add_argument("--quiet", action="store_true",
                     help="only print problems and the summary")
+    ap.add_argument("--cfg-symbol", action="append", default=None,
+                    metavar="NAME",
+                    help="check this configuration array too/only. Repeatable. "
+                         "Discovery is by name anyway, so this exists for two "
+                         "reasons: a build rule can pin the exact set it means "
+                         "to check (a dual image has two), and a renamed or "
+                         "dropped array fails the build instead of being quietly "
+                         "skipped as 'not found'.")
     args = ap.parse_args()
 
     try:
@@ -1134,9 +1156,29 @@ def main():
         return 1
 
     rep = Report()
-    missing = [n for n in ("MyDevDescr", "MyCfgDescr") if n not in syms]
-    if missing:
-        print("error: %s does not define %s" % (args.elf, ", ".join(missing)),
+    if "MyDevDescr" not in syms:
+        print("error: %s does not define MyDevDescr" % args.elf, file=sys.stderr)
+        return 1
+    # A dual image carries two configurations and no single MyCfgDescr; every
+    # other image carries exactly that one. Anything else means the ELF was
+    # built with neither of the descriptor branches -- or with a third one this
+    # gate has not been taught about -- and is refused rather than half-checked.
+    #
+    # --cfg-symbol narrows the set to what the build rule asked for, and a
+    # requested symbol that is not in the ELF is an error rather than a skip:
+    # "the image I built does not carry the configuration I told it to check" is
+    # exactly what a mis-wired target looks like.
+    if args.cfg_symbol:
+        absent = [n for n in args.cfg_symbol if n not in syms]
+        if absent:
+            print("error: %s does not define %s (asked for by --cfg-symbol)"
+                  % (args.elf, ", ".join(absent)), file=sys.stderr)
+            return 1
+        configs = list(args.cfg_symbol)
+    else:
+        configs = [name for name in CONFIG_DESCRIPTORS if name in syms]
+    if not configs:
+        print("error: %s defines none of %s" % (args.elf, ", ".join(CONFIG_DESCRIPTORS)),
               file=sys.stderr)
         return 1
 
@@ -1144,41 +1186,58 @@ def main():
 
     check_device(syms["MyDevDescr"], rep)
 
-    desc = walk_config(syms["MyCfgDescr"], rep)
-    if desc is not None:
-        print("\ninterfaces:")
-        for iface in desc["interfaces"]:
-            names = {0x01: "Audio", 0x02: "CDC comm", 0x03: "HID",
-                     0x0A: "CDC data", 0xFF: "vendor"}
-            eps = ",".join("%d%s/attr%d" % (e, desc["endpoints"][e]["direction"],
-                                           desc["endpoints"][e]["attr"])
-                           for e in iface["endpoints"])
-            print("  %d  %-9s class 0x%02X subclass 0x%02X  [%s]  iInterface %d"
-                  % (iface["number"], names.get(iface["class"], "?"),
-                     iface["class"], iface["subclass"], eps, iface["iinterface"]))
-        print("endpoints:")
-        for epnum in sorted(desc["endpoints"]):
-            ep = desc["endpoints"][epnum]
-            attr = {0: "control", 2: "bulk", 3: "interrupt"}.get(ep["attr"],
-                                                                 "other")
-            print("  EP%d %-3s %-9s wMaxPacket %d  bInterval %d"
-                  % (epnum, ep["direction"], attr, ep["maxpkt"], ep["interval"]))
-        for iad in desc["iads"]:
-            print("IAD at %d: interfaces %d..%d, class 0x%02X"
-                  % (iad["offset"], iad["first"],
-                     iad["first"] + iad["count"] - 1, iad["class"]))
+    # Every configuration is walked and reported on its own, because every one
+    # of them is a device a host will see at some point.
+    descriptions = {}
+    for name in configs:
+        if len(configs) > 1:
+            print("\n-- configuration %s" % name)
+        cfg_rep = Report()
+        desc = walk_config(syms[name], cfg_rep)
+        if desc is not None:
+            print("\ninterfaces:")
+            for iface in desc["interfaces"]:
+                names = {0x01: "Audio", 0x02: "CDC comm", 0x03: "HID",
+                         0x0A: "CDC data", 0xFF: "vendor"}
+                eps = ",".join("%d%s/attr%d" % (e, desc["endpoints"][e]["direction"],
+                                               desc["endpoints"][e]["attr"])
+                               for e in iface["endpoints"])
+                print("  %d  %-9s class 0x%02X subclass 0x%02X  [%s]  iInterface %d"
+                      % (iface["number"], names.get(iface["class"], "?"),
+                         iface["class"], iface["subclass"], eps, iface["iinterface"]))
+            print("endpoints:")
+            for epnum in sorted(desc["endpoints"]):
+                ep = desc["endpoints"][epnum]
+                attr = {0: "control", 2: "bulk", 3: "interrupt"}.get(ep["attr"],
+                                                                     "other")
+                print("  EP%d %-3s %-9s wMaxPacket %d  bInterval %d"
+                      % (epnum, ep["direction"], attr, ep["maxpkt"], ep["interval"]))
+            for iad in desc["iads"]:
+                print("IAD at %d: interfaces %d..%d, class 0x%02X"
+                      % (iad["offset"], iad["first"],
+                         iad["first"] + iad["count"] - 1, iad["class"]))
 
-        cdc = check_cdc(desc, rep)
-        if cdc is None and any(i["class"] == CLASS_CDC_DATA for i in desc["interfaces"]):
-            rep.error("a CDC data interface exists without a matching "
-                      "ACM control interface")
+            cdc = check_cdc(desc, cfg_rep)
+            if cdc is None and any(i["class"] == CLASS_CDC_DATA for i in desc["interfaces"]):
+                cfg_rep.error("a CDC data interface exists without a matching "
+                              "ACM control interface")
 
-        check_midi(desc, rep)
+            check_midi(desc, cfg_rep)
+
+        # The per-configuration report is merged into the file-level one, with
+        # the configuration's name in front of every message: two tables that
+        # both fail must be readable as two failures, not as one repeated line.
+        for note in cfg_rep.notes:
+            rep.notes.append(note if len(configs) == 1 else "%s: %s" % (name, note))
+        for err in cfg_rep.errors:
+            rep.errors.append(err if len(configs) == 1 else "%s: %s" % (name, err))
+        descriptions[name] = desc
 
     print("\nstrings:")
     string_indices = {}
     for name, blob in syms.items():
-        if name in ("MyCfgDescr", "MyDevDescr", "MyHIDReportDesc", "MyLangDescr"):
+        if name in CONFIG_DESCRIPTORS or name in ("MyDevDescr", "MyHIDReportDesc",
+                                                  "MyLangDescr"):
             continue
         if not name.startswith("My") or len(blob) < 2:
             continue
@@ -1204,33 +1263,59 @@ def main():
 
     # The device descriptor's string indexes are 1-based into the Lang-0 list.
     dev = syms["MyDevDescr"]
-    # Index 4 is "CMSIS-DAP v2" in the probe image and "Cirno MIDI" in the MIDI
-    # one; exactly one of the two symbols exists in any given build, so the
-    # check below resolves the slot to whichever is linked instead of having to
-    # know which image it is looking at.
-    expected = {
-        1: "MyManuInfo",
-        2: "MyProdInfo",
-        3: "MySerNumInfo",
-        4: "MyDapV2Info" if "MyDapV2Info" in syms else "MyMidiInfo",
-        5: "MyCdcInfo",
-    }
+    # Index 4 is "CMSIS-DAP v2" in the probe personality and "Cirno MIDI" in the
+    # MIDI one. A single-personality image links exactly one of the two symbols;
+    # a dual image links both and picks per configuration. So the slot is
+    # resolved per configuration, and a configuration whose interface points at
+    # index 4 is required to find the name that belongs to IT -- that is the
+    # check that catches a dual image serving "CMSIS-DAP v2" over the
+    # MIDIStreaming interface, which no host would report as an error.
+    def string_table_for(cfg_name):
+        table = {
+            1: "MyManuInfo",
+            2: "MyProdInfo",
+            3: "MySerNumInfo",
+            4: "MyMidiInfo" if "MyCfgDescrMidi" == cfg_name else "MyDapV2Info",
+            5: "MyCdcInfo",
+        }
+        if "MyCfgDescrMidi" != cfg_name and "MyDapV2Info" not in syms:
+            # The MIDI image names index 4 after its MIDIStreaming interface and
+            # has no v2 one at all; only a dual image has both.
+            table[4] = "MyMidiInfo"
+        return table
+
     for index in (dev[14], dev[15], dev[16]):
-        if index and index not in expected:
+        if index and index not in (1, 2, 3, 5):
             rep.error("a device descriptor field uses string index %d, which "
-                      "is not one of %s" % (index, sorted(expected)))
-    if desc is not None:
+                      "is not one of the slots this device serves" % index)
+    for cfg_name, desc in descriptions.items():
+        if desc is None:
+            continue
+        expected = string_table_for(cfg_name)
         for iface in desc["interfaces"]:
-            if iface["iinterface"] and iface["iinterface"] not in expected:
+            if not iface["iinterface"]:
+                continue
+            if iface["iinterface"] not in expected:
                 rep.error("interface %d uses string index %d, which is not one "
                           "of %s" % (iface["number"], iface["iinterface"],
                                      sorted(expected)))
-            elif iface["iinterface"]:
-                if expected[iface["iinterface"]] not in syms:
-                    rep.error("interface %d is named by string index %d, but "
-                              "%s is not in this build"
-                              % (iface["number"], iface["iinterface"],
-                                 expected[iface["iinterface"]]))
+                continue
+            symbol = expected[iface["iinterface"]]
+            if symbol not in syms:
+                rep.error("interface %d is named by string index %d, but %s is "
+                          "not in this build"
+                          % (iface["number"], iface["iinterface"], symbol))
+            else:
+                # Name and array length have to agree: iInterface 4 points at a
+                # 22-byte "Cirno MIDI" in one configuration and a 26-byte
+                # "CMSIS-DAP v2" in the other, and a host that reads the wrong
+                # one gets a truncated name, not an error.
+                try:
+                    text, _declared, _actual = parse_string_descriptor(syms[symbol])
+                except ValueError:
+                    continue  # already reported above
+                rep.ok("%s: interface %d (index %d) is named %r by %s"
+                       % (cfg_name, iface["number"], iface["iinterface"], text, symbol))
 
     if not args.quiet:
         print("\nchecks:")
@@ -1243,7 +1328,11 @@ def main():
             print("FAIL  " + err)
         print("\n%d problem(s) found in %s" % (len(rep.errors), args.elf))
         return 1
-    print("PASS  %s: configuration descriptor is structurally sound" % args.elf)
+    if len(configs) > 1:
+        print("PASS  %s: all %d configuration descriptors (%s) are structurally "
+              "sound" % (args.elf, len(configs), ", ".join(configs)))
+    else:
+        print("PASS  %s: configuration descriptor is structurally sound" % args.elf)
     return 0
 
 

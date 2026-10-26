@@ -38,7 +38,13 @@
  * problem here -- each packet already knows its own length, which is exactly
  * the case serial MIDI gets wrong.
  */
-#if defined(REIMU_MIDI_MODE) && defined(REIMU_DAP_V2)
+/* Two builds carry this file: the single-personality MIDI image
+ * (REIMU_MIDI_MODE) and the dual image (REIMU_DUAL_TRANSPORT), where MIDI is one
+ * of two personalities the run time can present. Both need REIMU_DAP_V2 as well,
+ * because that macro is what wires EP3/EP4 in the driver -- it is not a statement
+ * about which interface exists, despite the name. Any other image that linked
+ * this file would have no endpoint to receive on, so they compile to nothing. */
+#if (defined(REIMU_MIDI_MODE) || defined(REIMU_DUAL_TRANSPORT)) && defined(REIMU_DAP_V2)
 
 #include "ch32v20x.h"
 #include "usb_hid_probe_device.h"
@@ -249,4 +255,4 @@ uint32_t USB_MIDI_GetNoteOnCount(void)
     return midi_note_on;
 }
 
-#endif /* REIMU_MIDI_MODE && REIMU_DAP_V2 */
+#endif /* (REIMU_MIDI_MODE || REIMU_DUAL_TRANSPORT) && REIMU_DAP_V2 */

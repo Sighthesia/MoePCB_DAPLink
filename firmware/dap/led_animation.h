@@ -29,6 +29,19 @@ void LED_Animation_Service(void);
  * opening a second timer -- STK_CTLR's STRE bit must not be disturbed. */
 uint32_t LED_Animation_Millis(void);
 
+/* Re-arm the SysTick frame clock after someone else has taken it apart.
+ *
+ * The USB driver's Delay_Us()/Delay_Ms() reprogram SysTick and stop it; the SDK
+ * owns those functions and they will keep doing it. LED_Millis() repairs that
+ * lazily, so calling this is not required for correctness -- it exists so a
+ * caller that knows it just handed the timer to such code (the USB personality
+ * switch, which busy-waits 5 ms holding D+ down) can restore a known state at a
+ * known point instead of leaving the first-mover to absorb it.
+ *
+ * Does not touch elapsed_ms: that is the animation's own monotonic clock and
+ * rewinding it would restart frame scheduling. Do not call it from an interrupt. */
+void LED_Animation_ResyncTimebase(void);
+
 /* Switch pattern at runtime. Out-of-range values fall back to LED_PATTERNICY. */
 void LED_Animation_SetPattern(uint8_t mode);
 /* The skirt touch's hook, and the reference's 0 -> 1 -> 2 cycle: icy A, icy B,

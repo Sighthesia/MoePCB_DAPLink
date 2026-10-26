@@ -19,6 +19,11 @@
 #ifdef REIMU_MIDI_MODE
 #include "usb_midi.h"
 #endif
+#ifdef REIMU_DUAL_TRANSPORT
+/* Both transports are linked and one of them owns EP3/EP4 at a time. */
+#include "usb_midi.h"
+#include "usb_personality.h"
+#endif
 #ifdef REIMU_CDC_VCP
 #include "usb_cdc_acm.h"
 #include "uart_bridge.h"
@@ -117,6 +122,17 @@ int main(void)
      * ring, and doing it first means the first note of the first session
      * cannot land in a ring that was never rewound. */
     USB_MIDI_Init();
+#endif
+#ifdef REIMU_DUAL_TRANSPORT
+    /* Before the device is enabled, for the same reason as the line above: the
+     * personality (DAP v2 at boot) is what the descriptor dispatcher and the EP3
+     * dispatch read, and both transports' rings have to be clean before the
+     * first packet can arrive. Doing it after Init(ENABLE) would leave a window
+     * of a few SOFs where EP0 could be asked for a configuration while the
+     * personality byte was still whatever .bss happened to be -- zero, which
+     * means DAP v2, so the window is harmless in practice and is removed anyway
+     * rather than argued about. */
+    USB_Personality_Init();
 #endif
     USBFS_Device_Init(ENABLE);
 
@@ -236,6 +252,18 @@ int main(void)
          * an ADC conversion there would stall the USB endpoint. */
         Key_Input_Service();
         Panel_Key_Service();
+#ifdef REIMU_DUAL_TRANSPORT
+        /* Immediately behind the key, and before everything that could block:
+         * a completed >= 3 s gesture has only RECORDED a personality switch so
+         * far (panel_key_midi.c), and this is the pass that carries it out. It
+         * cannot be folded into Panel_Key_Service() -- the destruction has to
+         * happen somewhere that is not the gesture handler -- and putting it
+         * after the pads or the animation would add their blocking ADCs and
+         * WS2812 frames (up to ~1 ms) to the already-modest 15 ms the device is
+         * off the bus. One pass, one call, nothing pending on almost every pass:
+         * the flag is read and the function returns. */
+        USB_Personality_Service();
+#endif
         /* Same level as the animation service and never in an interrupt: an
          * ADC conversion is blocking, and a blocking conversion in an ISR
          * would stall the USB endpoint mid-packet. */
@@ -329,6 +357,23 @@ int main(void)
              * the host has configured the device, which is exactly the
              * dap_started condition this whole block is inside. */
             USB_DAP_V2_Service();
+#endif
+#if defined(REIMU_DUAL_TRANSPORT)
+            /* The dual image's equivalent of the two blocks above: exactly one of
+             * them runs, chosen by the personality the host was enumerated
+             * against. Running both would be wrong in a way that is easy to miss
+             * -- a transport whose ring is empty does nothing visible, but the
+             * v2 service also re-arms EP4 from its own buffer, and doing that
+             * while the MIDI personality owns EP4 would put a stale DAP reply
+             * byte on a pipe the host has opened as MIDI IN. */
+            if (USB_Personality_Get() == USB_PERSONALITY_MIDI)
+            {
+                USB_MIDI_Service();
+            }
+            else
+            {
+                USB_DAP_V2_Service();
+            }
 #endif
 #if defined(REIMU_MIDI_MODE)
             /* EP3/EP4 carry USB-MIDI here instead of CMSIS-DAP v2, so this

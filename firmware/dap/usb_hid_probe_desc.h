@@ -53,7 +53,17 @@
 /* usb device Descriptor length, length of usb descriptors, if one descriptor not
  * exists , set the length to 0  */
 #define DEF_USBD_DEVICE_DESC_LEN     ((uint8_t)MyDevDescr[0])
+#ifdef REIMU_DUAL_TRANSPORT
+/* A dual image carries two configuration descriptors and swaps between them
+ * while the device is off the bus, so this length is a run-time value, not a
+ * macro over an array. Callers use USB_Descriptor_Config() and
+ * USB_Descriptor_ConfigLen() (defined at the bottom of usb_hid_probe_desc.c)
+ * so that the array and its length always come from the same personality --
+ * reading one through a stale copy of the other is exactly the mismatch that
+ * makes EP0 announce a length it never serves. */
+#else
 #define DEF_USBD_CONFIG_DESC_LEN     ((uint16_t)MyCfgDescr[2] + (uint16_t)(MyCfgDescr[3] << 8))
+#endif
 #define DEF_USBD_REPORT_DESC_LEN     34
 #define DEF_USBD_LANG_DESC_LEN       ((uint16_t)MyLangDescr[0])
 #define DEF_USBD_MANU_DESC_LEN       ((uint16_t)MyManuInfo[0])
@@ -74,13 +84,14 @@
 #define DEF_STRING_DESC_CDC          0x05
 #define DEF_USBD_CDC_DESC_LEN        ((uint16_t)MyCdcInfo[0])
 #endif
-#ifdef REIMU_MIDI_MODE
-/* String descriptor 4's slot, reused. In a MIDI image nothing points at
+#if defined(REIMU_MIDI_MODE) || defined(REIMU_DUAL_TRANSPORT)
+/* String descriptor 4's slot, reused. In a MIDI personality nothing points at
  * "CMSIS-DAP v2" (that interface does not exist there), and index 4 is the one
- * free number in the list -- so the MIDI Streaming interface is named with it
- * instead of inventing a sixth entry. The array is still a different symbol
- * (MyMidiInfo), which is what keeps string 4 meaning two different things in
- * two different images without them ever being built together. */
+ * free number in the list -- so the MIDIStreaming interface is named with it
+ * instead of inventing a sixth entry. The array is a different symbol
+ * (MyMidiInfo); in the single-personality MIDI image the two never coexist, and
+ * in a dual image they do, which is why the EP0 dispatcher resolves index 4 by
+ * the active personality rather than by whichever symbol happens to be linked. */
 #define DEF_STRING_DESC_MIDI         0x04
 #define DEF_USBD_MIDI_DESC_LEN       ((uint16_t)MyMidiInfo[0])
 #endif
@@ -88,7 +99,15 @@
 /******************************************************************************/
 /* external variables */
 extern const uint8_t MyDevDescr[];
+#ifdef REIMU_DUAL_TRANSPORT
+/* Both configurations, named after their personality. MyCfgDescr is a macro for
+ * the boot personality (usb_hid_probe_desc.c) and must not be used by the
+ * run-time paths of this image: they go through the two functions below. */
+extern const uint8_t MyCfgDescrDapV2[];
+extern const uint8_t MyCfgDescrMidi[];
+#else
 extern const uint8_t MyCfgDescr[];
+#endif
 extern const uint8_t MyLangDescr[];
 extern const uint8_t MyManuInfo[];
 extern const uint8_t MyProdInfo[];
@@ -100,7 +119,31 @@ extern const uint8_t MyDapV2Info[];
 #ifdef REIMU_CDC_VCP
 extern const uint8_t MyCdcInfo[];
 #endif
-#ifdef REIMU_MIDI_MODE
+#if defined(REIMU_MIDI_MODE) || defined(REIMU_DUAL_TRANSPORT)
 extern const uint8_t MyMidiInfo[];
 #endif
+
+/* The configuration descriptor of the personality the device is presenting
+ * right now, and its wTotalLength.
+ *
+ * No call-site branch and no pointer load in the images this has nothing to do
+ * with: they are `static inline` here, both halves fold to the single array
+ * their own #defines chose, and the compiler emits the same expression the
+ * DEF_USBD_CONFIG_DESC_LEN macro used to. Only a dual image (REIMU_DUAL_TRANSPORT)
+ * carries a real definition, because only it can change personality while the
+ * board is running. */
+#ifdef REIMU_DUAL_TRANSPORT
+extern const uint8_t *USB_Descriptor_Config(void);
+extern uint16_t USB_Descriptor_ConfigLen(void);
+#else
+static inline const uint8_t *USB_Descriptor_Config(void)
+{
+    return MyCfgDescr;
+}
+static inline uint16_t USB_Descriptor_ConfigLen(void)
+{
+    return DEF_USBD_CONFIG_DESC_LEN;
+}
+#endif
+
 #endif /* USER_USB_DESC_H_ */

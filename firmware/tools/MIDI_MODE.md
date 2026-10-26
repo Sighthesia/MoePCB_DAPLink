@@ -1,28 +1,36 @@
-# USB-MIDI 模式（`usb-dap-native-runtime-midi`）
+# USB-MIDI 模式
 
 2026-10-26。**状态：静态构建，已过构建闸门，未上机。**
 
-这是设计稿 `docs/superpowers/plans/2026-10-26-panel-key-actions.md` 的第 3 步：
-一个新的、独立的实验镜像，枚举成 USB-MIDI 设备，**收到的 Note On 点亮一颗随机 LED**。
-运行时不切换（那是第 4 步），`firmware/build.sh` 也不出货它。
+两个镜像，同一份 MIDI 实现：
+
+| target / 产物 | 人格 | 面板键 ≥3 s |
+|---|---|---|
+| `usb-dap-native-runtime-midi` / `cirno_usb_dap_native_runtime_midi.bin` | 编译期固定为 MIDI，**没有** DAP v2 | 无动作（静默） |
+| `usb-dap-native-runtime-dual` / `cirno_usb_dap_native_runtime_dual.bin` | DAP v2 与 MIDI **都在**，运行时切 | 切人格，见 §6 |
+
+前者是设计稿的第 3 步（单人格实验）；后者是第 4 步（运行时切换）。`firmware/build.sh`
+两个都不出货。
 
 ```bash
 cd firmware
-make usb-dap-native-runtime-midi
-python3 tools/check_cfg_desc.py build/cirno_usb_dap_native_runtime_midi.elf
-wchisp flash build/cirno_usb_dap_native_runtime_midi.bin
+make usb-dap-native-runtime-midi      # 单人格
+make usb-dap-native-runtime-dual      # 两套人格 + 切换
+python3 tools/check_cfg_desc.py build/cirno_usb_dap_native_runtime_dual.elf   # 两套都要 PASS
+python3 tools/dump_cfg_desc.py build/cirno_usb_dap_native_runtime_dual.elf    # 直接看字节
+wchisp flash build/cirno_usb_dap_native_runtime_dual.bin
 ```
 
 ## 1. 这个镜像和 VCP 镜像差在哪
 
-| 项 | `cirno_usb_dap_native_runtime_vcp` | `cirno_usb_dap_native_runtime_midi` |
-|---|---|---|
-| 接口 0 | HID，CMSIS-DAP **v1** | 同左（不变） |
-| 接口 1/2 | 厂商类，CMSIS-DAP **v2** | Audio Control / MIDIStreaming |
-| 接口 3/4 | CDC 控制 / 数据 | 同左（接口号相同） |
-| EP3 OUT / EP4 IN | v2 命令 / v2 应答 | MIDI 接收 /（已声明，从不发送） |
-| EP5/6/7 | CDC | 同左（不变） |
-| BLE / 灯效 / 触摸 / 面板键 | 有 | 同左（不变） |
+| 项 | `cirno_usb_dap_native_runtime_vcp` | `cirno_usb_dap_native_runtime_midi` | `..._dual` |
+|---|---|---|---|
+| 接口 0 | HID，CMSIS-DAP **v1** | 同左（不变） | 同左 |
+| 接口 1/2 | 厂商类，CMSIS-DAP **v2** | Audio Control / MIDIStreaming | **两套都在**，同时只有一套出现在配置里 |
+| 接口 3/4 | CDC 控制 / 数据 | 同左（接口号相同） | 同左 |
+| EP3 OUT / EP4 IN | v2 命令 / v2 应答 | MIDI 接收 /（已声明，从不发送） | 归当前人格 |
+| EP5/6/7 | CDC | 同左（不变） | 同左 |
+| BLE / 灯效 / 触摸 / 面板键 | 有 | 同左（不变） | 同左 |
 
 源列表 = VCP 的源列表 **把 `usb_dap_v2.c` 换成 `usb_midi.c`**，再加 `-DREIMU_MIDI_MODE`。
 `-DREIMU_DAP_V2` 仍然要定义：它不是"有 v2 接口"的意思，而是"EP3/EP4 这一对端点接上了"，
@@ -149,3 +157,97 @@ velocity 0 的 Note On、CC、Pitch Bend、SysEx 全部跳过。USB-MIDI 事件�
   预期被 NAK，未实测。
 - 与 BLE 同时跑时的时序（MIDI 服务在主循环，BLE 也在主循环），未实测。
 - Windows 上是否需要额外 INF，未实测。
+
+## 6. dual 镜像与运行时切换
+
+`usb-dap-native-runtime-dual` 把两套配置都编进一个镜像，用面板键 ≥3 s 在两者之间切。
+用户已确认前提：**用 MIDI 的时候不需要探针**，所以两者互斥、可切。
+
+### 6.1 怎么切
+
+| 按住 | 动作 | 背光 |
+|---|---|---|
+| ≥ 3 s（当前 DAP v2） | 切到 MIDI | 3 闪 |
+| ≥ 3 s（当前 MIDI） | 切回 DAP v2 | 1 闪 |
+| 失败 | 不变 | 4 闪 |
+
+≥ 1.5 s 那一档在两种人格下都还是蓝牙广播开关（BLE 是独立栈，与 USB 人格无关）。
+
+**切换会重新枚举**：设备消失再出现，主机侧 pyOCD/OpenOCD 会话、打开的串口、打开的 MIDI 端口
+全部断开重来。IDE 里"探针消失了一下"就是这个，不是坏了。
+
+### 6.2 验证步骤（未上机，按这个顺序做）
+
+**A. 切到 MIDI 后 MIDI 还在**
+
+```bash
+aconnect -l | grep -i cirno          # 3 闪之后应重新出现 "Cirno MIDI"
+amidi -p hw:N,0 -S '90 3C 64'        # 一颗灯闪
+lsusb -d 1a86:8019 -v | grep -iA3 audio   # AudioControl + MIDIStreaming
+```
+
+**B. MIDI 人格下探针仍可用（v1 回落）**
+
+```bash
+pyocd list                            # 应仍列出 wch.cn 探针
+SERIAL=$(pyocd list | awk '/wch\.cn/ {for(i=1;i<=NF;i++) if($i=="CMSIS-DAP"){print $(i+1); exit}}')
+timeout -k 10 90 pyocd cmd -u $SERIAL -t stm32h750xx -f 1kHz -M attach -c "readdp 0x00"
+# 期望 DPIDR 0x6ba02477
+```
+
+OpenOCD 在这个人格下**用不了**（它要厂商 bulk 接口），报错不是探针坏了。
+
+**C. 切回 DAP v2 后 pyOCD 仍能 attach（这一步是重点）**
+
+按 ≥3 s、看到 1 闪之后：
+
+```bash
+timeout -k 10 90 pyocd cmd -u $SERIAL -t stm32h750xx -f 1kHz -M attach \
+  -c "readdp 0x00" -c "read32 0x5C001000"
+# 期望 0x6ba02477 与 0x20036450；SERIAL 要重新取（重枚举后可能变）
+
+python3 firmware/tools/dap_probe.py --serial "$SERIAL"   # v1/v2 双路 7/7
+```
+
+再跑一次 OpenOCD（`adapter speed 1`），确认 v2 接口回来了。
+
+**D. 来回切 10 次不挂**
+
+```bash
+for i in $(seq 10); do
+  echo "round $i: 切到 MIDI，等 3 s，切回 DAP"
+  sleep 3
+  pyocd list | grep -c wch.cn || echo "  !! 探针没回来"
+done
+```
+
+每一轮都要重新取 `SERIAL`。判据：10 轮之后 `lsusb` 里仍有 `1a86:8019`，且 C 步仍然通过。
+中途出现"设备还在但不回命令"= 重新枚举失败，先整块断电再复现一次，不要当场改代码。
+
+**E. 串口在两种人格下都在**
+
+```bash
+python3 firmware/tools/vcp_loopback.py --device /dev/ttyACM0 --rounds 3
+```
+
+（H1.2–H1.4 短接）切人格前后各跑一遍。
+
+### 6.3 主机侧可能遇到的
+
+- **Linux**：重枚举后 `/dev/ttyACM0` 可能变成 `ACM1`，`aconnect` 的客户端号会变。
+  不要写死设备名/客户端号。
+- **Windows**：切到 MIDI 后 MI_01 位置变成音频类，MIDI 端口走系统驱动、不需要 Zadig；
+  **切回 DAP v2 后 WinUSB 绑定可能没了**，要重新用 Zadig 绑 MI_01（别碰 CDC 那两个）。
+- 人格不落盘，断电重上电永远回到 DAP v2。
+
+### 6.4 构建闸门
+
+```bash
+python3 firmware/tools/check_cfg_desc.py firmware/build/cirno_usb_dap_native_runtime_dual.elf
+# 期望：PASS ... all 2 configuration descriptors (MyCfgDescrDapV2, MyCfgDescrMidi) are structurally sound
+python3 firmware/tools/dump_cfg_desc.py firmware/build/cirno_usb_dap_native_runtime_dual.elf
+# 两个数组各 130 / 195 字节，wTotalLength 0x0082 / 0x00C3
+```
+
+`check_cfg_desc.py` 对每套配置独立校验、报错带配置名；`--cfg-symbol` 可把要检的集合钉死
+（dual 的 make 规则正是这么用的）。

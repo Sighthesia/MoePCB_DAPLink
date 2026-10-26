@@ -15,6 +15,12 @@
 #include "usb_dap_v2.h"
 #include "usb_cdc_acm.h"
 #include "usb_midi.h"
+#ifdef REIMU_DUAL_TRANSPORT
+/* Only the dual image can change personality at run time, and this file is where
+ * that shows up: the EP3 dispatcher has to pick a transport, and EP0 has to
+ * serve the configuration and the index-4 name of whichever one is live. */
+#include "usb_personality.h"
+#endif
 /*******************************************************************************/
 /* Variable Definition */
 
@@ -158,6 +164,15 @@ __attribute__((weak)) void USB_CDC_OnEp7In(void)
 __attribute__((weak)) void USB_CDC_OnBusReset(void)
 {
 }
+#endif
+
+#ifdef REIMU_DUAL_TRANSPORT
+/* Clear of USB_Personality_Set() onwards, while the pending switch has not been
+ * carried out yet (usb_personality.h). Declared here rather than in the header
+ * because it is driver state, not an interface: the only reader is the transfer
+ * dispatch a few hundred lines below, and the only writer is the one function
+ * that owns the switch. volatile because the interrupt reads it. */
+extern volatile uint8_t uUSB_Quiescing;
 #endif
 
 /******************************************************************************/
@@ -508,6 +523,23 @@ void USBFS_IRQHandler_C( void )
     intflag = USBFSD->INT_FG;
     intst   = USBFSD->INT_ST;
 
+#ifdef REIMU_DUAL_TRANSPORT
+    /* A personality switch is in progress. Clearing the flag and returning is
+     * what makes the quiesce window short: the switch is a main-loop job that
+     * holds the port powerless for a few milliseconds, and there is nothing a
+     * transfer that was in flight could still be delivered to. Leaving the flag
+     * set would re-enter this handler until the switch ran; leaving it unset
+     * silently would keep the interrupt line low and let the next transfer land
+     * on an endpoint table that is about to be rebuilt. Acknowledging and
+     * dropping is the only answer that is both. */
+    if ( uUSB_Quiescing )
+    {
+        USBFSD->INT_FG = (uint8_t)(intflag & (uint8_t)(USBFS_UIF_TRANSFER | USBFS_UIF_BUS_RST
+                                                      | USBFS_UIF_SUSPEND | USBFS_UIF_FIFO_OV));
+        return;
+    }
+#endif
+
     if( intflag & USBFS_UIF_TRANSFER )
     {
         switch( intst & USBFS_UIS_TOKEN_MASK )
@@ -719,6 +751,29 @@ void USBFS_IRQHandler_C( void )
                              * the packets are already aligned to the buffer and
                              * there is no reason to make the hook stateful. */
                             USB_MIDI_OnEp3Out( USBFS_EP3_Buf, (uint16_t)USBFSD->RX_LEN );
+#elif defined(REIMU_DUAL_TRANSPORT)
+                            /* One endpoint, two transports, one owner at a time
+                             * (usb_personality.h). The dispatch is a test and a
+                             * direct call, not an indirect one through a
+                             * function pointer: EP3 carries at most one packet
+                             * per frame either way, so the cost is irrelevant,
+                             * but a stored pointer would be a second variable
+                             * that has to be kept in step with the personality
+                             * and with the descriptor the host was enumerated
+                             * with -- and a stale one would hand a DAP command
+                             * to the MIDI decoder, which would then light LEDs
+                             * from the middle of a debug sequence. The
+                             * personality byte is the single source of truth
+                             * for all three, and it is only written with the
+                             * USB interrupt masked. */
+                            if ( USB_Personality_Get() == USB_PERSONALITY_MIDI )
+                            {
+                                USB_MIDI_OnEp3Out( USBFS_EP3_Buf, (uint16_t)USBFSD->RX_LEN );
+                            }
+                            else
+                            {
+                                USB_DAP_V2_OnEp3Out( USBFS_EP3_Buf, (uint16_t)USBFSD->RX_LEN );
+                            }
 #else
                             USB_DAP_V2_OnEp3Out( USBFS_EP3_Buf, (uint16_t)USBFSD->RX_LEN );
 #endif
@@ -878,10 +933,17 @@ void USBFS_IRQHandler_C( void )
                                     len = DEF_USBD_DEVICE_DESC_LEN;
                                     break;
 
-                                /* get usb configuration descriptor */
+                                /* get usb configuration descriptor.
+                                 * USB_Descriptor_Config()/ConfigLen() are the
+                                 * personality the device is presenting right
+                                 * now: a compile-time constant in every image
+                                 * with one personality, and the live one in the
+                                 * dual image. Taking both from the same call is
+                                 * what keeps the announced length and the bytes
+                                 * served from disagreeing across a switch. */
                                 case USB_DESCR_TYP_CONFIG:
-                                    pUSBFS_Descr = MyCfgDescr;
-                                    len = DEF_USBD_CONFIG_DESC_LEN;
+                                    pUSBFS_Descr = USB_Descriptor_Config();
+                                    len = USB_Descriptor_ConfigLen();
 									break;
                               /* get usb report descriptor */
                               case USB_DESCR_TYP_REPORT:
@@ -899,7 +961,16 @@ void USBFS_IRQHandler_C( void )
                                 case USB_DESCR_TYP_HID:
                                     if (USBFS_SetupReqIndex == 0)
                                     {
-                                        pUSBFS_Descr = &MyCfgDescr[18];
+                                        /* Offset 18 is the HID descriptor inside
+                                         * the configuration: 9 configuration
+                                         * bytes + 9 interface bytes. Every
+                                         * personality starts with the same 41
+                                         * bytes (config header, interface 0, HID,
+                                         * EP1, EP2), so this offset holds for all
+                                         * of them -- which is why it is derived
+                                         * from the live configuration rather than
+                                         * from a fixed array. */
+                                        pUSBFS_Descr = &USB_Descriptor_Config()[18];
                                         len = 0x09;
                                     }
                                     else
@@ -948,6 +1019,23 @@ void USBFS_IRQHandler_C( void )
                                             case DEF_STRING_DESC_MIDI:
                                                 pUSBFS_Descr = MyMidiInfo;
                                                 len = DEF_USBD_MIDI_DESC_LEN;
+                                                break;
+#elif defined(REIMU_DUAL_TRANSPORT)
+                                            /* String descriptor 4 in a dual
+                                             * image: whichever of the two
+                                             * interfaces that slot names in the
+                                             * configuration being served -- the
+                                             * v2 vendor interface (DAP) or the
+                                             * MIDIStreaming interface (MIDI).
+                                             * Both arrays are linked, so picking
+                                             * by symbol presence is not possible
+                                             * here; the personality decides, and
+                                             * it is the same byte the EP3
+                                             * dispatcher and the configuration
+                                             * choice read. */
+                                            case DEF_STRING_DESC_MIDI:
+                                                pUSBFS_Descr = USB_Personality_InterfaceName();
+                                                len = USB_Personality_InterfaceNameLen();
                                                 break;
 #elif defined(REIMU_DAP_V2)
                                             /* String descriptor 4: the name of
@@ -1059,7 +1147,7 @@ void USBFS_IRQHandler_C( void )
                                 /* Set Device Feature */
                                 if( (uint8_t)( USBFS_SetupReqValue & 0xFF ) == USB_REQ_FEAT_REMOTE_WAKEUP )
                                 {
-                                    if( MyCfgDescr[ 7 ] & 0x20 )
+                                    if( USB_Descriptor_Config()[ 7 ] & 0x20 )
                                     {
                                         /* Set Wake-up flag, device prepare to sleep */
                                         USBFS_DevSleepStatus |= 0x01;
@@ -1223,6 +1311,25 @@ void USBFS_IRQHandler_C( void )
         /* Same endpoints, so the MIDI interpretation ring needs the same
          * notice: anything queued from the session that just ended refers to
          * notes the new host never sent. */
+        USB_MIDI_OnBusReset();
+#endif
+#ifdef REIMU_DUAL_TRANSPORT
+        /* Both transports, always -- not the one the personality says.
+         *
+         * The two hooks touch only their own ring and counters (they publish a
+         * "reset pending" flag that their own service loop acts on), so calling
+         * both costs two volatiles and cannot cross-contaminate. Selecting by
+         * personality would leave the OTHER transport holding whatever it had
+         * queued when the bus was reset, and that queue is exactly what gets
+         * answered into the new session the next time the key swings back. A
+         * reset means "nobody is listening any more" for every transport in the
+         * image, so every transport is told.
+         *
+         * That reset also covers the re-enumeration USB_Personality_Service()
+         * performs: the host resets the bus on a fresh connect, this branch runs,
+         * and the switch's own explicit clear is the belt to this braces --
+         * present because a switch must not DEPEND on a host sending a reset it
+         * is entitled not to. */
         USB_MIDI_OnBusReset();
 #endif
 #ifdef REIMU_CDC_VCP
