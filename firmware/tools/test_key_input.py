@@ -49,7 +49,7 @@ STUB_HEADER = textwrap.dedent(
     #define GPIOB (stub_gpiob)
 
     typedef enum { GPIO_Speed_2MHz = 0 } GPIOSpeed_TypeDef;
-    typedef enum { GPIO_Mode_IPU = 0 } GPIOMode_TypeDef;
+    typedef enum { GPIO_Mode_IPU = 0, GPIO_Mode_IPD = 1 } GPIOMode_TypeDef;
     typedef struct {
         uint16_t GPIO_Pin;
         GPIOSpeed_TypeDef GPIO_Speed;
@@ -108,12 +108,15 @@ HARNESS = textwrap.dedent(
         (void)init;
     }
 
-    /* Active-low button: pressed pulls the pulled-up pin to 0. */
+    /* Active-HIGH button, matching the measured board: pressing ties the net to
+     * 3.3 V, and R25 pulls it back to 0 when released. The driver's default
+     * polarity must agree with this or the test would be exercising a board that
+     * does not exist. */
     uint8_t GPIO_ReadInputDataBit(GPIO_TypeDef *port, uint16_t pin)
     {
         (void)port;
         (void)pin;
-        return pin_pressed ? Bit_RESET : Bit_SET;
+        return pin_pressed ? Bit_SET : Bit_RESET;
     }
 
     uint32_t LED_Animation_Millis(void)

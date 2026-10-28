@@ -10,13 +10,14 @@
  * are locked" from "the pads are broken" is to make the lock something the user
  * can switch off with a deliberate, mechanical gesture.
  *
- * GPIO: PB8 by default, pulled up internally, the other leg to GND, so a press
- * reads as Bit_RESET. See key_input.c for why that pin is a decision rather
- * than a fact read off the netlist, and override it with
- * -DKEY_INPUT_GPIO=GPIOB -DKEY_INPUT_PIN=GPIO_Pin_9 if the board turns out to
- * carry the button on PB9 instead (adding
+ * GPIO: PB8, active HIGH, measured on the board in hand (2026-10-28). The button
+ * ties the net to 3.3 V and R25 (10 kOhm) pulls it back down, so the pin is read
+ * with its internal pull-DOWN and a press reads Bit_SET. See key_input.c for how
+ * that was measured and for why the data sheet's BOOT0/PB8 note does not apply to
+ * this package; override the pin with
+ * -DKEY_INPUT_PIN=GPIO_Pin_9 plus -DKEY_INPUT_ACTIVE_HIGH=0 for the KEY2 button
+ * on PB9, which switches to ground instead (adding
  * -DKEY_INPUT_PORT_CLOCK=RCC_APB2Periph_GPIOB if it moves off port B).
-
  *
  * Ownership: this module only debounces and measures how long the key was
  * held. It does not know what the button is for -- the caller decides, both for

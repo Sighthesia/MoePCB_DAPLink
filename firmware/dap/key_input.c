@@ -8,41 +8,47 @@
  * press once to lock the pads, press again to unlock (the lock state and the
  * action gating live in touch_input.c; this file only reports edges).
  *
- * Which pin, and why this is a decision and not a fact
- * ---------------------------------------------------
- * The button is wired to PB8 on the board in hand, confirmed by its owner.
+ * Which pin and which polarity, and how that was settled
+ * -----------------------------------------------------
+ * PB8, active HIGH. Both halves were measured on the board in hand, after two
+ * softer guesses turned out to be wrong:
  *
- * That is worth writing down because the paperwork disagrees in both
- * directions, and neither side is resolved:
+ *   - Pin: an image driving PB8 and PB9 at deliberately different frequencies
+ *     put a square wave on the button's net at the rate PB8 was driven. PB9's
+ *     rate did not appear there.
+ *   - Polarity: with that square wave running, holding the button turned it into
+ *     a constant 3.3 V. The button ties the net to the supply; R25 (10 kOhm to
+ *     GND) brings it back down when released. Active high.
  *
- *   - Netlist_CirnoMoePCB_DAPLink_2026-09-27.txt puts the user button U7 on
- *     the KEY2 net, which lands on U2.65. In the CH32V208WBU6 QFN68 pin table
- *     U2.65 is PB9, and U2.64 is PB8 -- so that netlist says PB9.
+ * The paperwork was misleading in a way that cost real time, so it is recorded
+ * rather than deleted:
+ *
+ *   - Netlist_CirnoMoePCB_DAPLink_2026-09-27.txt puts the user button U7 on the
+ *     KEY2 net (U2.65, which the QFN68 pin table makes PB9). That net carries a
+ *     button whose other leg is GND -- a completely different button from the one
+ *     on this board's PB8 net.
  *   - The same netlist ties PB8 (U2.64) to the BOOT0 net
- *     (`BOOT0 ; R25.2 U2.63 U2.64 U9.1`) together with U2.63 and U9.1, and the
- *     data sheet's note 6 says PB8 must not be used as an input while it shares
- *     a net with BOOT0: whatever that pin sees at reset is sampled as the boot
- *     mode.
+ *     (`BOOT0 ; R25.2 U2.63 U2.64 U9.1`) together with U2.63 and U9.1.
+ *   - The data sheet's note 6 says that when BOOT0 and PB8 are CO-PACKAGED as one
+ *     physical pin (the QFN28 CH32V208GBU6), that pin keeps output drive only and
+ *     all input functions are disabled. This board is QFN68 with two separate
+ *     pins joined by copper, and reading PB8 works -- so that note does not apply
+ *     here. Quoting it as if it did is what stalled this feature once already.
  *
- * Neither of those has been measured. The picture is consistent with the usual
- * cause: the PCB revision in hand moves the button to PB8, a pin the netlist
- * still uses for BOOT0, so the netlist for that revision was never reissued.
- * The code therefore follows the board, not the netlist, and both pins are
- * overridable so a bench session can settle it with one -D each instead of an
- * edit:
+ * The two candidate pins are still overridable, because the netlist and the board
+ * disagree and a different revision may follow the netlist:
  *
- *   -DKEY_INPUT_PIN=GPIO_Pin_9        if the button turns out to be PB9
+ *   -DKEY_INPUT_PIN=GPIO_Pin_9        for the KEY2 button on PB9 (to ground,
+ *                                     so also add -DKEY_INPUT_ACTIVE_HIGH=0)
  *   -DKEY_INPUT_GPIO=GPIOA -DKEY_INPUT_PIN=GPIO_Pin_5 \
  *   -DKEY_INPUT_PORT_CLOCK=RCC_APB2Periph_GPIOA          (any other pin; the
  *                                     port clock cannot be derived, see below)
  *
- * Consequence for PB8 specifically, to be checked on the bench: after a
- * power-cycle, the boot mode is whatever PB8 reads at reset. The pin is
- * pulled up internally once the firmware runs, but an external pull on the
- * button net decides what the loader sees before that. The button being
- * momentary makes this benign in normal use (released = the pull decides), but
- * it is exactly the kind of thing that produces a board that "sometimes does not
- * start" and it must not be rediscovered as a mystery later.
+ * One consequence of sharing the net with BOOT0 that is real and cannot be
+ * designed away: BOOT0 is sampled at reset, so a button held down while the board
+ * powers up enters the bootloader instead of running the firmware. That is the
+ * pin's other job, not a fault. Once running, pressing it has no effect on boot
+ * mode -- BOOT0 is not re-sampled.
  *
  * Debounce and pacing
  * -------------------
@@ -171,6 +177,30 @@ static uint32_t HoldSince(uint32_t down_ms, uint32_t now)
     return (held > KEY_INPUT_HOLD_CLAMP_MS) ? KEY_INPUT_HOLD_CLAMP_MS : held;
 }
 
+/* Electrical polarity of the button.
+ *
+ * MEASURED, not inferred. With a square wave driven onto the PB8 net, pressing
+ * the button turned the waveform into a constant 3.3 V: the button ties the net
+ * to the supply, and a 10 kOhm resistor (R25) pulls it back down when it is
+ * released. So the pin reads HIGH while the button is held and LOW while it is
+ * open -- active high, which is the opposite of what the reference MoePCB boards
+ * do (their pads and buttons switch to ground).
+ *
+ * This one line is why the feature never worked. The previous setting was
+ * internal pull-up with "low means pressed", and against the 10 kOhm pull-down
+ * an internal 40 kOhm pull-up leaves the released pin at about 0.66 V, which
+ * reads LOW: the driver latched "pressed" at power-up and stayed there, so a real
+ * press (which drives the pin HIGH) looked like a release and nothing ever fired.
+ *
+ * The pull-down below is therefore chosen to agree with the board rather than
+ * fight it: released reads 0 with no ambiguity, pressed reads 1.
+ *
+ *   -DKEY_INPUT_ACTIVE_HIGH=0   for a board that switches its button to ground
+ */
+#ifndef KEY_INPUT_ACTIVE_HIGH
+#define KEY_INPUT_ACTIVE_HIGH 1
+#endif
+
 void Key_Input_Init(void)
 {
     GPIO_InitTypeDef gpio = {0};
@@ -180,14 +210,18 @@ void Key_Input_Init(void)
      * share GPIOB with the default button pin). */
     RCC_APB2PeriphClockCmd(KEY_INPUT_PORT_CLOCK, ENABLE);
 
-    /* Internal pull-up, other leg to GND: released reads 1, pressed reads 0, so
-     * the "no button" state is the one a floating pin drifts toward anyway and
-     * a broken button wire reads as "never pressed" instead of "pressed
-     * forever" -- the failure mode that would leave the pads locked with no way
-     * to unlock them from the panel. */
+    /* Internal bias, chosen to match the external circuit: the PB8 net already
+     * has a 10 kOhm pull-down, so a pull-down here reinforces the released state
+     * instead of fighting it, and a broken button wire reads as "never pressed"
+     * rather than as "pressed forever" -- the failure that would leave the pads
+     * locked with no way to unlock them from the panel. */
     gpio.GPIO_Pin = KEY_INPUT_PIN;
     gpio.GPIO_Speed = GPIO_Speed_2MHz;
+#if KEY_INPUT_ACTIVE_HIGH
+    gpio.GPIO_Mode = GPIO_Mode_IPD;
+#else
     gpio.GPIO_Mode = GPIO_Mode_IPU;
+#endif
     GPIO_Init(KEY_INPUT_GPIO, &gpio);
 
     /* Start from "released", whatever the pin happens to read at the moment of
@@ -220,11 +254,15 @@ void Key_Input_Service(void)
     }
     key_next_ms = now + KEY_INPUT_SERVICE_PERIOD_MS;
 
-    /* Active-low button on a pulled-up pin: a press is a 0. Inverted here so
-     * the rest of the file (and the API) talks about presses, not voltages. */
-    raw = (GPIO_ReadInputDataBit(KEY_INPUT_GPIO, KEY_INPUT_PIN) == Bit_RESET)
+    /* Measured polarity: the button ties the net to 3.3 V, so a press reads 1.
+     * Inverted here when the board is the other way round, so that the rest of
+     * the file (and the whole API) only ever talks about presses, never volts. */
+    raw = (GPIO_ReadInputDataBit(KEY_INPUT_GPIO, KEY_INPUT_PIN) != Bit_RESET)
               ? 1U
               : 0U;
+#if !KEY_INPUT_ACTIVE_HIGH
+    raw ^= 1U;
+#endif
 
     if (raw == key_active)
     {
