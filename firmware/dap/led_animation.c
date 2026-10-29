@@ -2096,6 +2096,41 @@ void LED_Animation_SetBrightness(uint8_t level)
         {
             flash[i] = icy_base_table[brightness];
         }
+
+        /* And the ceiling, which the floor alone does not cover. flash[] is an
+         * amount, not a level: every renderer turns it into a fraction by
+         * dividing by a table entry for the CURRENT level, so a value left over
+         * from a brighter one saturates that fraction and the LED renders at
+         * the old ceiling instead of this one.
+         *
+         * Concrete case: a MIDI Note On at level 3 writes
+         * midi_twinkle_table[3] = 255. Walk the level down to 0 and the icy
+         * renderer divides by (icy_flare_table[0] - icy_base_table[0]) = 39, so
+         * the fraction pins at 255, the commanded value stays 255 -- and with
+         * the fraction saturated the hue blend lands exactly on that note's
+         * hue as well. The result is one LED stuck at full brightness in the
+         * note's colour for as long as the decay takes to walk 255 down, about
+         * 7.6 s at CIRNO_DECAY_STEPS, on a level whose whole point is that
+         * nothing is that bright.
+         *
+         * The ceiling is the brighter of the two tables this level can be
+         * driven from, not icy_flare alone: at level 0 icy_flare is 40 while
+         * midi_twinkle_table is 65, and clamping to 40 would silently cap a
+         * note that the reference's own D mode asks to render at 65. */
+        if (pattern_mode != LED_PATTERN_RIPPLE)
+        {
+            uint8_t ceiling = icy_flare_table[brightness];
+
+            if (midi_twinkle_table[brightness] > ceiling)
+            {
+                ceiling = midi_twinkle_table[brightness];
+            }
+            if (flash[i] > ceiling)
+            {
+                flash[i] = ceiling;
+            }
+        }
+
         /* The reference changes brightness with easing deliberately ignored
          * ("イージングを無視してすぐに明るさを変更する") and plays an
          * acknowledge() afterwards. The acknowledge is not played here: on this
