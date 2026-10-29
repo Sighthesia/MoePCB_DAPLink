@@ -94,6 +94,17 @@ PORT_CHECKS = [
     ("亮度切换不再保留跨档 flash 残留", LED,
      r"if \(\(pattern_mode != LED_PATTERN_RIPPLE\) &&\s*\n\s*\(flash\[i\] < icy_base_table", False,
      "BENCH_LOG 2026-10-29 最小亮度天蓝色残留"),
+    # HSV->RGB must scale AFTER the hexcone, the way Adafruit's ColorHSV does.
+    # Scaling first (the old p/q/t form) truncates the hue away at low value.
+    ("ColorFromHue 先算 hexcone 再套 sat/val（s2 加法项）", LED,
+     r"uint16_t s2 = \(uint16_t\)\(255U - saturation\);\s*\n\s*\n\s*if \(h < 510U\)", True,
+     "BENCH_LOG 2026-10-29 最小亮度天蓝色残留"),
+    ("ColorFromHue 用 Adafruit 的 0..1529 hexcone", LED,
+     r"\* 1530U \+\s*\n\s*\(CIRNO_HUE_STEPS \* 32768U / 65536U\)", True,
+     "Adafruit_NeoPixel.cpp ColorHSV"),
+    ("旧的先乘 value 的 p/q/t 写法已移除", LED,
+     r"uint16_t q = \(uint16_t\)value \*\s*\n\s*\(255U - \(\(uint16_t\)saturation \* position / 255U\)\)", False,
+     "BENCH_LOG 2026-10-29 最小亮度天蓝色残留"),
 ]
 
 

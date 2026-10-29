@@ -676,53 +676,115 @@ static uint16_t MorphHue(uint16_t hue, uint32_t target_degrees, uint8_t gauge)
     return HueBlend(hue, HueFromDegrees(target_degrees), gauge);
 }
 
+/* HSV -> RGB, the reference's own arithmetic.
+ *
+ * MoePCB::update() ends with Adafruit_NeoPixel::ColorHSV(map(H_raw,0,360,0,65535),
+ * S_raw, V_raw), so the reference never converts HSV itself. This function is
+ * that conversion, and it follows Adafruit_NeoPixel.cpp's ColorHSV() closely
+ * enough to be the same operation: the hue is turned into the 0..1529 hexcone
+ * first, the six slices are read off it, and only THEN are saturation and value
+ * applied.
+ *
+ * Why the order matters, and why this used to be wrong
+ * ----------------------------------------------------
+ * The previous version scaled first: it computed
+ *   q = value * (255 - sat*position/255) / 255
+ * i.e. it multiplied by value before dividing by 255. At value 1 -- which is
+ * icy_base_table[0], so the whole strip at the dimmest level -- that truncates
+ * every channel to 0 or 1, and which one it lands on is decided purely by
+ * whether sat*position/255 happened to round down:
+ *   LED 0  hue 180deg -> position 0   -> q = 1*255/255 = 1   green survives
+ *   LED 1  hue 188deg -> position 34  -> q = 1*221/255 = 0   green gone
+ * so one LED read as cyan and the other five as dark blue. The fault is not
+ * low-level quantisation, which the reference suffers from too; it is that
+ * scaling before the hexcone throws the hue away whenever value is small.
+ *
+ * Adafruit's form has no such cliff because saturation enters as an additive
+ * term (s2 = 255 - sat) rather than a multiplier on the finished channel:
+ *   v1 = 1 + value     (1..256, so >>8 replaces /255)
+ *   s1 = 1 + sat
+ *   s2 = 255 - sat
+ *   channel = (((raw * s1) >> 8) + s2) * v1 >> 8
+ * The +s2 lifts every channel off zero before the value scaling, so a dim strip
+ * stays a dim version of the hue instead of collapsing to whichever channel got
+ * lucky. At value 1, sat 60 the reference renders (1,1,1) for all six resting
+ * hues; this function now does too.
+ *
+ * The hexcone is Adafruit's 0..1529 one (its own comment explains why it is not
+ * 1536: the last entry of each slice equals the first of the next, so those are
+ * dropped rather than producing six small discontinuities). Reproducing that
+ * quirk is the point -- it is what makes 180 degrees and 220 degrees both land
+ * in the slice they do on the reference. */
 static void ColorFromHue(uint16_t hue, uint8_t saturation, uint8_t value,
                          uint8_t *red, uint8_t *green, uint8_t *blue)
 {
-    uint16_t offset = hue % CIRNO_HUE_STEPS;
-    uint16_t sector = offset >> 8U;
-    uint16_t position = offset & 255U;
-    uint16_t inverse_saturation = 255U - saturation;
-    uint16_t p = (uint16_t)value * inverse_saturation / 255U;
-    uint16_t q = (uint16_t)value *
-                 (255U - ((uint16_t)saturation * position / 255U)) / 255U;
-    uint16_t t = (uint16_t)value *
-                 (255U - ((uint16_t)saturation * (255U - position) /
-                          255U)) / 255U;
+    /* 0..CIRNO_HUE_STEPS -> 0..1529, centred on the rollover the way Adafruit
+     * does it: pure red is at the wrap point, not at zero. */
+    uint32_t h = ((uint32_t)(hue % CIRNO_HUE_STEPS) * 1530U +
+                  (CIRNO_HUE_STEPS * 32768U / 65536U)) /
+                 CIRNO_HUE_STEPS;
+    uint16_t raw_r;
+    uint16_t raw_g;
+    uint16_t raw_b;
+    uint16_t v1 = (uint16_t)(1U + value);
+    uint16_t s1 = (uint16_t)(1U + saturation);
+    uint16_t s2 = (uint16_t)(255U - saturation);
 
-    switch (sector)
+    if (h < 510U) /* red -> green-1 */
     {
-        case 0U:
-            *red = value;
-            *green = (uint8_t)t;
-            *blue = (uint8_t)p;
-            break;
-        case 1U:
-            *red = (uint8_t)q;
-            *green = value;
-            *blue = (uint8_t)p;
-            break;
-        case 2U:
-            *red = (uint8_t)p;
-            *green = value;
-            *blue = (uint8_t)t;
-            break;
-        case 3U:
-            *red = (uint8_t)p;
-            *green = (uint8_t)q;
-            *blue = value;
-            break;
-        case 4U:
-            *red = (uint8_t)t;
-            *green = (uint8_t)p;
-            *blue = value;
-            break;
-        default:
-            *red = value;
-            *green = (uint8_t)p;
-            *blue = (uint8_t)q;
-            break;
+        raw_b = 0U;
+        if (h < 255U)
+        {
+            raw_r = 255U;
+            raw_g = (uint16_t)h;
+        }
+        else
+        {
+            raw_r = (uint16_t)(510U - h);
+            raw_g = 255U;
+        }
     }
+    else if (h < 1020U) /* green -> blue-1 */
+    {
+        raw_r = 0U;
+        if (h < 765U)
+        {
+            raw_g = 255U;
+            raw_b = (uint16_t)(h - 510U);
+        }
+        else
+        {
+            raw_g = (uint16_t)(1020U - h);
+            raw_b = 255U;
+        }
+    }
+    else if (h < 1530U) /* blue -> red-1 */
+    {
+        raw_g = 0U;
+        if (h < 1275U)
+        {
+            raw_r = (uint16_t)(h - 1020U);
+            raw_b = 255U;
+        }
+        else
+        {
+            raw_r = 255U;
+            raw_b = (uint16_t)(1530U - h);
+        }
+    }
+    else /* the last half step of red */
+    {
+        raw_r = 255U;
+        raw_g = 0U;
+        raw_b = 0U;
+    }
+
+    /* Saturation and value last, in Adafruit's order. The result is bounded by
+     * 255 at every step (raw <= 255, s1 <= 256, so raw*s1>>8 <= 256 and the +s2
+     * and *v1>>8 keep it inside), so no clamp is needed. */
+    *red = (uint8_t)(((((uint16_t)(raw_r * s1) >> 8U) + s2) * v1) >> 8U);
+    *green = (uint8_t)(((((uint16_t)(raw_g * s1) >> 8U) + s2) * v1) >> 8U);
+    *blue = (uint8_t)(((((uint16_t)(raw_b * s1) >> 8U) + s2) * v1) >> 8U);
 }
 
 /* ---- the update() layer --------------------------------------------------- */
