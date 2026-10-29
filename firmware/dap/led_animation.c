@@ -2087,49 +2087,40 @@ void LED_Animation_SetBrightness(uint8_t level)
 
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
-        /* The icy amount counter is floored at the base level, so a base that
-         * just went up would otherwise leave LEDs rendering below their own
-         * resting value. The ripple uses 0 for "fully at rest" and must not be
-         * dragged up to the icy floor. */
-        if ((pattern_mode != LED_PATTERN_RIPPLE) &&
-            (flash[i] < icy_base_table[brightness]))
-        {
-            flash[i] = icy_base_table[brightness];
-        }
-
-        /* And the ceiling, which the floor alone does not cover. flash[] is an
-         * amount, not a level: every renderer turns it into a fraction by
-         * dividing by a table entry for the CURRENT level, so a value left over
-         * from a brighter one saturates that fraction and the LED renders at
-         * the old ceiling instead of this one.
+        /* Reset the flare counter to the new level's resting amount instead of
+         * rescaling the old one.
          *
-         * Concrete case: a MIDI Note On at level 3 writes
-         * midi_twinkle_table[3] = 255. Walk the level down to 0 and the icy
-         * renderer divides by (icy_flare_table[0] - icy_base_table[0]) = 39, so
-         * the fraction pins at 255, the commanded value stays 255 -- and with
-         * the fraction saturated the hue blend lands exactly on that note's
-         * hue as well. The result is one LED stuck at full brightness in the
-         * note's colour for as long as the decay takes to walk 255 down, about
-         * 7.6 s at CIRNO_DECAY_STEPS, on a level whose whole point is that
-         * nothing is that bright.
+         * flash[] is an AMOUNT read against the CURRENT level's table --
+         * every renderer divides it by (icy_flare_table[b] - icy_base_table[b])
+         * -- so a value carried across a level change does not mean the same
+         * thing on the other side. The same 32 is 79% of full at level 0 and
+         * 9% at level 3. Carrying it over therefore leaves a LED whose flare
+         * happens to be in flight rendered far brighter than the new level's
+         * own ceiling while its neighbours sit at the base: at level 0 that is
+         * one cyan LED next to five dark-blue ones, for as long as the decay
+         * takes to walk it down.
          *
-         * The ceiling is the brighter of the two tables this level can be
-         * driven from, not icy_flare alone: at level 0 icy_flare is 40 while
-         * midi_twinkle_table is 65, and clamping to 40 would silently cap a
-         * note that the reference's own D mode asks to render at 65. */
-        if (pattern_mode != LED_PATTERN_RIPPLE)
-        {
-            uint8_t ceiling = icy_flare_table[brightness];
+         * Clamping the value was the first attempt and it is not enough: it
+         * only catches values above the new ceiling, while the real fault is
+         * that the value is measured in the wrong unit. Rescaling by the old
+         * fraction would keep "which LEDs are mid-flare", but the reference
+         * has nothing to preserve here -- its styles rewrite V[] every frame
+         * from the current level, so a level change lands instantly and the
+         * only thing that eases is V_raw. Dropping the in-flight flares is the
+         * closest integer-domain equivalent, and a level change already plays
+         * as a deliberate action, not as something that has to blend.
+         *
+         * The ripple is the one exception, exactly as it is for the floor
+         * below: its counter is an amount bounded by ripple_flash_max_table and
+         * 0 means fully at rest, so resetting it to the icy base would put a
+         * permanent floor under a style that is supposed to return to black. */
+        flash[i] = (pattern_mode == LED_PATTERN_RIPPLE)
+                       ? 0U
+                       : icy_base_table[brightness];
 
-            if (midi_twinkle_table[brightness] > ceiling)
-            {
-                ceiling = midi_twinkle_table[brightness];
-            }
-            if (flash[i] > ceiling)
-            {
-                flash[i] = ceiling;
-            }
-        }
+        /* flash_hue / flash_sat are deliberately left alone: they are
+         * overwritten by the next flare and mean nothing while the amount is at
+         * the resting level. */
 
         /* The reference changes brightness with easing deliberately ignored
          * ("イージングを無視してすぐに明るさを変更する") and plays an

@@ -86,14 +86,14 @@ PORT_CHECKS = [
     ("单人格 MIDI 镜像一上电就 quiet", RT_MAIN,
      r"#ifdef REIMU_MIDI_MODE[\a\n]*?[\s\S]*?LED_Animation_SetQuiet\(1U\);[\a\n]*?#endif", True,
      "0002 MIDI 用 icy C"),
-    # flash[] is an amount divided by a table for the CURRENT level, so a value
-    # carried across a level change has to be clamped on both ends.
-    ("亮度切换给 flash[] 夹上界", LED,
-     r"if \(flash\[i\] > ceiling\)\s*\n\s*\{\s*\n\s*flash\[i\] = ceiling;", True,
-     "BENCH_LOG 2026-10-29 最小亮度蓝色残留"),
-    ("上界取 icy_flare 与 midi_twinkle 的较大者", LED,
-     r"if \(midi_twinkle_table\[brightness\] > ceiling\)\s*\n\s*\{\s*\n\s*ceiling = midi_twinkle_table\[brightness\];", True,
-     "BENCH_LOG 2026-10-29 最小亮度蓝色残留"),
+    # flash[] is an amount read against the CURRENT level's table, so an
+    # in-flight flare must not survive a level change.
+    ("亮度切换重置 flash[] 到新档底色", LED,
+     r"flash\[i\] = \(pattern_mode == LED_PATTERN_RIPPLE\)\s*\n\s*\? 0U\s*\n\s*: icy_base_table\[brightness\];", True,
+     "BENCH_LOG 2026-10-29 最小亮度天蓝色残留"),
+    ("亮度切换不再保留跨档 flash 残留", LED,
+     r"if \(\(pattern_mode != LED_PATTERN_RIPPLE\) &&\s*\n\s*\(flash\[i\] < icy_base_table", False,
+     "BENCH_LOG 2026-10-29 最小亮度天蓝色残留"),
 ]
 
 
