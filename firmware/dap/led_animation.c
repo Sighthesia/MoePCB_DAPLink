@@ -401,6 +401,21 @@ static uint8_t flare_phase;
  * LED_Animation_NextPattern(). */
 static uint8_t pattern_mode;
 
+/* Quiet mode: suppress the icy style's random flare while it is set.
+ *
+ * The reference's MIDI sketch (KNMK-0002A_Cirduino_MIDI_Twinkle) calls
+ * icy(LED, C) for all six LEDs, and C is the sub-mode that skips the
+ * random(0,250) roll entirely -- so the reference's MIDI standby is a still
+ * cool base with nothing flaring, and only a Note On puts light on the strip.
+ * (The sketch also never calls MoePCB_Task(), so in practice nothing moves at
+ * all; the intent is what is ported here.)
+ *
+ * This board keeps one pattern selector shared by both USB personalities, so
+ * the MIDI personality asks for the same stillness through this flag instead
+ * of hijacking pattern_mode: the user's chosen pattern survives, and what
+ * differs is only whether the style rolls for a sparkle. */
+static uint8_t quiet_mode;
+
 /* Runtime brightness level 0..3, the equivalent of the reference's _brightness.
  * Its tables are at the top of the file. Unlike the reference's member, which
  * has no initialiser at all and whatever begin() leaves in RAM, this one is
@@ -1158,6 +1173,28 @@ static void AdvanceIcyMode(void)
      * difference in read between the two: A breathes, B steps. */
     uint8_t stepped = (pattern_mode == LED_PATTERNICY_STEPPED) ? 1U : 0U;
     uint16_t odds = stepped ? CIRNO_ICY_B_FLARE_ODDS : CIRNO_ICY_FLARE_ODDS;
+
+    /* Quiet mode is the reference's icy sub-mode C: age the flares that are
+     * already burning (so a Note On still fades out naturally) but never roll
+     * for a new one. Returning before the roll keeps the RNG's sample point
+     * exactly where it was, which matters because NextRandom()'s output is
+     * linearly dependent on how many times it has been stepped. */
+    if (quiet_mode != 0U)
+    {
+        if (stepped == 0U)
+        {
+            for (i = 0U; i < WS2812_LED_COUNT; ++i)
+            {
+                if ((flash[i] > icy_base_table[brightness]) &&
+                    (decay_phase == 0U))
+                {
+                    --flash[i];
+                }
+            }
+            decay_phase = (uint8_t)((decay_phase + 1U) % CIRNO_DECAY_STEPS);
+        }
+        return;
+    }
 
     /* Age every flare first. Stepping one level every CIRNO_DECAY_STEPS frames
      * instead of every frame stretches the recovery to about three times the
@@ -1945,6 +1982,7 @@ void LED_Animation_Init(void)
     boot_frames = 0U;
     decay_phase = 0U;
     flare_phase = 0U;
+    quiet_mode = 0U;
     icy_last_led = WS2812_LED_COUNT - 1U;
     rainbow_cnt_q8 = 0U;
     gaming_cnt = 0U;
@@ -2096,6 +2134,20 @@ void LED_Animation_SetLocked(uint8_t locked)
      * a lock can arrive from a key press at any point in the frame cycle and
      * the frame clock is the one place that owns the LED. */
     lock_indicator = (locked != 0U) ? 1U : 0U;
+}
+
+void LED_Animation_SetQuiet(uint8_t quiet)
+{
+    /* Also push-only. Nothing is snapped: the first frame in quiet mode simply
+     * stops rolling for new flares, and any flare already burning fades on its
+     * own schedule, so entering the mode is a decay rather than a cut. Leaving
+     * it needs no snap for the same reason. */
+    quiet_mode = (quiet != 0U) ? 1U : 0U;
+}
+
+uint8_t LED_Animation_Quiet(void)
+{
+    return quiet_mode;
 }
 
 uint8_t LED_Animation_Locked(void)

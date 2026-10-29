@@ -76,6 +76,16 @@ PORT_CHECKS = [
     ("总线复位也不再触发 activity 脉冲", RT_MAIN,
      r"dap_started\)\s*\n\s*\{\s*\n\s*/\*[\s\S]{0,200}?LED_Activity_Event\(\);", False,
      "BENCH_LOG 2026-10-29 黄色呼吸"),
+    # The reference's MIDI standby is icy sub-mode C: no random flare at all.
+    ("icy 在 quiet 模式下不掷新闪", LED,
+     r"if \(quiet_mode != 0U\)\s*\n\s*\{[\s\S]{0,400}?return;", True,
+     "style-catalog §C / 0002 MIDI 用 C"),
+    ("dual 镜像按人格推送 quiet", os.path.join(FIRMWARE, "usb_personality.c"),
+     r"LED_Animation_SetQuiet\(\(target == USB_PERSONALITY_MIDI\) \? 1U : 0U\);", True,
+     "0002 MIDI 用 icy C"),
+    ("单人格 MIDI 镜像一上电就 quiet", RT_MAIN,
+     r"#ifdef REIMU_MIDI_MODE[\a\n]*?[\s\S]*?LED_Animation_SetQuiet\(1U\);[\a\n]*?#endif", True,
+     "0002 MIDI 用 icy C"),
 ]
 
 

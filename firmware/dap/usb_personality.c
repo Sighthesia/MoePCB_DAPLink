@@ -254,6 +254,15 @@ void USB_Personality_Service(void)
      * means the device is already listening when the first SETUP arrives. */
     uUSB_Quiescing = 0U;
 
+    /* The reference's MIDI sketch runs icy sub-mode C on every LED: a still cool
+     * base with no random flare, and light only when a Note On arrives. This
+     * board keeps one pattern selector shared by both personalities, so the
+     * personality asks for that stillness by name rather than switching the
+     * pattern -- the user's chosen pattern survives a DAP round trip, and only
+     * the sparkle rate changes. Set after uPersonality so the strip never shows
+     * one personality's lighting under the other's descriptors. */
+    LED_Animation_SetQuiet((target == USB_PERSONALITY_MIDI) ? 1U : 0U);
+
     /* Re-arm the frame clock explicitly rather than leaning on LED_Millis()'s
      * own repair. DetachForReenumeration() let Delay_Ms() take SysTick apart
      * (see there); doing it here means the very next LED_Animation_Service()
@@ -274,6 +283,11 @@ void USB_Personality_Init(void)
     uSwitchTarget  = USB_PERSONALITY_DAP_V2;
     uSwitchPending = 0U;
     uUSB_Quiescing = 0U;
+
+    /* Boots as the probe, so the standby sparkle the board has always had is
+     * the right one to show. LED_Animation_Init() also clears this, but the two
+     * entry points are not ordered by contract, so state it here as well. */
+    LED_Animation_SetQuiet(0U);
 
     /* Both rings start empty, FROM HERE -- the clear is spelled out instead of
      * being left to the two Init() calls. Neither Init() states in its contract

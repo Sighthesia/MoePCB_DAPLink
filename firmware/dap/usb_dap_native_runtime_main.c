@@ -122,6 +122,11 @@ int main(void)
      * ring, and doing it first means the first note of the first session
      * cannot land in a ring that was never rewound. */
     USB_MIDI_Init();
+    /* This image is MIDI for its whole lifetime, so its standby is the
+     * reference's icy sub-mode C from boot: a still cool base, light only on a
+     * Note On (KNMK-0002A_Cirduino_MIDI_Twinkle calls icy(LED, C) on all six).
+     * The dual image reaches the same state through USB_Personality_Set(). */
+    LED_Animation_SetQuiet(1U);
 #endif
 #ifdef REIMU_DUAL_TRANSPORT
     /* Before the device is enabled, for the same reason as the line above: the

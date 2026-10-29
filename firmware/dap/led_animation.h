@@ -116,6 +116,18 @@ uint8_t LED_Animation_Angry(void);
 void LED_Animation_SetLocked(uint8_t locked);
 uint8_t LED_Animation_Locked(void);
 
+/* Quiet mode: stop the icy style from rolling for new random flares, while a
+ * flare already burning still fades out. This is the reference's icy sub-mode
+ * C, which is what its MIDI sketch uses for all six LEDs -- the reference's
+ * MIDI standby is a still cool base and only a Note On lights anything.
+ *
+ * The USB-MIDI personality sets this while it is the active personality and
+ * clears it on the way back, so the user's chosen pattern survives the switch
+ * and only the sparkle rate changes. It affects the icy styles only; the flow
+ * patterns have no resting sparkle to suppress. */
+void LED_Animation_SetQuiet(uint8_t quiet);
+uint8_t LED_Animation_Quiet(void);
+
 /* acknowledge(), the confirmation flash: backlight on and the strip blanked
  * for 60 ms, then the strip returns at full strength. This is the skirt
  * touch's other half, ahead of the pattern change.
