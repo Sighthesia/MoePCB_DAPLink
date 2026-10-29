@@ -105,6 +105,20 @@ PORT_CHECKS = [
     ("旧的先乘 value 的 p/q/t 写法已移除", LED,
      r"uint16_t q = \(uint16_t\)value \*\s*\n\s*\(255U - \(\(uint16_t\)saturation \* position / 255U\)\)", False,
      "BENCH_LOG 2026-10-29 最小亮度天蓝色残留"),
+    # Every writer of flash[] needs a decayer in the same pattern, or a Note On
+    # leaves an LED pinned lit forever.
+    ("quiet 分支对 stepped 也衰减（不再永久亮）", LED,
+     r"if \(quiet_mode != 0U\)\s*\n\s*\{\s*\n\s*for \(i = 0U;", True,
+     "BENCH_LOG 2026-10-29 quiet+stepped 永久亮"),
+    ("quiet 分支不再按 stepped 分流", LED,
+     r"if \(quiet_mode != 0U\)\s*\n\s*\{\s*\n\s*if \(stepped == 0U\)", False,
+     "BENCH_LOG 2026-10-29 quiet+stepped 永久亮"),
+    ("RenderGaming 消费 flash[]（NoteOn 可见）", LED,
+     r"mix = Fraction8\(amount, gaming_value_table\[brightness\]\);", True,
+     "BENCH_LOG 2026-10-29 GAMING 下 NoteOn 不可见"),
+    ("AdvanceGaming 衰减 flash[]", LED,
+     r"static void AdvanceGaming\(void\)\s*\n\{[\s\S]{0,1200}?if \(flash\[i\] > icy_base_table\[brightness\]\)\s*\n\s*\{\s*\n\s*--flash\[i\];", True,
+     "BENCH_LOG 2026-10-29 GAMING 下 NoteOn 不可见"),
 ]
 
 

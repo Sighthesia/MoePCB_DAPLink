@@ -1240,21 +1240,28 @@ static void AdvanceIcyMode(void)
      * already burning (so a Note On still fades out naturally) but never roll
      * for a new one. Returning before the roll keeps the RNG's sample point
      * exactly where it was, which matters because NextRandom()'s output is
-     * linearly dependent on how many times it has been stepped. */
+     * linearly dependent on how many times it has been stepped.
+     *
+     * The decay runs for sub-mode B as well, and that is not an oversight. In
+     * the reference, B's "hold" is V_raw[led] = V_last[led] on a miss -- but
+     * V[] is still rewritten to icy_brightnessTable[] at the top of every
+     * icy() call, so sub-mode C (which is B with the roll removed) chases V_raw
+     * down to the base through update(). Holding the amount here instead left
+     * a Note On at its full value forever: at level 1 that is one LED pinned at
+     * V 155 on a strip resting at 3, and nothing in the frame loop ever brought
+     * it back. Only a brightness change or a pattern switch cleared it, which is
+     * why it read as "the light never goes out". */
     if (quiet_mode != 0U)
     {
-        if (stepped == 0U)
+        for (i = 0U; i < WS2812_LED_COUNT; ++i)
         {
-            for (i = 0U; i < WS2812_LED_COUNT; ++i)
+            if ((flash[i] > icy_base_table[brightness]) &&
+                (decay_phase == 0U))
             {
-                if ((flash[i] > icy_base_table[brightness]) &&
-                    (decay_phase == 0U))
-                {
-                    --flash[i];
-                }
+                --flash[i];
             }
-            decay_phase = (uint8_t)((decay_phase + 1U) % CIRNO_DECAY_STEPS);
         }
+        decay_phase = (uint8_t)((decay_phase + 1U) % CIRNO_DECAY_STEPS);
         return;
     }
 
@@ -1427,21 +1434,62 @@ static void RenderGaming(void)
         uint8_t phase = (uint8_t)((uint32_t)i * CIRNO_GAMING_PHASE_UNITS);
         uint8_t position = (uint8_t)(gaming_cnt - phase);
         uint32_t degrees = ((uint32_t)position * 360U) / 255U;
+        uint16_t wheel_hue;
+        uint8_t  amount = flash[i];
+        uint8_t  mix;
 
         /* The reference's map(0,255 -> 0,360) lands on 360 for position 255.
          * Its own wrap only catches values strictly above 360, so 360 survives
          * there and relies on the pixel library aliasing it back to red. Fold it
          * explicitly rather than leaning on the modulo further downstream. */
-        cmd_hue[i] = HueFromDegrees((degrees >= 360U) ? 0U : degrees);
-        cmd_sat[i] = CIRNO_GAMING_SAT;
-        cmd_val[i] = gaming_value_table[brightness];
+        wheel_hue = HueFromDegrees((degrees >= 360U) ? 0U : degrees);
+
+        /* A Note On has to be visible here too. The reference's gaming() reads
+         * no flash state at all -- it is a pure function of gaming_cnt -- so
+         * porting it literally made LED_Animation_NoteOn() a no-op whenever
+         * this pattern was selected, and gaming is on the skirt-touch cycle
+         * (icy A -> icy B -> gaming), i.e. one press away from the default.
+         * The USB-MIDI personality can be switched to while gaming is running,
+         * so a silent note is a real state, not a corner case.
+         *
+         * The blend is the same one RenderRainbow() uses: the flash amount
+         * drives a mix from the wheel colour to the note's own colour, so a hit
+         * reads as the flowing strip briefly catching a different hue rather
+         * than as a new effect layered on top. */
+        mix = Fraction8(amount, gaming_value_table[brightness]);
+
+        cmd_hue[i] = HueBlend(wheel_hue, flash_hue[i], mix);
+        cmd_sat[i] = Blend8(CIRNO_GAMING_SAT, flash_sat[i], mix);
+        cmd_val[i] = Blend8(gaming_value_table[brightness], amount, mix);
     }
 }
 
 static void AdvanceGaming(void)
 {
-    /* Nothing to advance: the fast wheel is stepped by LedUpdate(), and this
-     * style reads it fresh every beat. */
+    uint8_t i;
+
+    /* The fast wheel is stepped by LedUpdate(), so there is no per-frame work
+     * for the flow itself. What does need work is the flash counter: now that
+     * RenderGaming() reads it, something has to take it back down, or a Note On
+     * would leave one LED permanently tinted -- the same "never goes out"
+     * failure that quiet mode had. Same schedule as the icy decay (one level
+     * every CIRNO_DECAY_STEPS frames) and the same floor, so a note fades at a
+     * rate that matches every other pattern's sparkle. */
+    if (decay_phase != 0U)
+    {
+        decay_phase = (uint8_t)((decay_phase + 1U) % CIRNO_DECAY_STEPS);
+        return;
+    }
+
+    for (i = 0U; i < WS2812_LED_COUNT; ++i)
+    {
+        if (flash[i] > icy_base_table[brightness])
+        {
+            --flash[i];
+        }
+    }
+
+    decay_phase = (uint8_t)((decay_phase + 1U) % CIRNO_DECAY_STEPS);
 }
 
 /* ---- probe activity: MoePCB::masterspark, three stages -------------------- */
