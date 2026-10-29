@@ -29,6 +29,55 @@ LIB = "src/MoePCB.cpp"
 HDR = "src/MoePCB.h"
 EX = "examples"
 
+# Paths into THIS repository's firmware. The checks above only prove the
+# reference still says what the skill claims; they cannot notice the port
+# drifting away from it, because they never open firmware/. That gap is how a
+# wrong Note On table survived a green gate once already: the library still
+# defined midi_twinkleTable (the reference-side check passed) while
+# LED_Animation_NoteOn() had quietly stopped reading it in favour of a floored
+# icy flare table.
+FIRMWARE = os.path.join("firmware", "dap")
+LED = os.path.join(FIRMWARE, "led_animation.c")
+RT_MAIN = os.path.join(FIRMWARE, "usb_dap_native_runtime_main.c")
+
+# (description, relative path, regex, expect_present, doc anchor)
+PORT_CHECKS = [
+    # The MIDI hit level must be the reference's own table, not a derived one.
+    ("NoteOn 用参考的 midi_twinkleTable 65/155/255/255", LED,
+     r"midi_twinkle_table\[4\] = \{\s*65U?,\s*155U?,\s*255U?,\s*255U?\s*\}", True,
+     "style-catalog §B / 本文件 PORT_CHECKS"),
+    ("NoteOn 从该表取亮度", LED,
+     r"flash\[index\] = midi_twinkle_table\[brightness\];", True,
+     "style-catalog §B"),
+    # The old, wrong selector must not come back.
+    ("NoteOn 不再拿 icy_flare_table 做保底", LED,
+     r"flash\[index\]\s*=\s*\(uint8_t\)\(\(icy_flare_table", False,
+     "BENCH_LOG 2026-10-29 MIDI 灯效核对"),
+    ("不再有 CIRNO_NOTE_VALUE 保底常量", LED, r"#define CIRNO_NOTE_VALUE", False,
+     "BENCH_LOG 2026-10-29 MIDI 灯效核对"),
+    # flash[] is shared by four renderers, each dividing by its own table, so any
+    # of those divisions can exceed 255. All of them go through Fraction8.
+    ("icy 渲染的 flash 比例走 Fraction8（不截断到 uint8）", LED,
+     r"mix = Fraction8\(\(uint32_t\)\(amount - icy_base_table\[brightness\]\),", True,
+     "BENCH_LOG 2026-10-29 回绕"),
+    ("rainbow 渲染的 flash 比例走 Fraction8", LED,
+     r"fraction = Fraction8\(flash\[i\], rainbow_twinkle_table\[brightness\]\);", True,
+     "BENCH_LOG 2026-10-29 回绕"),
+    ("ripple 渲染的 flash 比例走 Fraction8", LED,
+     r"mix = Fraction8\(amount, ripple_flash_max_table\[brightness\]\);", True,
+     "BENCH_LOG 2026-10-29 回绕"),
+    ("Fraction8 存在且饱和到 255", LED,
+     r"return \(fraction > 255U\) \? \(uint8_t\)255U : \(uint8_t\)fraction;", True,
+     "BENCH_LOG 2026-10-29 回绕"),
+    # Enumeration is not probe work; it must not play the masterspark burst.
+    ("枚举完成不再触发 activity 脉冲", RT_MAIN,
+     r"dap_started = 1;\s*\n(?:\s*/\*[\s\S]*?\*/\s*\n)?\s*LED_Activity_Event\(\);", False,
+     "BENCH_LOG 2026-10-29 黄色呼吸"),
+    ("总线复位也不再触发 activity 脉冲", RT_MAIN,
+     r"dap_started\)\s*\n\s*\{\s*\n\s*/\*[\s\S]{0,200}?LED_Activity_Event\(\);", False,
+     "BENCH_LOG 2026-10-29 黄色呼吸"),
+]
+
 
 def ino(name):
     return os.path.join(EX, name, name + ".ino")
@@ -154,6 +203,12 @@ def read(rel):
         return fh.read()
 
 
+def read_repo(rel):
+    """Read a file from this repository (PORT_CHECKS), not from the clone."""
+    with open(os.path.join(REPO, rel), "r", encoding="utf-8", errors="replace") as fh:
+        return fh.read()
+
+
 def rev():
     try:
         out = subprocess.run(
@@ -193,6 +248,23 @@ def main():
                 % (desc, "not found" if want else "unexpectedly present", rel, anchor)
             )
 
+    # Port checks run even when the clone is absent: they only look at this
+    # repository, and a firmware that drifted from a documented reference is a
+    # defect whether or not docs/ref/MoePCB happens to be checked out.
+    port_failures = []
+    for desc, rel, pattern, want, anchor in PORT_CHECKS:
+        try:
+            text = read_repo(rel)
+        except FileNotFoundError:
+            port_failures.append("%s: missing file %s" % (desc, rel))
+            continue
+        hit = re.search(pattern, text, re.MULTILINE) is not None
+        if hit != want:
+            port_failures.append(
+                "%s: %s in %s (skill: %s)"
+                % (desc, "not found" if want else "unexpectedly present", rel, anchor)
+            )
+
     for desc, rel, line_no, pattern in LINE_CHECKS:
         text = read(rel)
         lines = text.splitlines()
@@ -202,14 +274,14 @@ def main():
                 % (desc, rel, line_no, pattern)
             )
 
-    if failures:
-        print("check-moepcb-ref: FAIL (%d)" % len(failures))
-        for f in failures:
+    if failures or port_failures:
+        print("check-moepcb-ref: FAIL (%d)" % (len(failures) + len(port_failures)))
+        for f in failures + port_failures:
             print("  - " + f)
         return 1
 
-    print("check-moepcb-ref: OK (%d fact checks + %d line refs @ %s)"
-          % (len(CHECKS), len(LINE_CHECKS), PINNED_REV[:7]))
+    print("check-moepcb-ref: OK (%d fact checks + %d line refs @ %s, %d port checks)"
+          % (len(CHECKS), len(LINE_CHECKS), PINNED_REV[:7], len(PORT_CHECKS)))
     return 0
 
 

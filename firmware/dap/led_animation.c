@@ -582,6 +582,27 @@ static uint8_t Blend8(uint8_t from, uint8_t to, uint8_t fraction)
     return (uint8_t)((int32_t)from + (span * (int32_t)fraction) / 255);
 }
 
+/* Scale the flash amount onto a 0..255 fraction of a table entry, saturating
+ * instead of wrapping.
+ *
+ * flash[] is shared by four renderers and each divides it by its own table, so
+ * the numerator/size ratio is not bounded by the table the writer had in mind.
+ * A MIDI Note On, for instance, writes a value chosen for its own look while
+ * the icy renderer divides by (flare - base), which at level 0 is 39 -- 100/39
+ * is 2.6 turns, and narrowing that to uint8_t lands on 135 rather than a full
+ * flare. The arithmetic was already widened; only the narrowing was wrong. */
+static uint8_t Fraction8(uint32_t amount, uint8_t full)
+{
+    uint32_t fraction;
+
+    if (full == 0U)
+    {
+        return 0U;
+    }
+    fraction = (amount * 255U) / (uint32_t)full;
+    return (fraction > 255U) ? (uint8_t)255U : (uint8_t)fraction;
+}
+
 /* Fold any hue back onto the wheel. Needed because the flow modes compute
  * counter minus phase, which goes negative -- and the reference's own single
  * wrap in update() is exactly why its rainbow sub-mode with a 300 degree phase
@@ -964,8 +985,7 @@ static void DecayFlash(void)
 static void RippleStyle(uint8_t index)
 {
     uint8_t amount = flash[index];
-    uint8_t mix = (uint8_t)(((uint32_t)amount * 255U) /
-                            ripple_flash_max_table[brightness]);
+    uint8_t mix = Fraction8(amount, ripple_flash_max_table[brightness]);
 
     LedCommandBlend(index, mix, flash_hue[index], CIRNO_FLASH_SATURATION,
                     amount);
@@ -1217,10 +1237,9 @@ static void RenderIcyMode(void)
 
         if (amount > icy_base_table[brightness])
         {
-            mix = (uint8_t)(((uint32_t)(amount - icy_base_table[brightness]) *
-                             255U) /
-                            (icy_flare_table[brightness] -
-                             icy_base_table[brightness]));
+            mix = Fraction8((uint32_t)(amount - icy_base_table[brightness]),
+                            (uint8_t)(icy_flare_table[brightness] -
+                                      icy_base_table[brightness]));
         }
 
         LedCommandBlend(i, mix, flash_hue[i], flash_sat[i], amount);
@@ -1247,8 +1266,7 @@ static void RenderRainbow(void)
         /* The twinkle amount stands in for the commanded value, so it has to
          * blend down onto the base rather than switch to it: a plain
          * "flash or base" choice drops from V 1 to V 25 in one frame. */
-        uint8_t fraction = (uint8_t)(((uint32_t)flash[i] * 255U) /
-                                     rainbow_twinkle_table[brightness]);
+        uint8_t fraction = Fraction8(flash[i], rainbow_twinkle_table[brightness]);
 
         cmd_hue[i] = HueWrap(wheel - (int32_t)HueFromDegrees(
                                         ((uint32_t)i *
@@ -1685,12 +1703,14 @@ static void AdvancePattern(void)
     }
 }
 
-/* The USB-MIDI personality's hit level: a Note On is a message from the host
- * rather than decoration, so it lands high on the scale like the reference's
- * "D" pattern ("強制キラッ", its brightest). LED_Animation_NoteOn() floors the
- * amount against the current level's icy flare, so a dim level still puts
- * something visible on the strip. */
-#define CIRNO_NOTE_VALUE           100U
+/* The USB-MIDI personality's hit level. The reference has a dedicated table for
+ * this: rainbow() sub-mode D ("強制キラッ", its forced-twinkle mode, documented
+ * as "MIDIとかで使う" -- what MIDI uses) reads midi_twinkleTable
+ * (MoePCB.cpp:183), 65/155/255/255. Reproduced verbatim, including the fact
+ * that level 0 is the *dimmest* of the four: the D table does not start high,
+ * it reaches high, and flooring it would flatten the level selector that the
+ * head-touch brightness control drives. */
+static const uint8_t midi_twinkle_table[4] = { 65U, 155U, 255U, 255U };
 /* Hue rotation per key: a chromatic step moves one degree, so an octave walks
  * twelve and a four-octave keyboard covers the wheel once. */
 #define CIRNO_NOTE_HUE_PER_KEY_DEG 1U
@@ -1764,11 +1784,10 @@ void LED_Animation_NoteOn(uint8_t note)
         return;
     }
 
-    /* CIRNO_NOTE_VALUE floored against the current level's flare, so a note is
-     * never dimmer than the sparkles the pattern is already producing. */
-    flash[index] = (uint8_t)((icy_flare_table[brightness] > CIRNO_NOTE_VALUE)
-                                 ? icy_flare_table[brightness]
-                                 : (uint8_t)CIRNO_NOTE_VALUE);
+    /* The reference's D mode writes the table value straight into V and snaps
+     * V_raw, i.e. the hit is immediate and the fade is the chase's. That is
+     * exactly what the renderers below get from flash[] plus snap_pending[]. */
+    flash[index] = midi_twinkle_table[brightness];
     flash_hue[index] = HueFromDegrees(degrees);
     flash_sat[index] = CIRNO_FLASH_SATURATION;
     snap_pending[index] = 1U; /* a note lands, it does not swell */

@@ -317,12 +317,6 @@ int main(void)
         {
             /* A bus reset clears the USB configuration. The next
              * SET_CONFIGURATION must run DAP_Setup() again. */
-            if (dap_started)
-            {
-                /* Report the edge once, not on every loop while
-                 * unconfigured. */
-                LED_Activity_Event();
-            }
             dap_started = 0;
             continue;
         }
@@ -339,9 +333,20 @@ int main(void)
 #endif
 #endif
             dap_started = 1;
-            /* Enumeration completed: the host is about to start querying and
-             * driving the probe. */
-            LED_Activity_Event();
+            /* No activity burst here. Enumeration is not probe work: the host
+             * configuring the device says nothing about a target being talked
+             * to, and the burst is expensive to look at -- LED_Activity_Event()
+             * pins the gauge at CIRNO_ACTIVITY_GAUGE_MAX, which plays the whole
+             * masterspark release and then the warm-orange charge falloff, i.e.
+             * roughly half a second of the entire strip breathing amber right
+             * after the boot ramp hands the strip to the pattern.
+             *
+             * It used to fire twice per power-up in practice (bus reset, then
+             * SET_CONFIGURATION) and a personality switch replays both, so the
+             * panel-key tier that re-enumerates on purpose also ended on a
+             * yellow breath nobody asked for. DAP traffic still lights it up --
+             * DAP_Activity_Note() is the one place that knows a real probe
+             * session is in progress. */
         }
 
         /* Keep the native USB state machine alone until SET_CONFIGURATION has
