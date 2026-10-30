@@ -128,6 +128,35 @@ uint8_t LED_Animation_Locked(void);
 void LED_Animation_SetQuiet(uint8_t quiet);
 uint8_t LED_Animation_Quiet(void);
 
+/* ---- the panel-key menu overlay -------------------------------------------
+ *
+ * Six LEDs, four menu items, and the whole vocabulary the menu needs:
+ *
+ *   every item occupies one LED (0..3) and is lit while the menu is open, so
+ *   the strip itself says how many items there are;
+ *   the cursor LED is drawn much brighter than the rest, which is the only thing
+ *   that moves;
+ *   colour says on/off -- green for enabled, red for disabled -- so a glance
+ *   reports the state of all four without moving the cursor.
+ *
+ * The menu is a MODE, not an event: while it is open the selected pattern does
+ * not advance underneath it, and RenderFrame() draws the menu in preference to
+ * the pattern, the activity gauge and the boot ramp. It sits below acknowledge()
+ * only, so a key press still pulses the whole strip as confirmation.
+ *
+ * Why the animation layer and not panel_key.c: this file owns the pixels, and
+ * panel_key.c must not learn about WS2812 ordering, the chase or the snap. The
+ * menu pushes a description in (which item is selected, which are enabled) and
+ * this file decides what that looks like. Same split as anger and the lock.
+ *
+ * `items` is the number of LEDs in use; anything from there to
+ * WS2812_LED_COUNT is driven dark. `enabled_mask` is one bit per item, bit 0
+ * being item 0. Out-of-range cursor values are clamped rather than rejected:
+ * the caller is a state machine that can only be wrong in a way that is better
+ * shown than asserted. */
+void LED_Animation_SetMenu(uint8_t active, uint8_t cursor, uint8_t enabled_mask);
+uint8_t LED_Animation_MenuActive(void);
+
 /* acknowledge(), the confirmation flash: backlight on and the strip blanked
  * for 60 ms, then the strip returns at full strength. This is the skirt
  * touch's other half, ahead of the pattern change.

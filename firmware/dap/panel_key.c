@@ -1,68 +1,64 @@
-/* panel_key.c - press-duration tiers for the one panel key
+/* panel_key.c - the panel key: touch lock, and a four-item settings menu
  *
- * See panel_key.h for the tier table and why the decision is taken on release.
- * This file holds the parts that are worth explaining:
+ * See panel_key.h for the gesture vocabulary and why the decision is taken on
+ * release. This file holds the parts that are worth explaining.
  *
- * Tier-crossing feedback, and why one flash and not N
- * ---------------------------------------------------
- * The design sketch wanted the backlight to flash once when the radio tier is
- * reached and twice at the MIDI tier. It cannot be done with
- * LED_Animation_Acknowledge(): that call sets ack_frames_left to the full
- * sequence length (led_animation.c), so calling it twice in a row does not
- * queue two flashes -- the second call restarts the first. Two flashes would
- * need a new animation-layer interface that owns the count, and that interface
- * would then have to decide what a new acknowledge() during a queued sequence
- * means, for a signal whose only job is "you are now in the next tier".
+ * The menu is a mode, and everything about it follows from that
+ * -------------------------------------------------------------
+ * Opening it freezes the pattern (led_animation.c skips AdvancePattern()) and
+ * replaces the strip with one LED per item. That is a bigger change than it
+ * sounds: the board's only display is being borrowed, so every rule below is
+ * about not leaving the display in a state the user cannot interpret.
  *
- * So: one flash per crossing. The user learns three things in order ("still
- * short", "radio if you let go now", "MIDI if you let go now"), which is the
- * whole information content; whether the second crossing flashed once or twice
- * adds nothing a finger can act on. The action taken on release flashes its own
- * confirmation through the paths that already own one (the lock flashes inside
- * Touch_Input_ToggleLock(), the two placeholders below flash 2 and 3 times), so
- * a completed gesture always ends with something distinct from its crossings.
+ *   - The strip says how many items exist (all of them are lit, always, even
+ *     when off -- colour carries on/off, not presence). A disabled item that
+ *     went dark would make the menu silently shrink.
+ *   - The cursor is the only thing that moves, and it is much brighter than the
+ *     rest, so "which item am I about to change" is answerable at a glance.
+ *   - A single press moves the cursor and a double press commits, never the
+ *     other way round. If a single press toggled, every move would also change
+ *     the thing being moved onto.
  *
- * Placeholder flashes: why they are queued rather than called N times
- * -------------------------------------------------------------------
- * Panel_Key_OnMidiToggle() is the one action this step still does not
- * implement. What it does instead is blink the backlight 3 times, so a bench
- * run can tell "the gesture was recognised" apart from "the button did
- * nothing". The radio tier's placeholder is gone: step 2 gave
- * Panel_Key_OnBleToggle() a real definition in panel_key_ble.c, and leaving the
- * placeholder in place would have flashed twice for one press (placeholder +
- * real feedback).
+ * The cost of double press: a single press cannot act until the window expires
+ * because it might still become a double, so cursor movement lags the release
+ * by PANEL_KEY_DOUBLE_MS. Toggling does not lag -- the second press of a double
+ * is unambiguous on its own release -- so the delay lands only on the gesture
+ * with no deadline.
  *
- * The counting stays here for both of them. It cannot be "call
- * LED_Animation_Acknowledge() N times in a row": a second call inside a
- * running sequence restarts it, so N calls are one blink. Instead the train is
- * queued and armed one blink at a time, spaced by PANEL_KEY_BLINK_MS (one full
- * sequence plus slack) on the animation clock, so the next blink is never
- * armed while the previous one is still drawing. If the loop stalls long
- * enough to miss several gaps, the train compresses into fewer late blinks
- * instead of catching up with a burst: the blink is a hint, and a loop that
- * stalled is already late getting its frames out.
+ * Settings live here, not in the boot code
+ * ----------------------------------------
+ * cirno_config_t is owned by this module. The boot path asks for two things:
+ * Panel_Key_BootPersonality() before USB enumerates (the personality has to be
+ * chosen before USBFS_Device_Init), and Panel_Key_ApplySettings() afterwards for
+ * everything else. One owner means the menu and the boot path cannot disagree
+ * about what a stored value means -- which is the failure mode a second copy
+ * would guarantee.
  *
- * Panel_Key_AnnounceBlink() is the same queue, for defined-elsewhere actions.
- * The radio switch uses it to say which state it landed in (1 blink on,
- * 2 off, 4 refused), which is why the counter lives behind an interface
- * instead of inside this file's own actions.
- *
- * The lock is the two lines the main loops used to run inline
- * ---------------------------------------------------------
- * Touch_Input_ToggleLock() plus LED_Animation_SetLocked() -- the state lives in
- * touch_input.c and the display half in led_animation.c, and neither moves
- * here. That also means the lock's own acknowledge() is still the short tier's
- * confirmation and nothing extra is armed for it.
+ * The radio switch is called directly rather than through the weak hook this
+ * file used to define. The hook existed so panel_key.c could compile into
+ * images without a BLE stack; PANEL_KEY_HAS_RADIO already answers that question
+ * at compile time, and routing an action through a second mechanism to ask it
+ * again is how the two eventually disagree.
  *
  * CH32V20x and MoePCB references are the same ones key_input.c cites:
  * https://github.com/openwch/ch32v20x
- * https://github.com/MizuhasiYukkie/MoePCB
+ * https://github.com/MizuhashiYukkie/MoePCB
  */
 #include "ch32v20x.h"
 #include "led_animation.h"
 #include "touch_input.h"
 #include "key_input.h"
 #include "panel_key.h"
+#include "config_store.h"
+#include "usb_personality.h"
+#if PANEL_KEY_HAS_RADIO
+/* The radio switch is a declaration, not a link dependency that every image may
+ * have: lights_touch images have no BLE stack at all, and including this header
+ * there would pull in the whole WCH adapter's contract for a function they will
+ * never call. panel_key_ble.c -- the image that does have a radio -- is the
+ * only one that reaches this line. */
+#include "moepcb_ble_wch.h"
+#endif
 
 /* Length of one acknowledge sequence, in milliseconds, mirroring
  * CIRNO_ACK_FRAMES * CIRNO_FRAME_MS in led_animation.c (6 frames of 10 ms plus
@@ -80,45 +76,6 @@ static uint8_t last_action;    /* last completed gesture                      */
 static uint8_t tier_flashed;   /* bit0: radio tier announced, bit1: MIDI tier */
 static uint8_t blink_left;     /* placeholder blinks not yet armed            */
 static uint32_t blink_next_ms; /* when the next placeholder blink is due      */
-
-/* ---- tier crossings ------------------------------------------------------- */
-
-/* Announce a tier once, on the first pass that sees the key held for at least
- * that long.
- *
- * The watch bit is set only by this function and cleared on every make edge, so
- * the flash happens once per tier per press even though the condition stays
- * true for the whole remaining hold. The comparison is "current duration >=
- * threshold" and not "the duration just crossed it": the two are equivalent
- * here and the former cannot be skipped by a slow pass that jumps over the
- * boundary (a 20 ms service period cannot, but a stall can).
- *
- * Under PANEL_KEY_NO_RADIO neither tier exists: the image has no radio and no
- * second USB personality, so flashing for a switch it does not have would be
- * the same lie as acting on it. */
-static void AnnounceTier(uint8_t bit, uint32_t hold_ms)
-{
-    uint32_t threshold;
-
-    if (PANEL_KEY_HAS_RADIO == 0U)
-    {
-        return;
-    }
-    if ((tier_flashed & (uint8_t)(1U << bit)) != 0U)
-    {
-        return;
-    }
-
-    threshold = (bit == 0U) ? (uint32_t)PANEL_KEY_BLE_HOLD_MS
-                            : (uint32_t)PANEL_KEY_MIDI_HOLD_MS;
-    if (hold_ms < threshold)
-    {
-        return;
-    }
-
-    tier_flashed |= (uint8_t)(1U << bit);
-    LED_Animation_Acknowledge();
-}
 
 /* ---- action feedback ------------------------------------------------------ */
 
@@ -157,69 +114,276 @@ void Panel_Key_AnnounceBlink(uint8_t times)
     QueueBlinkTrain(times);
 }
 
-__attribute__((weak)) void Panel_Key_OnBleToggle(void)
+/* ---- the menu -------------------------------------------------------------
+ *
+ * One key, four items, and the gesture vocabulary the design settled on:
+ *
+ *   hold >= MENU_HOLD_MS      open the menu (or close it, if it is open)
+ *   short press, menu closed  touch-lock toggle (unchanged, the common action)
+ *   short press, menu open    move the cursor, unless it becomes a double
+ *   double press, menu open   toggle the item under the cursor
+ *   hold, menu open           close, leaving the cursor where it was
+ *
+ * Why the two old long tiers are gone: 1.5 s (radio) and 3 s (MIDI) were each
+ * one hidden action on a single button, discoverable only by remembering a
+ * duration. A menu turns the same button into something that displays its own
+ * state, at the cost of two presses to reach a switch instead of one hold.
+ *
+ * Why the cursor moves on a single press instead of toggling directly: if a
+ * single press toggled, moving to the next item would also change it, and the
+ * user would have to walk the cursor back. Single = move, double = commit is
+ * the arrangement that makes "look before you leap" the default.
+ *
+ * The cost, and it is a real one: a single press cannot be acted on until the
+ * double-press window has expired, because until then it might be the first
+ * half of a double. Moving the cursor therefore lags the release by
+ * PANEL_KEY_DOUBLE_MS. Toggling feels instant (the second press of a double
+ * acts immediately -- it is unambiguous), so the delay lands only on the
+ * gesture that has no deadline.
+ *
+ * A double press under a 600 ms window is also the reason the item toggle is
+ * taken on the RELEASE of the second press rather than on its make edge: the
+ * make edge of a press used inside a double is only known to be a second press
+ * once it has been released again, and acting on make would make a long hold
+ * toggle the item on the way to closing the menu. */
+/* ---- menu item definitions ------------------------------------------------ */
+
+/* The four things the menu can change. Order is the order they appear along
+ * the strip, which is also the order a user scans the board.
+ *
+ * The "remember" item is first because it gates the other three: when it is
+ * off, the rest of the menu still works (a toggle takes effect immediately, it
+ * just is not restored at the next power-up), and having it first is what makes
+ * that relationship visible -- the item that governs the others is the one you
+ * read first. */
+#define MENU_ITEM_REMEMBER 0U
+#define MENU_ITEM_BLE      1U
+#define MENU_ITEM_USB      2U
+#define MENU_ITEM_LOCK     3U
+#define MENU_ITEM_COUNT    4U
+
+/* ---- persistent settings -------------------------------------------------- */
+
+/* The live settings, as the menu sees them. Loaded once at Init() and written
+ * back on every change; the flash write is skipped when nothing differs (see
+ * Config_Store_Save), so a toggle that lands on the value it already had does
+ * not cost an erase.
+ *
+ * These are also what the boot path reads, so there is exactly one copy: the
+ * menu mutates this struct and applies the effect, and the boot code applies
+ * the same struct. That is why pattern/brightness are stored as the animation
+ * layer's own values rather than as menu-local enums -- a translation layer
+ * between two representations of the same setting would be the thing that
+ * drifts. */
+static cirno_config_t settings;
+
+/* Whether a valid record was found at boot. Reported by Panel_Key_Settings()
+ * so the boot path can log it; nothing in this module behaves differently. */
+static uint8_t settings_loaded;
+
+static void ApplyUsbPersonality(void)
 {
-    /* No radio in this build (the BLE image's strong definition lives in
-     * panel_key_ble.c). Silent: the tier crossing already flashed, and there
-     * is nothing here to switch, so there is nothing to confirm. */
+    /* Deferred by contract: USB_Personality_Set() only records the request, and
+     * USB_Personality_Service() (one pass later, before the pads and the
+     * animation) carries out the re-enumeration. Calling it from the gesture
+     * handler is the one thing that would put a 15 ms bus teardown inside a
+     * key press, which is why the split exists at all. */
+    (void)USB_Personality_Set(settings.usb_personality);
 }
 
-__attribute__((weak)) void Panel_Key_OnMidiToggle(void)
+static void ApplyBleAdvertising(void)
 {
-    /* No USB personality switch in this build; 3 blinks is the placeholder
-     * that step 3/4 replaces. */
-    QueueBlinkTrain(3U);
+#if PANEL_KEY_HAS_RADIO
+    (void)MoEPCB_BleWchSetAdvertising(settings.ble_advertising);
+#else
+    /* No radio in this image (lights_touch and its HSI twin). The menu still
+     * shows the item -- the stored record is shared format, and dropping an
+     * item would make the same firmware version present two different menus --
+     * but toggling it has nothing to act on, and the strip says so by leaving
+     * the item off. Silently doing nothing is correct here: the alternative,
+     * acknowledging a switch that does not exist, is the same lie the old tier
+     * flash was removed for. */
+#endif
 }
 
-/* ---- actions -------------------------------------------------------------- */
-
-static void PerformAction(uint8_t action)
+static void ApplyTouchLock(void)
 {
-    last_action = action;
+    Touch_Input_SetLocked(settings.touch_locked);
+    LED_Animation_SetLocked(Touch_Input_Locked());
+}
 
-    switch (action)
+static void SaveSettings(void)
+{
+    /* The result is deliberately discarded: a failed write means the setting
+     * applies now and is forgotten at the next power cycle, which is a thing
+     * the user will notice on their own. Blocking the menu behind an error
+     * report would be worse -- there is nowhere to report it that the user can
+     * read without opening the menu they are already in. */
+    (void)Config_Store_Save(&settings);
+}
+
+static uint8_t ItemEnabled(uint8_t item)
+{
+    switch (item)
     {
-    case PANEL_KEY_ACTION_LOCK:
-        Touch_Input_ToggleLock();
-        LED_Animation_SetLocked(Touch_Input_Locked());
+    case MENU_ITEM_REMEMBER:
+        return (settings.remember_enabled != 0U) ? 1U : 0U;
+    case MENU_ITEM_BLE:
+        return (settings.ble_advertising != 0U) ? 1U : 0U;
+    case MENU_ITEM_USB:
+        return (settings.usb_personality != (uint8_t)USB_PERSONALITY_DAP_V2)
+                   ? 0U
+                   : 1U;
+    case MENU_ITEM_LOCK:
+        return (settings.touch_locked != 0U) ? 1U : 0U;
+    default:
+        return 0U;
+    }
+}
+
+static uint8_t EnabledMask(void)
+{
+    uint8_t mask = 0U;
+    uint8_t item;
+
+    for (item = 0U; item < MENU_ITEM_COUNT; ++item)
+    {
+        if (ItemEnabled(item) != 0U)
+        {
+            mask |= (uint8_t)(1U << item);
+        }
+    }
+
+    return mask;
+}
+
+static void ToggleItem(uint8_t item)
+{
+    switch (item)
+    {
+    case MENU_ITEM_REMEMBER:
+        settings.remember_enabled = (settings.remember_enabled != 0U) ? 0U : 1U;
+        /* Turning the switch on is the moment the user expects the *current*
+         * state to become the remembered one, including the pattern and
+         * brightness they arrived with -- so the animation's live values are
+         * captured here rather than only being written when they change. */
+        if (settings.remember_enabled != 0U)
+        {
+            settings.pattern    = LED_Animation_Pattern();
+            settings.brightness = LED_Animation_Brightness();
+            settings.touch_locked = (Touch_Input_Locked() != 0U) ? 1U : 0U;
+        }
         break;
 
-    case PANEL_KEY_ACTION_BLE:
-        Panel_Key_OnBleToggle();
+    case MENU_ITEM_BLE:
+        settings.ble_advertising = (settings.ble_advertising != 0U) ? 0U : 1U;
+        ApplyBleAdvertising();
         break;
 
-    case PANEL_KEY_ACTION_MIDI:
-        Panel_Key_OnMidiToggle();
+    case MENU_ITEM_USB:
+        settings.usb_personality =
+            (settings.usb_personality == (uint8_t)USB_PERSONALITY_MIDI)
+                ? (uint8_t)USB_PERSONALITY_DAP_V2
+                : (uint8_t)USB_PERSONALITY_MIDI;
+        ApplyUsbPersonality();
+        break;
+
+    case MENU_ITEM_LOCK:
+        settings.touch_locked = (settings.touch_locked != 0U) ? 0U : 1U;
+        ApplyTouchLock();
         break;
 
     default:
-        /* PANEL_KEY_ACTION_NONE: the gesture completed but this image has no
-         * action for it (PANEL_KEY_NO_RADIO, long press). Silent on purpose --
-         * nothing was switched, so nothing is confirmed. */
-        break;
+        return;
+    }
+
+    /* Only save when the user asked for settings to be remembered. Writing
+     * flash for a menu the user has explicitly said should forget everything
+     * next boot would be surprising, and it would wear the page out for a value
+     * nobody asked to keep. */
+    if (settings.remember_enabled != 0U)
+    {
+        SaveSettings();
     }
 }
 
-static uint8_t ActionForHold(uint32_t hold_ms)
+/* ---- the menu state ------------------------------------------------------- */
+
+static uint8_t menu_open;
+static uint8_t menu_cursor;
+static uint32_t last_short_ms;   /* when the previous single press released  */
+static uint8_t have_pending_short; /* a single press is waiting out the window */
+
+static void PushMenuDisplay(void)
 {
+    LED_Animation_SetMenu(menu_open, menu_cursor, EnabledMask());
+}
+
+static void OpenMenu(void)
+{
+    menu_open = 1U;
+    menu_cursor = 0U;
+    have_pending_short = 0U;
+    PushMenuDisplay();
+}
+
+static void CloseMenu(void)
+{
+    menu_open = 0U;
+    have_pending_short = 0U;
+    PushMenuDisplay();
+}
+
+/* A single press while the menu is open, once the double-press window has
+ * expired without a second press. */
+static void CommitSinglePress(void)
+{
+    if (menu_cursor + 1U >= MENU_ITEM_COUNT)
+    {
+        menu_cursor = 0U;
+    }
+    else
+    {
+        ++menu_cursor;
+    }
+
+    PushMenuDisplay();
+    LED_Animation_Acknowledge();
+}
+
+static void CommitDoublePress(void)
+{
+    ToggleItem(menu_cursor);
+    PushMenuDisplay();
+    /* The pulse is the confirmation; the colour change is the result. Both, so
+     * a double press that lands on the same value as before (double-toggled) is
+     * still visibly received. */
+    LED_Animation_Acknowledge();
+}
+
+/* ---- tier crossings for the two states of the key ------------------------- */
+
+static void AnnounceTier(uint8_t bit, uint32_t hold_ms)
+{
+    uint32_t threshold;
+
     if (PANEL_KEY_HAS_RADIO == 0U)
     {
-        /* Only the short tier exists. A long press is NONE rather than LOCK:
-         * "hold it a bit too long" must not do something different from
-         * "tap it", or the lock becomes impossible to hit deliberately. */
-        return (hold_ms >= (uint32_t)PANEL_KEY_BLE_HOLD_MS)
-                   ? (uint8_t)PANEL_KEY_ACTION_NONE
-                   : (uint8_t)PANEL_KEY_ACTION_LOCK;
+        return;
     }
-    if (hold_ms >= (uint32_t)PANEL_KEY_MIDI_HOLD_MS)
+    if ((tier_flashed & (uint8_t)(1U << bit)) != 0U)
     {
-        return PANEL_KEY_ACTION_MIDI;
+        return;
     }
-    if (hold_ms >= (uint32_t)PANEL_KEY_BLE_HOLD_MS)
+
+    threshold = (uint32_t)PANEL_KEY_MENU_HOLD_MS;
+    if (hold_ms < threshold)
     {
-        return PANEL_KEY_ACTION_BLE;
+        return;
     }
-    return PANEL_KEY_ACTION_LOCK;
+
+    tier_flashed |= (uint8_t)(1U << bit);
+    LED_Animation_Acknowledge();
 }
 
 /* ---- public --------------------------------------------------------------- */
@@ -230,10 +394,37 @@ void Panel_Key_Init(void)
     tier_flashed = 0U;
     blink_left = 0U;
     blink_next_ms = 0U;
+
+    menu_open = 0U;
+    menu_cursor = 0U;
+    last_short_ms = 0U;
+    have_pending_short = 0U;
+
+    /* The stored settings, or the compile-time defaults when there is no valid
+     * record. Config_Store_Load() zeroes the struct on failure, so the defaults
+     * have to be built explicitly rather than relying on what Load() left. */
+    settings_loaded = Config_Store_Load(&settings);
+    if (settings_loaded == 0U)
+    {
+        Config_Store_Defaults(&settings);
+        /* The two build options live in led_animation.c (CIRNO_BOOT_PATTERN /
+         * CIRNO_BOOT_BRIGHTNESS), and by the time this runs the animation layer
+         * has already applied them -- so read them back rather than duplicating
+         * the macros here, which would be a second copy that can drift. */
+        settings.pattern    = LED_Animation_Pattern();
+        settings.brightness = LED_Animation_Brightness();
+        settings.touch_locked = (Touch_Input_Locked() != 0U) ? 1U : 0U;
+        settings.ble_advertising = 1U;
+        settings.usb_personality = (uint8_t)USB_PERSONALITY_DAP_V2;
+    }
+
+    PushMenuDisplay();
 }
 
 void Panel_Key_Service(void)
 {
+    uint32_t now;
+
     /* READ AND CLEAR, BOTH EDGES, EVERY PASS.
      *
      * This is the whole correctness argument of the module, so it is spelled
@@ -242,11 +433,9 @@ void Panel_Key_Service(void)
      * asking on every pass is what makes each edge act exactly once; skipping
      * the ask when nothing looks like it happened (or only asking after some
      * other state says a gesture "should" be in progress) is how a flag ends up
-     * being seen by a later pass and turned into a second action.
-     *
-     * The pressed/released pair is also what the tier watch hangs on: the make
-     * edge clears the crossing latch, and the release judges the completed
-     * duration. */
+     * being seen by a later pass and turned into a second action. */
+    now = LED_Animation_Millis();
+
     if (Key_Input_Pressed() != 0U)
     {
         tier_flashed = 0U;
@@ -254,20 +443,80 @@ void Panel_Key_Service(void)
 
     if (Key_Input_Active() != 0U)
     {
-        uint32_t hold_ms = Key_Input_HoldMillis();
-
-        AnnounceTier(0U, hold_ms);
-        AnnounceTier(1U, hold_ms);
+        AnnounceTier(0U, Key_Input_HoldMillis());
     }
 
     if (Key_Input_Released() != 0U)
     {
-        uint8_t action = ActionForHold(Key_Input_HoldMillis());
+        uint32_t hold_ms = Key_Input_HoldMillis();
+        uint8_t long_press = (hold_ms >= (uint32_t)PANEL_KEY_MENU_HOLD_MS) ? 1U : 0U;
 
-        /* Clear the crossing latch before acting: the next hold starts at the
-         * short tier, whatever this one reached. */
         tier_flashed = 0U;
-        PerformAction(action);
+
+        if (long_press != 0U)
+        {
+            /* Long press: open the menu, or close it if it is already open. In
+             * both cases a pending single press is dropped -- the user has
+             * moved on to a different gesture, and acting on the abandoned
+             * single afterwards would fight the press they just made. */
+            if (menu_open != 0U)
+            {
+                CloseMenu();
+            }
+            else
+            {
+                OpenMenu();
+            }
+            LED_Animation_Acknowledge();
+        }
+        else if (menu_open == 0U)
+        {
+            /* Short press with the menu closed: the touch lock, unchanged from
+             * before the menu existed. This is the one gesture that kept its
+             * meaning, because muting the pads is what the button was for. */
+            last_action = PANEL_KEY_ACTION_LOCK;
+            have_pending_short = 0U;
+            Touch_Input_ToggleLock();
+            LED_Animation_SetLocked(Touch_Input_Locked());
+            /* Reflect it in the stored state when memory is on, without going
+             * through ToggleItem(): the lock is being toggled by its own
+             * gesture here, not by the menu, and routing it through the menu
+             * path would also re-apply the lock it just set. */
+            if (settings.remember_enabled != 0U)
+            {
+                settings.touch_locked = (Touch_Input_Locked() != 0U) ? 1U : 0U;
+                SaveSettings();
+            }
+        }
+        else if (have_pending_short != 0U &&
+                 (uint32_t)(now - last_short_ms) <= (uint32_t)PANEL_KEY_DOUBLE_MS)
+        {
+            /* Second short press inside the window, menu open: a double. It is
+             * unambiguous now, so it acts on this release rather than waiting
+             * out another window. */
+            last_action = PANEL_KEY_ACTION_MENU_TOGGLE;
+            have_pending_short = 0U;
+            CommitDoublePress();
+        }
+        else
+        {
+            /* First short press, menu open. Whether it moves the cursor depends
+             * on whether a second press arrives, so it is remembered and
+             * resolved below once the window has run out. */
+            last_action = PANEL_KEY_ACTION_MENU_MOVE;
+            have_pending_short = 1U;
+            last_short_ms = now;
+        }
+    }
+
+    /* Resolve a single press whose double-press window has expired. This runs
+     * on every pass, not only on a release: the window expires with the key up,
+     * so nothing else would ever come along to close it. */
+    if ((have_pending_short != 0U) &&
+        ((uint32_t)(now - last_short_ms) > (uint32_t)PANEL_KEY_DOUBLE_MS))
+    {
+        have_pending_short = 0U;
+        CommitSinglePress();
     }
 
     ServiceBlinkTrain();
@@ -276,4 +525,58 @@ void Panel_Key_Service(void)
 uint8_t Panel_Key_LastAction(void)
 {
     return last_action;
+}
+
+uint8_t Panel_Key_MenuOpen(void)
+{
+    return menu_open;
+}
+
+uint8_t Panel_Key_MenuCursor(void)
+{
+    return menu_cursor;
+}
+
+const cirno_config_t *Panel_Key_Settings(void)
+{
+    return &settings;
+}
+
+uint8_t Panel_Key_SettingsLoaded(void)
+{
+    return settings_loaded;
+}
+
+void Panel_Key_ApplySettings(void)
+{
+    /* Called by the boot path after the animation and the touch driver are up
+     * but before the main loop starts. The USB personality is deliberately NOT
+     * applied here: it has to be chosen before USBFS_Device_Init(), which the
+     * caller does through Panel_Key_BootPersonality(). */
+    if (settings.pattern < LED_PATTERN_COUNT)
+    {
+        LED_Animation_SetPattern(settings.pattern);
+    }
+    if (settings.brightness <= 3U)
+    {
+        LED_Animation_SetBrightness(settings.brightness);
+    }
+    ApplyBleAdvertising();
+    ApplyTouchLock();
+}
+
+uint8_t Panel_Key_BootPersonality(void)
+{
+    /* USB enumerates before the main loop runs, so the remembered personality
+     * has to be available before Panel_Key_ApplySettings() gets a chance to be
+     * called. Returns DAP v2 unless memory is on and says otherwise -- a board
+     * that boots into MIDI cannot be debugged with OpenOCD, so the default has
+     * to be the probe. */
+    if ((settings_loaded != 0U) && (settings.remember_enabled != 0U) &&
+        (settings.usb_personality == (uint8_t)USB_PERSONALITY_MIDI))
+    {
+        return (uint8_t)USB_PERSONALITY_MIDI;
+    }
+
+    return (uint8_t)USB_PERSONALITY_DAP_V2;
 }

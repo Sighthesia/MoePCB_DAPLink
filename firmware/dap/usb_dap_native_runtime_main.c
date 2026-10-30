@@ -130,14 +130,29 @@ int main(void)
 #endif
 #ifdef REIMU_DUAL_TRANSPORT
     /* Before the device is enabled, for the same reason as the line above: the
-     * personality (DAP v2 at boot) is what the descriptor dispatcher and the EP3
-     * dispatch read, and both transports' rings have to be clean before the
-     * first packet can arrive. Doing it after Init(ENABLE) would leave a window
-     * of a few SOFs where EP0 could be asked for a configuration while the
-     * personality byte was still whatever .bss happened to be -- zero, which
-     * means DAP v2, so the window is harmless in practice and is removed anyway
-     * rather than argued about. */
-    USB_Personality_Init();
+     * personality is what the descriptor dispatcher and the EP3 dispatch read,
+     * and both transports' rings have to be clean before the first packet can
+     * arrive. Doing it after Init(ENABLE) would leave a window of a few SOFs
+     * where EP0 could be asked for a configuration while the personality byte
+     * was still whatever .bss happened to be -- zero, which means DAP v2, so the
+     * window is harmless in practice and is removed anyway rather than argued
+     * about. */
+#ifdef MOEPCB_BLE_RUNTIME
+    /* Power-off memory: a remembered MIDI personality has to be decided here,
+     * before the bus is enabled, or the device would enumerate as DAP v2 and
+     * then re-enumerate into MIDI a moment later -- two enumerations, and a host
+     * that saw the first one may well have already opened a session on it.
+     *
+     * Panel_Key_Init() therefore runs here rather than with the other inputs
+     * below: it is what loads the record. Everything else it applies (pattern,
+     * brightness, radio, touch lock) waits for Panel_Key_ApplySettings() after
+     * LED_Animation_Init() and Touch_Input_Init(), because none of those layers
+     * exist yet. */
+    Panel_Key_Init();
+    USB_Personality_Init(Panel_Key_BootPersonality());
+#else
+    USB_Personality_Init(USB_PERSONALITY_DAP_V2);
+#endif
 #endif
     USBFS_Device_Init(ENABLE);
 
@@ -183,11 +198,20 @@ int main(void)
      * SET_CONFIGURATION: the panel has to answer a press on a board that is
      * only on a charger. */
     Key_Input_Init();
-    /* The gesture tiers above the key: short = lock, >=1.5 s = radio, >=3 s =
-     * MIDI/DAP. The two long actions are placeholders until steps 2-4 of the
-     * design land (panel_key.h); the tiering itself is what this image adds
-     * over lights-touch. */
+#ifndef REIMU_DUAL_TRANSPORT
+    /* Dual images did this before USBFS_Device_Init() -- see there. Init is
+     * idempotent and only loads the record, so the single-personality images
+     * (which have no personality to choose) can do it here with everything
+     * else. */
     Panel_Key_Init();
+#endif
+    /* Apply what the record asked for: pattern, brightness, radio advertising
+     * and the touch lock. Must come after LED_Animation_Init() and
+     * Touch_Input_Init(), which it needs, and before the main loop, so the
+     * strip is already the remembered pattern on the first visible frame
+     * rather than switching into it once the loop starts. The USB personality
+     * is not part of this -- it was decided before enumeration. */
+    Panel_Key_ApplySettings();
 #ifdef MOEPCB_BLE_RUNTIME
     if (fault_report_mode)
     {

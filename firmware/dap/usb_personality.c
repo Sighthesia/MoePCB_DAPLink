@@ -282,20 +282,34 @@ void USB_Personality_Service(void)
 
 /* ---- boot ------------------------------------------------------------------ */
 
-void USB_Personality_Init(void)
+void USB_Personality_Init(uint8_t boot_personality)
 {
-    /* The board always boots as the probe: anything that goes wrong after this
-     * point should leave the board usable as a debugger, and a debugger is what
-     * it is before anyone presses the key for three seconds. */
-    uPersonality   = USB_PERSONALITY_DAP_V2;
-    uSwitchTarget  = USB_PERSONALITY_DAP_V2;
+    /* The board boots as the probe unless power-off memory says otherwise: a
+     * board that comes up as MIDI cannot be debugged with OpenOCD, so DAP v2 is
+     * the safe answer for a blank chip, a torn record, or any value this build
+     * does not recognise. panel_key.c decides that question
+     * (Panel_Key_BootPersonality()) and passes the answer in here, which is why
+     * this takes a parameter instead of hard-coding the probe.
+     *
+     * It is set as the CURRENT personality rather than scheduled through
+     * USB_Personality_Set(): a switch would arm uSwitchPending, and the service
+     * loop would then tear the device down and back up on the very first pass
+     * after enumeration -- which is the double enumeration this whole ordering
+     * exists to avoid. Setting all three state words here makes the board
+     * enumerate once, as the remembered device. */
+    uPersonality   = (boot_personality == USB_PERSONALITY_MIDI)
+                         ? (uint8_t)USB_PERSONALITY_MIDI
+                         : (uint8_t)USB_PERSONALITY_DAP_V2;
+    uSwitchTarget  = uPersonality;
     uSwitchPending = 0U;
     uUSB_Quiescing = 0U;
 
-    /* Boots as the probe, so the standby sparkle the board has always had is
-     * the right one to show. LED_Animation_Init() also clears this, but the two
-     * entry points are not ordered by contract, so state it here as well. */
-    LED_Animation_SetQuiet(0U);
+    /* Standby lighting has to match the personality from the first frame: icy
+     * sub-mode C is the reference's MIDI standby (a still cool base, light only
+     * on a Note On), while the probe keeps the sparkle it has always had.
+     * LED_Animation_Init() also clears this, but the two entry points are not
+     * ordered by contract, so state it here as well. */
+    LED_Animation_SetQuiet((uPersonality == USB_PERSONALITY_MIDI) ? 1U : 0U);
 
     /* Both rings start empty, FROM HERE -- the clear is spelled out instead of
      * being left to the two Init() calls. Neither Init() states in its contract

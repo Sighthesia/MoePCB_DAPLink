@@ -3,6 +3,8 @@
 
 #include <stdint.h>
 
+#include "config_store.h"
+
 /* panel_key.h - what one panel key does, by press duration.
  *
  * The board has exactly one physical button (key_input.c, PB8) and three
@@ -40,21 +42,30 @@
  * Panel_Key_LastAction() reports before the first gesture. PANEL_KEY_ACTION_NONE
  * is also what a long press resolves to under PANEL_KEY_NO_RADIO: the tier
  * exists in the duration arithmetic but has no action in that image. */
-#define PANEL_KEY_ACTION_NONE 0U            /* short press under PANEL_KEY_NO_RADIO, or nothing yet */
-#define PANEL_KEY_ACTION_LOCK 1U            /* short press: toggle the touch lock                   */
-#define PANEL_KEY_ACTION_BLE  2U            /* >= PANEL_KEY_BLE_HOLD_MS: toggle the radio           */
-#define PANEL_KEY_ACTION_MIDI 3U            /* >= PANEL_KEY_MIDI_HOLD_MS: toggle the MIDI/DAP mode  */
+#define PANEL_KEY_ACTION_NONE      0U /* nothing yet                                         */
+#define PANEL_KEY_ACTION_LOCK      1U /* short press, menu closed: toggle the touch lock      */
+#define PANEL_KEY_ACTION_MENU_MOVE 2U /* short press, menu open: move the cursor             */
+#define PANEL_KEY_ACTION_MENU_TOGGLE 3U /* double press, menu open: toggle the item           */
+#define PANEL_KEY_ACTION_MENU_OPEN 4U /* hold: the menu opened                               */
+#define PANEL_KEY_ACTION_MENU_CLOSE 5U /* hold while open: the menu closed                   */
 
 /* Tier boundaries, in Key_Input_HoldMillis() milliseconds. Overridable per
  * build for a bench session that wants to feel a tier with a shorter press;
  * the defaults are the ones the design settled on. The MIDI tier is checked
  * first, so the two only have to be ordered -- not strictly separated -- for
  * the mapping to be well defined. */
-#ifndef PANEL_KEY_BLE_HOLD_MS
-#define PANEL_KEY_BLE_HOLD_MS 1500U
+#ifndef PANEL_KEY_MENU_HOLD_MS
+#define PANEL_KEY_MENU_HOLD_MS 1500U
 #endif
-#ifndef PANEL_KEY_MIDI_HOLD_MS
-#define PANEL_KEY_MIDI_HOLD_MS 3000U
+
+/* How long after a single press the menu waits for a second one before treating
+ * the press as "move the cursor". The user chose 600 ms on the reasoning that a
+ * double press should be easy to land: the cost is that cursor movement lags
+ * the release by that much, which is visible but only on the gesture that has
+ * no deadline. Toggling does not wait -- the second press of a double acts on
+ * its own release. */
+#ifndef PANEL_KEY_DOUBLE_MS
+#define PANEL_KEY_DOUBLE_MS 600U
 #endif
 
 /* Image-level gate, set by the Makefile: this image has no radio and no USB
@@ -82,34 +93,6 @@ void Panel_Key_Service(void);
  * read. */
 uint8_t Panel_Key_LastAction(void);
 
-/* ---- the actions ---------------------------------------------------------
- *
- * The actions themselves live above this module, deliberately: switching the
- * radio (panel_key_ble.c, step 2) and switching the USB personality (steps 3-4)
- * each need code in places this module has no business reaching into. Each is
- * defined WEAK in panel_key.c -- an image without a radio boots and answers
- * "done" -- and the image that has the hardware overrides it with a strong
- * definition of the same name. Same convention as the weak hooks in
- * firmware/cmsis_dap/DAP_vendor.c and firmware/dap/usb_hid_probe_device.c.
- *
- * The weak radio hook is silent; the weak MIDI hook still blinks 3 times so a
- * bench run can tell "the gesture was recognised" from "the button did
- * nothing" until step 3 lands. An action reports its outcome through
- * Panel_Key_AnnounceBlink(), which is the only thing this module exposes to the
- * layer above.
- *
- * The declarations must NOT be weak and nothing here may be, because a
- * definition that has seen a weak declaration of the same name INHERITS the
- * attribute. Declaring them weak is what once turned the override in
- * panel_key_ble.c into a second weak symbol, and the linker then keeps the
- * placeholder in panel_key.c (it is linked first / defined first) -- the board
- * silently loses the radio switch while every build check still passes.
- * panel_key.c attaches `__attribute__((weak))` to its own definition directly,
- * and panel_key_ble.c therefore only sees a plain prototype.
- */
-void Panel_Key_OnBleToggle(void);
-void Panel_Key_OnMidiToggle(void);
-
 /* Queue `times` backlight blinks, one every PANEL_KEY_BLINK_MS on the animation
  * clock. For action feedback only -- the tier crossings use their own
  * single-flash rule and must not go through here.
@@ -124,5 +107,35 @@ void Panel_Key_OnMidiToggle(void);
  * Why not LED_Animation_Acknowledge() N times: that call restarts its
  * sequence, so N calls in a row are one blink. See panel_key.c. */
 void Panel_Key_AnnounceBlink(uint8_t times);
+
+/* ---- menu state and settings, for the boot path and for tests ------------- */
+
+/* Non-zero while the menu is open. The animation layer is told separately
+ * (LED_Animation_SetMenu); this is for callers that need to know whether the
+ * strip is currently showing a menu, e.g. a diagnostic that wants to avoid
+ * misreading the menu as a pattern. */
+uint8_t Panel_Key_MenuOpen(void);
+uint8_t Panel_Key_MenuCursor(void);
+
+/* The live settings. The boot path needs them before the main loop starts, and
+ * the menu writes them, so they have exactly one owner: this module.
+ *
+ * Panel_Key_BootPersonality() is separate from Panel_Key_ApplySettings()
+ * because USB enumerates before the main loop: the personality has to be
+ * chosen before USBFS_Device_Init(), which is earlier than anything that can
+ * wait for the animation layer. It returns the DAP v2 personality unless memory
+ * is on and remembers MIDI -- a board that boots into MIDI cannot be debugged
+ * with OpenOCD, so the default has to be the probe.
+ *
+ * Panel_Key_ApplySettings() applies pattern, brightness, radio and touch lock.
+ * It must run after LED_Animation_Init() and Touch_Input_Init(), and it does not
+ * cover the USB personality (see above). */
+uint8_t Panel_Key_BootPersonality(void);
+void Panel_Key_ApplySettings(void);
+
+/* Read-only view of the settings, and whether a valid record was found (0 means
+ * the defaults were built and the user has never saved anything). */
+const cirno_config_t *Panel_Key_Settings(void);
+uint8_t Panel_Key_SettingsLoaded(void);
 
 #endif

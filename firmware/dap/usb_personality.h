@@ -61,7 +61,11 @@ extern "C" {
  * queued before the USB device was up. Call before the first USBFS_Device_Init()
  * and before USB_DAP_V2_Init()/USB_MIDI_Init(), which it calls. Main loop,
  * once, before the loop starts. */
-void USB_Personality_Init(void);
+/* `boot_personality` is the personality the board should ENUMERATE as. Pass
+ * USB_PERSONALITY_DAP_V2 unless power-off memory says MIDI
+ * (Panel_Key_BootPersonality()). It is installed as the current personality, not
+ * scheduled as a switch, so the device enumerates exactly once. */
+void USB_Personality_Init(uint8_t boot_personality);
 
 /* The personality the device is presenting. Safe from anywhere, including the
  * USB interrupt: it is one byte read, and it only changes while the USB device
@@ -113,7 +117,10 @@ static inline int USB_Personality_Set(uint8_t which)
     return -1;
 }
 
-static inline void USB_Personality_Init(void)    { }
+static inline void USB_Personality_Init(uint8_t boot_personality)
+{
+    (void)boot_personality;
+}
 static inline void USB_Personality_Service(void) { }
 
 #endif /* REIMU_DUAL_TRANSPORT */

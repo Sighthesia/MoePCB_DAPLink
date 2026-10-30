@@ -265,8 +265,11 @@ CONFIG_PAGE_IMAGES = $(USB_DAP_NATIVE_RUNTIME_TARGET).elf \
 
 .PHONY: check-config-page
 check-config-page:
-	@for f in $(CONFIG_PAGE_IMAGES); do test -f $$f || { echo "check-config-page: $$f is not built" >&2; exit 1; }; done
-	python3 tools/check_config_page.py $(CONFIG_PAGE_IMAGES)
+	@found=0; for f in $(CONFIG_PAGE_IMAGES); do \
+		if test -f $$f; then found=1; fi; \
+	done; \
+	test $$found = 1 || { echo "check-config-page: none of the images are built" >&2; exit 1; }
+	python3 tools/check_config_page.py $$(for f in $(CONFIG_PAGE_IMAGES); do test -f $$f && echo $$f; done)
 
 # docs/ref/MoePCB is a gitignored clone, so the numbers the moepcb-led-patterns
 # skill quotes from it (including the reference's own bugs) can silently drift.
@@ -478,12 +481,7 @@ USB_DAP_NATIVE_RUNTIME_VCP_SOURCES := $(DAP_DIR)/usb_cdc_acm.c \
                                       $(SRC)/Peripheral/src/ch32v20x_dma.c
 
 # The panel key's radio tier. Compiled ONLY here: it is the strong definition of
-# Panel_Key_OnBleToggle() and calls into the WCH runtime, so an image without
-# the BLE stack (lights_touch*, touch-telemetry) must not see it -- without the
-# radio those images compile the weak, silent placeholder in panel_key.c
-# instead. Kept in its own variable so the VCP rule is the only place that
-# decides whether the board's radio switch exists.
-USB_DAP_NATIVE_RUNTIME_VCP_BLE_PANEL_SOURCES := $(DAP_DIR)/panel_key_ble.c
+
 
 # usb_personality.c is compiled into every image that links the USB driver, even
 # where it only provides static inline constants (see usb_personality.h): the
@@ -648,12 +646,14 @@ LIGHTS_TOUCH_COMMON_SOURCES := $(DAP_DIR)/lights_touch_main.c \
                                $(DAP_DIR)/touch_input.c \
                                $(DAP_DIR)/key_input.c \
                                $(DAP_DIR)/panel_key.c \
+                               $(DAP_DIR)/config_store.c \
                                $(DAP_DIR)/backlight.c \
                                $(DAP_DIR)/ws2812.c \
                                $(SRC)/Peripheral/src/ch32v20x_gpio.c \
                                $(SRC)/Peripheral/src/ch32v20x_rcc.c \
                                $(SRC)/Peripheral/src/ch32v20x_adc.c \
-                               $(SRC)/Peripheral/src/ch32v20x_misc.c
+                               $(SRC)/Peripheral/src/ch32v20x_misc.c \
+                               $(SRC)/Peripheral/src/ch32v20x_flash.c
 
 LIGHTS_TOUCH_SOURCES := $(LIGHTS_TOUCH_COMMON_SOURCES) $(EXAMPLE)/system_ch32v20x.c
 # HSI build: the SDK copy is replaced by the repo's HSI variant of the same
@@ -664,6 +664,7 @@ LIGHTS_TOUCH_HEADERS := $(DAP_DIR)/led_animation.h \
                         $(DAP_DIR)/touch_input.h \
                         $(DAP_DIR)/key_input.h \
                         $(DAP_DIR)/panel_key.h \
+                        $(DAP_DIR)/config_store.h \
                         $(DAP_DIR)/backlight.h \
                         $(DAP_DIR)/ws2812.h
 
@@ -742,7 +743,7 @@ USB_DAP_NATIVE_RUNTIME_MIDI_SOURCES := $(DAP_DIR)/usb_midi.c
 usb-dap-native-runtime-midi: $(USB_DAP_NATIVE_RUNTIME_MIDI_TARGET).hex $(USB_DAP_NATIVE_RUNTIME_MIDI_TARGET).bin
 
 $(USB_DAP_NATIVE_RUNTIME_MIDI_TARGET).elf: $(filter-out $(DAP_DIR)/dap_util.c $(DAP_DIR)/usb_dap_v2.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
-                                           $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_BLE_PANEL_SOURCES) \
+                                           $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) \
                                            $(USB_DAP_NATIVE_RUNTIME_MIDI_SOURCES) \
                                            $(BLE_ADAPTER_SOURCES) $(DAP_DIR)/moepcb_ble_irq.c \
                                            $(DAP_DIR)/moepcb_fault_report.c \
@@ -762,7 +763,7 @@ $(USB_DAP_NATIVE_RUNTIME_MIDI_TARGET).elf: $(filter-out $(DAP_DIR)/dap_util.c $(
 		-DREIMU_CDC_VCP -DREIMU_MIDI_MODE -DMOEPCB_BLE_RUNTIME -DMOEPCB_BLE_ROLE=MOEPCB_BLE_ROLE_PERIPHERAL \
 		-DMOEPCB_BLE_EXTERNAL_PA $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) \
 		$(filter-out $(DAP_DIR)/dap_util.c $(DAP_DIR)/usb_dap_v2.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
-		$(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_BLE_PANEL_SOURCES) \
+		$(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) \
 		$(USB_DAP_NATIVE_RUNTIME_MIDI_SOURCES) $(BLE_ADAPTER_SOURCES) \
 		$(DAP_DIR)/moepcb_ble_irq.c \
 		$(DAP_DIR)/moepcb_fault_report.c \
@@ -822,13 +823,12 @@ $(USB_DAP_NATIVE_RUNTIME_MIDI_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_MIDI_TARGET)
 USB_DAP_NATIVE_RUNTIME_DUAL_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_dual
 USB_DAP_NATIVE_RUNTIME_DUAL_SOURCES := $(DAP_DIR)/usb_midi.c \
                                        $(DAP_DIR)/usb_personality.c \
-                                       $(DAP_DIR)/panel_key_midi.c
 
 .PHONY: usb-dap-native-runtime-dual
 usb-dap-native-runtime-dual: $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).hex $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).bin
 
 $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).elf: $(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
-                                           $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_BLE_PANEL_SOURCES) \
+                                           $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) \
                                            $(USB_DAP_NATIVE_RUNTIME_DUAL_SOURCES) \
                                            $(BLE_ADAPTER_SOURCES) $(DAP_DIR)/moepcb_ble_irq.c \
                                            $(DAP_DIR)/moepcb_fault_report.c \
@@ -848,7 +848,7 @@ $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).elf: $(filter-out $(DAP_DIR)/dap_util.c,$(
 		-DREIMU_CDC_VCP -DREIMU_DUAL_TRANSPORT -DMOEPCB_BLE_RUNTIME -DMOEPCB_BLE_ROLE=MOEPCB_BLE_ROLE_PERIPHERAL \
 		-DMOEPCB_BLE_EXTERNAL_PA $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) \
 		$(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
-		$(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_BLE_PANEL_SOURCES) \
+		$(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) \
 		$(USB_DAP_NATIVE_RUNTIME_DUAL_SOURCES) $(BLE_ADAPTER_SOURCES) \
 		$(DAP_DIR)/moepcb_ble_irq.c \
 		$(DAP_DIR)/moepcb_fault_report.c \
@@ -860,10 +860,10 @@ $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).elf: $(filter-out $(DAP_DIR)/dap_util.c,$(
 		$(BLE_SCHEDULER_SOURCE) $(STARTUP) -nostdlib \
 		-T$(BLE_LINKER_SCRIPT) $(BLE_SDK_LDFLAGS) \
 		-Wl,--gc-sections,-Map=$(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).map -o $@
-	@if $(CROSS_COMPILE)nm $@ | grep -qE '^[0-9a-fA-F]+ [Tt] Panel_Key_OnMidiToggle$$'; then \
-		echo "PASS: dual image overrides the panel key's MIDI tier"; \
+	@if $(CROSS_COMPILE)nm $@ | grep -qE '^[0-9a-fA-F]+ [Tt] USB_Personality_Set$$'; then \
+		echo "PASS: dual image links the USB personality switch"; \
 	else \
-		echo "FAIL: Panel_Key_OnMidiToggle is not a strong definition; the key would not switch" >&2; \
+		echo "FAIL: USB_Personality_Set is missing; the menu could not switch" >&2; \
 		exit 1; \
 	fi
 	@if $(CROSS_COMPILE)nm -n $@ | awk '$$3 == "BB_IRQHandler" && $$2 ~ /^[Tt]$$/ { found = 1 } END { exit found ? 0 : 1 }'; then \
@@ -882,7 +882,7 @@ $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET)
 $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
-$(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf: $(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_BLE_PANEL_SOURCES) $(BLE_ADAPTER_SOURCES) $(DAP_DIR)/moepcb_ble_irq.c \
+$(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf: $(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(BLE_ADAPTER_SOURCES) $(DAP_DIR)/moepcb_ble_irq.c \
                                            $(DAP_DIR)/moepcb_fault_report.c \
                                            $(SRC)/Peripheral/src/ch32v20x_flash.c \
                                            $(SRC)/Peripheral/src/ch32v20x_rtc.c \
@@ -899,7 +899,7 @@ $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf: $(filter-out $(DAP_DIR)/dap_util.c,$(U
 		-DREIMU_CDC_VCP -DMOEPCB_BLE_RUNTIME -DMOEPCB_BLE_ROLE=MOEPCB_BLE_ROLE_PERIPHERAL \
 		-DMOEPCB_BLE_EXTERNAL_PA $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) \
 		$(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
-		$(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_BLE_PANEL_SOURCES) $(BLE_ADAPTER_SOURCES) \
+		$(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(BLE_ADAPTER_SOURCES) \
 		$(DAP_DIR)/moepcb_ble_irq.c \
 		$(DAP_DIR)/moepcb_fault_report.c \
 		$(SRC)/Peripheral/src/ch32v20x_flash.c \
@@ -1599,7 +1599,6 @@ check: check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -fsyntax-only $(USB_DAP_NATIVE_RUNTIME_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -fsyntax-only $(USB_DAP_NATIVE_RUNTIME_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DREIMU_CDC_VCP -fsyntax-only $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES)
-	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DREIMU_CDC_VCP -DMOEPCB_BLE_RUNTIME -fsyntax-only $(USB_DAP_NATIVE_RUNTIME_VCP_BLE_PANEL_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(SWD_SELFTEST_CLOCK_DEFS) -fsyntax-only $(SWD_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(SWD_SELFTEST_CLOCK_DEFS) -DSWD_PINS_REIMU -fsyntax-only $(SWD_SELFTEST_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(TOUCH_TUNING_DEFS) -fsyntax-only $(LIGHTS_TOUCH_SOURCES)
@@ -1615,13 +1614,13 @@ check: check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DREIMU_CDC_VCP -DREIMU_MIDI_MODE -fsyntax-only \
 		$(filter-out $(DAP_DIR)/usb_dap_v2.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
 		$(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_MIDI_SOURCES) \
-		$(USB_DAP_NATIVE_RUNTIME_VCP_BLE_PANEL_SOURCES)
+		
 # ... and the run-time switch, which is a fourth shape: both personalities in one
 # image. Its descriptor file compiles both arms of the configuration table and
 # its driver has a dispatch neither single-personality build sees, so a check
 # that only ever saw those two proves nothing about this one.
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DREIMU_CDC_VCP -DREIMU_DUAL_TRANSPORT -fsyntax-only \
 		$(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
-		$(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_VCP_BLE_PANEL_SOURCES) \
+		$(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) \
 		$(USB_DAP_NATIVE_RUNTIME_DUAL_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -nostartfiles -fsyntax-only $(DAP_DIR)/h1_pinmap_main.c

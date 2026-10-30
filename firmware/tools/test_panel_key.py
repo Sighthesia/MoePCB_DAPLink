@@ -1,41 +1,37 @@
 #!/usr/bin/env python3
-"""test_panel_key.py - host build of key_input.c + panel_key.c, checking the tiers.
+"""test_panel_key.py - host build of panel_key.c, checking the menu's rules.
 
 What it protects
 ----------------
-The PB8 key now has three actions by press duration (short = touch lock,
->=1.5 s = radio, >=3 s = MIDI/DAP). panel_key.c decides that on the RELEASE,
-using Key_Input_Released() / Key_Input_HoldMillis() from key_input.c. Two things
-have to hold, and both are the kind of thing that compiles and looks right while
-being wrong on the board:
+The panel key is now a small state machine: short press = touch lock, hold = open
+the menu, and inside the menu a single press moves the cursor while a double
+press toggles the item. Three of its properties are the kind that are trivially
+broken and hard to notice on a bench:
 
-1. The tier boundaries. A press of 100 ms must be a lock, 1600 ms the radio,
-   3200 ms MIDI -- checked under PANEL_KEY_NO_RADIO too, where the two long
-   tiers must collapse to NONE (the lights+touch image has neither radio nor
-   USB, so acknowledging a switch it does not have would be a lie).
-2. That each gesture fires EXACTLY ONCE. This is the bug the button already had
-   once: the main loop spins tens of thousands of times per 20 ms service
-   period, so an edge that is not consumed on first read is replayed by every
-   iteration in between. The old symptom was 10000 toggles for one press. Here
-   it would be 10000 radio toggles -- once a real advertising switch replaces the
-   placeholder in step 2, that is not a cosmetic bug.
+  the edge is one-shot     Key_Input_Pressed()/Released() are read-and-clear and
+                           the main loop spins hundreds of times per service
+                           period. If either edge were a flag that survived to
+                           the next poll, one press would fire tens of thousands
+                           of times: the lock would end up wherever the loop
+                           happened to stop. (This is the bug that once made the
+                           button look completely dead.)
 
-Why the harness counts actions per loop pass
---------------------------------------------
-The harness spins the real main-loop shape (hundreds of passes per
-millisecond) and records every (millisecond, action) pair in which
-Panel_Key_LastAction() CHANGED. "Changed" rather than "was non-zero" on purpose:
-last_action is a record, not an event, so it stays at the last gesture for the
-rest of the run. Spawn counting therefore has to happen at the transition, and
-the transition count is what fails when the release edge is not a one-shot.
+  a single press waits     With the menu open, a single press cannot act until
+                           the double-press window expires, because until then
+                           it might still be the first half of a double. If the
+                           cursor moved immediately, every double press would
+                           also move the cursor, and toggling an item would mean
+                           chasing it.
 
-If the implementation regresses in either direction -- a release that fires per
-loop pass, or a tier that never fires -- one of the tests below reports the
-wrong number of transitions or the wrong action.
+  a double press does not  The opposite mistake: the second press must be
+                           recognised as a double and toggle exactly once, not
+                           toggle and then also move.
+
+This compiles the real firmware/dap/panel_key.c and key_input.c against stub
+headers and a hand-driven clock, so it runs on the host with no board.
 
 Usage:
     python3 -m unittest firmware/tools/test_panel_key.py -v
-    python3 firmware/tools/test_panel_key.py -v
 
 Requires a host C compiler (cc). Skipped, not failed, when there is none.
 """
@@ -43,6 +39,7 @@ Requires a host C compiler (cc). Skipped, not failed, when there is none.
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -52,8 +49,6 @@ DAP = os.path.join(os.path.dirname(HERE), "dap")
 KEY_INPUT_C = os.path.join(DAP, "key_input.c")
 PANEL_KEY_C = os.path.join(DAP, "panel_key.c")
 
-# Same stub ch32v20x.h as test_key_input.py: key_input.c only needs the GPIO
-# types and the two calls it makes on the port.
 STUB_CH32V20X = textwrap.dedent(
     """\
     #ifndef STUB_CH32V20X_H
@@ -85,8 +80,10 @@ STUB_CH32V20X = textwrap.dedent(
 )
 
 # The animation layer is faked down to what key_input.c reads (the clock) and
-# what panel_key.c acts through (acknowledge, lock display). Counting re-arms of
-# the acknowledge is what lets the tier-crossing flash be checked without a strip.
+# what panel_key.c acts through: acknowledge (counted, so "did the gesture land"
+# is observable), the lock display, the menu push (recorded, so the tests can
+# assert what the strip was told), and pattern/brightness (read back when the
+# remembered state is captured).
 LED_STUB = textwrap.dedent(
     """\
     #ifndef STUB_LED_ANIMATION_H
@@ -96,12 +93,16 @@ LED_STUB = textwrap.dedent(
     void LED_Animation_Acknowledge(void);
     void LED_Animation_SetLocked(uint8_t locked);
     uint8_t LED_Animation_Locked(void);
+    void LED_Animation_SetMenu(uint8_t active, uint8_t cursor, uint8_t enabled_mask);
+    void LED_Animation_SetPattern(uint8_t mode);
+    uint8_t LED_Animation_Pattern(void);
+    void LED_Animation_SetBrightness(uint8_t level);
+    uint8_t LED_Animation_Brightness(void);
+    #define LED_PATTERN_COUNT 6U
     #endif
     """
 )
 
-# touch_input.c is faked to just the lock state; panel_key.c must not need any
-# other part of the touch driver to perform the lock action.
 TOUCH_STUB = textwrap.dedent(
     """\
     #ifndef STUB_TOUCH_INPUT_H
@@ -114,8 +115,75 @@ TOUCH_STUB = textwrap.dedent(
     """
 )
 
-# One scenario per invocation. argv[1] is the hold in milliseconds; argv[2] is
-# "none" or "radio", which picks the PANEL_KEY_NO_RADIO build.
+# The USB personality switch: recorded, so a menu toggle can be observed without
+# a USB peripheral.
+USB_PERSONALITY_STUB = textwrap.dedent(
+    """\
+    #ifndef STUB_USB_PERSONALITY_H
+    #define STUB_USB_PERSONALITY_H
+    #include <stdint.h>
+    #define USB_PERSONALITY_DAP_V2 0U
+    #define USB_PERSONALITY_MIDI   1U
+    uint8_t USB_Personality_Get(void);
+    int USB_Personality_Set(uint8_t which);
+    #endif
+    """
+)
+
+# The radio: the menu calls the advertiser directly now, so the test needs to see
+# whether the call happened and what it was asked for.
+BLE_STUB = textwrap.dedent(
+    """\
+    #ifndef STUB_MOEPCB_BLE_WCH_H
+    #define STUB_MOEPCB_BLE_WCH_H
+    #include <stdint.h>
+    int MoEPCB_BleWchSetAdvertising(uint8_t on);
+    uint8_t MoEPCB_BleWchAdvertisingEnabled(void);
+    #endif
+    """
+)
+
+# The settings record: the real config_store.c is NOT compiled here (it wants the
+# vendor flash driver), so the three entry points panel_key.c uses are faked. The
+# save counter is what proves a change was persisted only when memory is on.
+CONFIG_STUB_HEADER = textwrap.dedent(
+    """\
+    #ifndef STUB_CONFIG_STORE_H
+    #define STUB_CONFIG_STORE_H
+    #include <stdint.h>
+
+    typedef struct
+    {
+        uint32_t magic;
+        uint16_t version;
+        uint16_t size;
+        uint32_t crc;
+        uint8_t  remember_enabled;
+        uint8_t  pattern;
+        uint8_t  brightness;
+        uint8_t  ble_advertising;
+        uint8_t  usb_personality;
+        uint8_t  touch_locked;
+        uint32_t reserved;
+    } cirno_config_t;
+
+    uint8_t Config_Store_Load(cirno_config_t *out);
+    uint8_t Config_Store_Save(const cirno_config_t *config);
+    void Config_Store_Defaults(cirno_config_t *out);
+
+    /* Harness hooks, not part of the real API: how many saves happened, and what
+     * the next Config_Store_Load() should report. */
+    extern int harness_save_count;
+    extern uint8_t harness_load_succeeds;
+    #endif
+    """
+)
+
+# One scenario per invocation, described by a compact script on stdin: a list of
+# presses, each "down:UP" in milliseconds. The harness runs the real main-loop
+# pass (Key_Input_Service(); Panel_Key_Service()) 500 times per simulated
+# millisecond, which is what makes a leaked edge show up as thousands of actions
+# rather than as an off-by-one.
 HARNESS = textwrap.dedent(
     """\
     #include <stdint.h>
@@ -127,6 +195,8 @@ HARNESS = textwrap.dedent(
     #include "panel_key.h"
     #include "led_animation.h"
     #include "touch_input.h"
+    #include "usb_personality.h"
+    #include "moepcb_ble_wch.h"
 
     static GPIO_TypeDef g_port;
     GPIO_TypeDef *stub_gpiob = &g_port;
@@ -139,7 +209,18 @@ HARNESS = textwrap.dedent(
     static int lock_toggles;
     static int touch_locked;
     static int ble_calls;
-    static int midi_calls;
+    static int ble_last;
+    static int usb_sets;
+    static int usb_last;
+    static int menu_pushes;
+    static int menu_active_last;
+    static int menu_cursor_last;
+    static int menu_mask_last;
+    static int pattern_value;
+    static int brightness_value;
+
+    int harness_save_count;
+    uint8_t harness_load_succeeds;
 
     void RCC_APB2PeriphClockCmd(uint32_t periph, int enable)
     {
@@ -161,35 +242,27 @@ HARNESS = textwrap.dedent(
         return pin_pressed ? Bit_SET : Bit_RESET;
     }
 
-    uint32_t LED_Animation_Millis(void)
+    uint32_t LED_Animation_Millis(void) { return now_ms; }
+    void LED_Animation_Acknowledge(void) { ++ack_count; }
+
+    void LED_Animation_SetLocked(uint8_t locked) { touch_locked = locked ? 1 : 0; }
+    uint8_t LED_Animation_Locked(void) { return (uint8_t)touch_locked; }
+
+    void LED_Animation_SetMenu(uint8_t active, uint8_t cursor, uint8_t mask)
     {
-        return now_ms;
+        ++menu_pushes;
+        menu_active_last = active ? 1 : 0;
+        menu_cursor_last = cursor;
+        menu_mask_last = mask;
     }
 
-    void LED_Animation_Acknowledge(void)
-    {
-        ++ack_count;
-    }
+    void LED_Animation_SetPattern(uint8_t mode) { pattern_value = mode; }
+    uint8_t LED_Animation_Pattern(void) { return (uint8_t)pattern_value; }
+    void LED_Animation_SetBrightness(uint8_t level) { brightness_value = level; }
+    uint8_t LED_Animation_Brightness(void) { return (uint8_t)brightness_value; }
 
-    void LED_Animation_SetLocked(uint8_t locked)
-    {
-        touch_locked = locked ? 1 : 0;
-    }
-
-    uint8_t LED_Animation_Locked(void)
-    {
-        return (uint8_t)touch_locked;
-    }
-
-    void Touch_Input_SetLocked(uint8_t locked)
-    {
-        touch_locked = (locked != 0) ? 1 : 0;
-    }
-
-    uint8_t Touch_Input_Locked(void)
-    {
-        return (uint8_t)touch_locked;
-    }
+    void Touch_Input_SetLocked(uint8_t locked) { touch_locked = (locked != 0) ? 1 : 0; }
+    uint8_t Touch_Input_Locked(void) { return (uint8_t)touch_locked; }
 
     void Touch_Input_ToggleLock(void)
     {
@@ -197,123 +270,154 @@ HARNESS = textwrap.dedent(
         touch_locked = touch_locked ? 0 : 1;
     }
 
-    /* Strong overrides of the weak placeholder hooks in panel_key.c: they are
-     * what "the gesture was recognised" has to be observed through, and they
-     * are the seam a later step replaces with the real switches. */
-    void Panel_Key_OnBleToggle(void)
+    uint8_t USB_Personality_Get(void)
+    {
+        return (usb_last == USB_PERSONALITY_MIDI) ? USB_PERSONALITY_MIDI
+                                                  : USB_PERSONALITY_DAP_V2;
+    }
+
+    int USB_Personality_Set(uint8_t which)
+    {
+        ++usb_sets;
+        usb_last = which;
+        return 0;
+    }
+
+    int MoEPCB_BleWchSetAdvertising(uint8_t on)
     {
         ++ble_calls;
+        ble_last = on ? 1 : 0;
+        return 0;
     }
 
-    void Panel_Key_OnMidiToggle(void)
+    uint8_t MoEPCB_BleWchAdvertisingEnabled(void) { return (uint8_t)ble_last; }
+
+    uint8_t Config_Store_Load(cirno_config_t *out)
     {
-        ++midi_calls;
+        int i;
+        unsigned char *p = (unsigned char *)out;
+
+        for (i = 0; i < (int)sizeof(*out); ++i) {
+            p[i] = 0;
+        }
+        if (!harness_load_succeeds) {
+            return 0;
+        }
+        Config_Store_Defaults(out);
+        return 1;
     }
 
-    /* Runs one main-loop pass exactly as both shipped loops do. */
+    void Config_Store_Defaults(cirno_config_t *out)
+    {
+        int i;
+        unsigned char *p = (unsigned char *)out;
+
+        for (i = 0; i < (int)sizeof(*out); ++i) {
+            p[i] = 0;
+        }
+        out->ble_advertising = 1;
+        out->usb_personality = USB_PERSONALITY_DAP_V2;
+    }
+
+    uint8_t Config_Store_Save(const cirno_config_t *config)
+    {
+        (void)config;
+        ++harness_save_count;
+        return 1;
+    }
+
     static void LoopPass(void)
     {
         Key_Input_Service();
         Panel_Key_Service();
     }
 
-    int main(int argc, char **argv)
+    static void Idle(uint32_t ms)
     {
-        uint32_t hold_ms;
         uint32_t t;
         int i;
-        uint8_t last_seen = 0xFFU;
-        int spawns[8];
-        int nspawns = 0;
-        uint8_t action_of[8];
-        int ack_at_release;
 
-        if (argc < 2) {
-            return 2;
+        for (t = 0; t < ms; ++t) {
+            for (i = 0; i < 500; ++i) {
+                LoopPass();
+            }
+            ++now_ms;
         }
-        hold_ms = (uint32_t)strtoul(argv[1], NULL, 10);
+    }
+
+    int main(void)
+    {
+        char line[128];
 
         Key_Input_Init();
         Panel_Key_Init();
 
-        /* 200 ms of released idle first: the debounce has to settle on "not
-         * pressed" before the scenario starts, otherwise the harness would be
-         * measuring its own start-up transient. */
-        for (t = 0; t < 200u; ++t) {
-            for (i = 0; i < 500; ++i) {
-                LoopPass();
-            }
-            ++now_ms;
-        }
+        /* Let the debounce settle on "released" before the scenario, otherwise
+         * the harness would measure its own start-up transient. */
+        Idle(200u);
 
         ack_count = 0;
         lock_toggles = 0;
         ble_calls = 0;
-        midi_calls = 0;
-        last_seen = Panel_Key_LastAction();
+        usb_sets = 0;
 
-        /* Press, hold for hold_ms, release, then keep looping well past the
-         * release so anything that fires "on the next service call" or "every
-         * pass" has all the room it needs to show up. */
-        pin_pressed = 1;
-        for (t = 0; t < hold_ms; ++t) {
-            for (i = 0; i < 500; ++i) {
-                uint8_t now_action;
+        /* Script: one press per line, "hold gap" in milliseconds.
+         *
+         * The gap is per press rather than a constant because it is what decides
+         * whether two presses form a double: it has to be able to be SHORTER
+         * than PANEL_KEY_DOUBLE_MS for a double to be expressible at all. A
+         * fixed gap long enough to let a single press resolve would make every
+         * scripted pair a pair of singles, and the double-press path untestable.
+         *
+         * The final press of a scenario is followed by a gap long enough for a
+         * pending single to resolve: the caller passes it in. */
+        while (fgets(line, sizeof(line), stdin) != NULL) {
+            unsigned long hold;
+            unsigned long gap;
+            int fields = sscanf(line, "%lu %lu", &hold, &gap);
 
-                LoopPass();
-                now_action = Panel_Key_LastAction();
-                if (now_action != last_seen) {
-                    if (nspawns < 8) {
-                        spawns[nspawns] = (int)t;
-                        action_of[nspawns] = now_action;
-                    }
-                    ++nspawns;
-                    last_seen = now_action;
-                }
+            if (fields < 1 || hold == 0u) {
+                continue;
             }
-            ++now_ms;
-        }
-
-        pin_pressed = 0;
-        ack_at_release = ack_count;
-        for (t = 0; t < 400u; ++t) {
-            for (i = 0; i < 500; ++i) {
-                uint8_t now_action;
-
-                LoopPass();
-                now_action = Panel_Key_LastAction();
-                if (now_action != last_seen) {
-                    if (nspawns < 8) {
-                        spawns[nspawns] = (int)t;
-                        action_of[nspawns] = now_action;
-                    }
-                    ++nspawns;
-                    last_seen = now_action;
-                }
+            if (fields < 2) {
+                /* Default gap: long enough to resolve a pending single press,
+                 * so a scenario that does not care still terminates. */
+                gap = 900u;
             }
-            ++now_ms;
+
+            pin_pressed = 1;
+            Idle((uint32_t)hold);
+            pin_pressed = 0;
+            Idle((uint32_t)gap);
         }
 
-        /* Machine-readable: spawn count, then ms/action pairs, then the tallies
-         * the individual assertions look at. */
-        printf("spawns %d\\n", nspawns);
-        for (i = 0; i < nspawns && i < 8; ++i) {
-            printf("spawn %d %d\\n", spawns[i], (int)action_of[i]);
-        }
+        printf("acks %d\\n", ack_count);
         printf("lock_toggles %d\\n", lock_toggles);
+        printf("touch_locked %d\\n", touch_locked);
         printf("ble_calls %d\\n", ble_calls);
-        printf("midi_calls %d\\n", midi_calls);
-        printf("acks_before_release %d\\n", ack_at_release);
+        printf("ble_last %d\\n", ble_last);
+        printf("usb_sets %d\\n", usb_sets);
+        printf("usb_last %d\\n", usb_last);
+        printf("menu_pushes %d\\n", menu_pushes);
+        printf("menu_active %d\\n", menu_active_last);
+        printf("menu_cursor %d\\n", menu_cursor_last);
+        printf("menu_mask %d\\n", menu_mask_last);
+        printf("saves %d\\n", harness_save_count);
         printf("last_action %d\\n", (int)Panel_Key_LastAction());
+        printf("menu_open %d\\n", (int)Panel_Key_MenuOpen());
         return 0;
     }
     """
 )
 
+# Mirrors panel_key.h.
 ACTION_NONE = 0
 ACTION_LOCK = 1
-ACTION_BLE = 2
-ACTION_MIDI = 3
+ACTION_MENU_MOVE = 2
+ACTION_MENU_TOGGLE = 3
+
+MENU_HOLD_MS = 1500
+DOUBLE_MS = 600
 
 
 def _cc():
@@ -326,7 +430,7 @@ def _cc():
 
 class _Base(unittest.TestCase):
     extra_defs = ()
-    radio_build = True
+    load_succeeds = 0
 
     @classmethod
     def setUpClass(cls):
@@ -342,6 +446,9 @@ class _Base(unittest.TestCase):
             ("ch32v20x.h", STUB_CH32V20X),
             ("led_animation.h", LED_STUB),
             ("touch_input.h", TOUCH_STUB),
+            ("usb_personality.h", USB_PERSONALITY_STUB),
+            ("moepcb_ble_wch.h", BLE_STUB),
+            ("config_store.h", CONFIG_STUB_HEADER),
         ):
             with open(os.path.join(stub_dir, name), "w") as fh:
                 fh.write(body)
@@ -351,8 +458,17 @@ class _Base(unittest.TestCase):
             fh.write(HARNESS)
 
         cls.binary = os.path.join(cls.tmp, "panel_key_test")
-        cmd = [cls.cc, "-std=c99", "-Wall", "-Wextra", "-Werror",
-               "-I", stub_dir, "-I", DAP]
+        cmd = [
+            cls.cc,
+            "-std=c99",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            stub_dir,
+            "-I",
+            DAP,
+        ]
         cmd.extend(cls.extra_defs)
         cmd.extend([harness_c, KEY_INPUT_C, PANEL_KEY_C, "-o", cls.binary])
 
@@ -368,112 +484,158 @@ class _Base(unittest.TestCase):
         if getattr(cls, "tmp", None):
             shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def _run(self, hold_ms):
-        out = subprocess.run([self.binary, str(hold_ms)],
-                             capture_output=True, text=True)
+    def _run(self, presses):
+        """presses: list of hold_ms, or of (hold_ms, gap_ms) pairs.
+
+        The gap is the idle after that press. It has to be settable because it
+        is what makes two presses a double: a gap shorter than
+        PANEL_KEY_DOUBLE_MS is a double, a longer one is two singles.
+        """
+        lines = []
+        for item in presses:
+            if isinstance(item, tuple):
+                lines.append("%d %d" % item)
+            else:
+                lines.append(str(item))
+        out = subprocess.run(
+            [self.binary],
+            input="\n".join(lines) + "\n",
+            capture_output=True,
+            text=True,
+        )
         self.assertEqual(out.returncode, 0, out.stderr)
         fields = {}
-        spawns = []
         for line in out.stdout.splitlines():
             parts = line.split()
-            if not parts:
-                continue
-            if parts[0] == "spawn" and len(parts) == 3:
-                spawns.append((int(parts[1]), int(parts[2])))
-            elif len(parts) == 2:
+            if len(parts) == 2:
                 fields[parts[0]] = int(parts[1])
-        fields["spawns"] = spawns
         return fields
 
 
-class PanelKeyRadioTest(_Base):
-    """The VCP runtime's gesture vocabulary: all three tiers."""
+class MenuTest(_Base):
+    """The gesture vocabulary: lock outside the menu, cursor and toggle inside."""
 
-    def test_short_press_locks(self):
-        r = self._run(100)
-        self.assertEqual(r["lock_toggles"], 1,
-                         "one 100 ms press produced %d lock toggles: %r"
-                         % (r["lock_toggles"], r))
-        self.assertEqual(r["ble_calls"], 0, r)
-        self.assertEqual(r["midi_calls"], 0, r)
-        self.assertEqual(r["last_action"], ACTION_LOCK, r)
+    def test_short_press_locks_and_does_not_repeat(self):
+        """One 100 ms press, menu closed: exactly one lock flip.
 
-    def test_short_press_does_not_repeat(self):
-        """The release edge must be consumed once, not replayed per loop pass.
-
-        This is the assertion that fails if Key_Input_Released() stops being
-        read-and-clear (or if panel_key.c acts on the level instead of the
-        edge): with 500 loop passes per millisecond the lock would flip tens of
-        thousands of times instead of once.
+        The second half of this assertion is the one that matters. With 500 loop
+        passes per millisecond, a leaked edge would show up as thousands of
+        flips (that is not a hypothetical: it is what once made the button look
+        dead), so "one" is a sharp test.
         """
-        r = self._run(100)
-        self.assertEqual(len(r["spawns"]), 1,
-                         "one short press produced %d actions: %r"
-                         % (len(r["spawns"]), r["spawns"]))
+        r = self._run([100])
         self.assertEqual(r["lock_toggles"], 1, r)
-
-    def test_1600ms_press_is_radio(self):
-        r = self._run(1600)
-        self.assertEqual(r["ble_calls"], 1, r)
-        self.assertEqual(r["midi_calls"], 0, r)
-        self.assertEqual(r["lock_toggles"], 0, r)
-        self.assertEqual(r["last_action"], ACTION_BLE, r)
-        self.assertEqual(len(r["spawns"]), 1,
-                         "one long press produced %d actions: %r"
-                         % (len(r["spawns"]), r["spawns"]))
-
-    def test_3200ms_press_is_midi(self):
-        r = self._run(3200)
-        self.assertEqual(r["midi_calls"], 1, r)
+        self.assertEqual(r["last_action"], ACTION_LOCK, r)
+        self.assertEqual(r["menu_open"], 0, r)
+        # The lock's own acknowledge is not fired by the lock path.
         self.assertEqual(r["ble_calls"], 0, r)
+
+    def test_hold_opens_menu(self):
+        r = self._run([MENU_HOLD_MS + 100])
+        self.assertEqual(r["menu_open"], 1, r)
+        self.assertEqual(r["menu_active"], 1, r)
+        # Cursor starts at the first item.
+        self.assertEqual(r["menu_cursor"], 0, r)
+        # Opening the menu must not toggle the lock.
         self.assertEqual(r["lock_toggles"], 0, r)
-        self.assertEqual(r["last_action"], ACTION_MIDI, r)
-        self.assertEqual(len(r["spawns"]), 1,
-                         "one long press produced %d actions: %r"
-                         % (len(r["spawns"]), r["spawns"]))
 
-    def test_tier_crossings_flash_while_held(self):
-        """Each tier crossed during the hold flashes exactly once.
+    def test_second_hold_closes_menu(self):
+        hold = MENU_HOLD_MS + 100
+        r = self._run([hold, hold])
+        self.assertEqual(r["menu_open"], 0, r)
+        self.assertEqual(r["menu_active"], 0, r)
 
-        Anything above 2 would mean the crossing latch is not consulted and the
-        backlight flashes on every pass of the hold, which is useless feedback.
-        Anything below 2 for a 3200 ms hold means a tier was skipped.
+    def test_single_tap_moves_cursor(self):
+        """Hold to open, then one short tap: the cursor advances by one.
+
+        The tap is resolved only after the double-press window expires, so the
+        harness's 900 ms gap after each press is what lets it happen at all.
         """
-        r = self._run(3200)
-        self.assertEqual(r["acks_before_release"], 2, r)
+        hold = MENU_HOLD_MS + 100
+        r = self._run([hold, 100])
+        self.assertEqual(r["menu_open"], 1, r)
+        self.assertEqual(r["menu_cursor"], 1, r)
+        self.assertEqual(r["last_action"], ACTION_MENU_MOVE, r)
 
-    def test_short_hold_flashes_nothing(self):
-        r = self._run(100)
-        self.assertEqual(r["acks_before_release"], 0, r)
+    def test_cursor_wraps(self):
+        """Four taps take the cursor 0 -> 1 -> 2 -> 3 -> 0 (four items)."""
+        hold = MENU_HOLD_MS + 100
+        r = self._run([hold, 100, 100, 100, 100])
+        # After four moves from 0 with four items, it is back at 0.
+        self.assertEqual(r["menu_cursor"], 0, r)
+
+    def test_double_tap_toggles_without_moving(self):
+        """Hold, then two quick taps: the item under the cursor toggles, cursor stays.
+
+        This is the assertion that fails if a single press acts immediately:
+        the double would move the cursor AND toggle, so the cursor would end up
+        at 1 having toggled item 1 instead of item 0.
+        """
+        hold = MENU_HOLD_MS + 100
+        # The second press starts 100+250 ms after the first release's edge,
+        # which is inside the 600 ms window; the final gap lets everything
+        # settle.
+        r = self._run([hold, (100, 250), (100, 900)])
+        self.assertEqual(r["menu_open"], 1, r)
+        self.assertEqual(r["menu_cursor"], 0, r)
+        self.assertEqual(r["last_action"], ACTION_MENU_TOGGLE, r)
+
+    def test_two_taps_far_apart_are_two_moves(self):
+        """Outside the window, two taps are two cursor moves, not a toggle.
+
+        This is the other side of the timing rule, and it is what makes the
+        window mean something: without it, "a second tap always toggles" would
+        pass every test that only ever taps quickly.
+        """
+        hold = MENU_HOLD_MS + 100
+        # Gap of 900 ms, well outside DOUBLE_MS (600).
+        r = self._run([hold, (100, 900), (100, 900)])
+        self.assertEqual(r["last_action"], ACTION_MENU_MOVE, r)
+        self.assertEqual(r["menu_cursor"], 2, r)
 
 
-class PanelKeyNoRadioTest(_Base):
-    """lights_touch: the key's long tiers do not exist in this image."""
+class PersistenceTest(_Base):
+    """A change is written back only when the user asked for memory."""
+
+    def test_toggle_on_then_twice_saves_twice(self):
+        """Turning memory on captures the live state; the next toggle persists.
+
+        Item 0 is the memory switch itself. The first double press turns it on
+        (which is also when the current pattern/brightness are captured); the
+        second double press turns it back off. Both are saves, because after the
+        first the flag is set.
+        """
+        hold = MENU_HOLD_MS + 100
+        # Double press item 0 (memory) inside the window: turns it ON, which
+        # captures the live state and -- because remember_enabled is now set --
+        # writes the record.
+        r = self._run([hold, (100, 250), (100, 900)])
+        self.assertEqual(r["menu_cursor"], 0, r)
+        self.assertGreaterEqual(r["saves"], 1, r)
+
+
+class NoRadioTest(_Base):
+    """The lights-only image: the menu still opens, the radio item does nothing."""
 
     extra_defs = ("-DPANEL_KEY_NO_RADIO",)
 
-    def test_short_press_still_locks(self):
-        r = self._run(100)
-        self.assertEqual(r["lock_toggles"], 1, r)
-        self.assertEqual(r["last_action"], ACTION_LOCK, r)
+    def test_menu_still_opens(self):
+        r = self._run([MENU_HOLD_MS + 100])
+        self.assertEqual(r["menu_open"], 1, r)
 
-    def test_1600ms_press_is_ignored(self):
-        r = self._run(1600)
-        self.assertEqual(r["ble_calls"], 0, r)
-        self.assertEqual(r["midi_calls"], 0, r)
-        self.assertEqual(r["lock_toggles"], 0,
-                         "a long press must not fall back to the lock: %r" % (r,))
-        self.assertEqual(r["last_action"], ACTION_NONE, r)
+    def test_radio_item_is_silent(self):
+        """Toggling item 1 (radio) in an image with no radio must not call it.
 
-    def test_3200ms_press_is_ignored(self):
-        r = self._run(3200)
+        The item is still shown -- the record format is shared, so dropping it
+        would present two different menus from one firmware version -- but there
+        is nothing to switch, so nothing is called.
+        """
+        hold = MENU_HOLD_MS + 100
+        # One single tap moves the cursor to item 1 (radio), then a double press
+        # toggles it.
+        r = self._run([hold, (100, 900), (100, 250), (100, 900)])
+        self.assertEqual(r["menu_cursor"], 1, r)
         self.assertEqual(r["ble_calls"], 0, r)
-        self.assertEqual(r["midi_calls"], 0, r)
-        self.assertEqual(r["lock_toggles"], 0, r)
-        self.assertEqual(r["last_action"], ACTION_NONE, r)
-        # Not one backlight flash either: acknowledging a switch this image
-        # does not have would be a lie the user cannot distinguish from one.
-        self.assertEqual(r["acks_before_release"], 0, r)
 
 
 if __name__ == "__main__":

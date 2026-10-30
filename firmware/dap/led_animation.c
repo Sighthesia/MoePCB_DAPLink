@@ -282,6 +282,31 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
 #define CIRNO_ACK_VALUE          255U
 #define CIRNO_ACK_SAT            255U
 
+/* Menu overlay appearance.
+ *
+ * The menu has to be readable at arm's length on a 6-LED strip that normally
+ * rests at V3, so its dim state is well above that -- it is a mode the user
+ * asked for, not something that should look like the idle strip. Three levels,
+ * not two, because they answer three different questions:
+ *
+ *   item exists   CIRNO_MENU_IDLE_VALUE on, off/dim if the item is off
+ *   item is on    green instead of red (CIRNO_MENU_ON_HUE / _OFF_HUE)
+ *   cursor here   CIRNO_MENU_CURSOR_VALUE, much brighter than the rest
+ *
+ * Green/red rather than "lit/unlit" for the on/off channel: a dark LED cannot
+ * carry a state at all (it reads as "the strip is off"), and the two colours
+ * are distinguishable on a WS2812 whose green channel is the most efficient.
+ *
+ * Red is 0 degrees and green is 120 degrees, the two hues furthest apart in
+ * perceptual distance from each other and from the icy blue the board normally
+ * rests at -- so neither the cursor moving nor the pattern underneath is
+ * confusable with a state change. */
+#define CIRNO_MENU_OFF_HUE_DEG   0U    /* red: item disabled   */
+#define CIRNO_MENU_ON_HUE_DEG    120U  /* green: item enabled  */
+#define CIRNO_MENU_IDLE_VALUE    24U   /* non-cursor item, lit */
+#define CIRNO_MENU_CURSOR_VALUE  160U  /* the one the cursor is on */
+#define CIRNO_MENU_SAT           255U
+
 /* Boot ramp, two passes along the chain. The strip comes up dark; the first
  * pass lights each LED to a neutral highlight, one after another, until the
  * whole chain is lit; the second pass walks the same order again and settles
@@ -454,6 +479,16 @@ static uint8_t fury_active;
  * purpose: a dark strip would be a second, ambiguous signal ("asleep? dead?")
  * and the lock is about the pads, not about the lights. */
 static uint8_t lock_indicator;
+
+/* Menu overlay state, pushed in by panel_key.c. See LED_Animation_SetMenu().
+ *
+ * Kept as three plain bytes rather than a pointer to the caller's state so the
+ * render path never depends on the caller's storage lasting -- panel_key.c may
+ * be re-entered (or its statics reset) between the push and the frame, and a
+ * half-updated view of the menu is worse than a stale one. */
+static uint8_t menu_active;
+static uint8_t menu_cursor;
+static uint8_t menu_enabled_mask;
 
 /* The reference's pulsation gauge: a sawtooth subtracted from the actual value
  * of every LED while anger holds at its ceiling. See CIRNO_PULSATION_*. */
@@ -2006,6 +2041,50 @@ static void SnapAll(void)
     }
 }
 
+/* The panel-key menu, drawn over everything except acknowledge().
+ *
+ * One LED per item, in wire order 0..items-1; the rest of the strip is driven
+ * dark so the menu reads as "this many items" rather than as a pattern that
+ * happens to use four LEDs. Values are snapped, not chased: the menu is a state
+ * display, and a value that eased in over half a second would make the cursor
+ * lag the finger.
+ *
+ * CIRNO_MENU_ITEMS is a compile-time ceiling; the caller passes how many it
+ * actually has, and only that many are lit. Keeping the ceiling here rather
+ * than taking it from the caller means an out-of-range count cannot index past
+ * the strip. */
+#define CIRNO_MENU_ITEMS 4U
+
+static void RenderMenu(void)
+{
+    uint8_t i;
+    uint8_t cursor = (menu_cursor < CIRNO_MENU_ITEMS) ? menu_cursor
+                                                      : (CIRNO_MENU_ITEMS - 1U);
+
+    for (i = 0U; i < WS2812_LED_COUNT; ++i)
+    {
+        if (i >= CIRNO_MENU_ITEMS)
+        {
+            cmd_hue[i] = 0U;
+            cmd_sat[i] = 0U;
+            cmd_val[i] = 0U;
+            snap_pending[i] = 1U;
+            continue;
+        }
+
+        /* Colour carries on/off; brightness carries "is the cursor here". A
+         * disabled item is still lit, so the count of items never changes as
+         * the user toggles them -- it is the colour that changes. */
+        cmd_hue[i] = HueFromDegrees(((menu_enabled_mask & (uint8_t)(1U << i)) != 0U)
+                                        ? CIRNO_MENU_ON_HUE_DEG
+                                        : CIRNO_MENU_OFF_HUE_DEG);
+        cmd_sat[i] = CIRNO_MENU_SAT;
+        cmd_val[i] = (i == cursor) ? CIRNO_MENU_CURSOR_VALUE
+                                   : CIRNO_MENU_IDLE_VALUE;
+        snap_pending[i] = 1U;
+    }
+}
+
 static void RenderFrame(void)
 {
     if (ack_frames_left != 0U)
@@ -2038,6 +2117,15 @@ static void RenderFrame(void)
         if (boot_frames < CIRNO_BOOT_FRAMES)
         {
             RenderBootRamp();
+        }
+        else if (menu_active != 0U)
+        {
+            /* The menu outranks both the activity gauge and the pattern: it is
+             * a mode the user opened deliberately, and DAP traffic arriving
+             * mid-menu must not replace the feedback the finger is steering.
+             * acknowledge() still outranks it (the branch above), because a
+             * press has to be confirmed even from inside the menu. */
+            RenderMenu();
         }
         else if (activity_gauge > 0U)
         {
@@ -2082,6 +2170,17 @@ static void AdvanceFrame(void)
     {
         AdvanceActivity();
     }
+    else if (menu_active != 0U)
+    {
+        /* The pattern is frozen while the menu is open, not merely hidden.
+         * Letting AdvancePattern() run would keep stepping the icy flare
+         * counters and the shared wheels underneath, so closing the menu would
+         * land on a strip that jumped several seconds ahead while the user was
+         * reading it. The wheels still step in LedUpdate() (that is the shared
+         * clock, and freezing it would also freeze the boot ramp's own
+         * hand-over), which is why a rotating pattern resumes slightly ahead --
+         * the same thing that already happens across a boot ramp. */
+    }
     else
     {
         AdvancePattern();
@@ -2124,6 +2223,9 @@ void LED_Animation_Init(void)
     decay_phase = 0U;
     flare_phase = 0U;
     quiet_mode = 0U;
+    menu_active = 0U;
+    menu_cursor = 0U;
+    menu_enabled_mask = 0U;
     icy_last_led = WS2812_LED_COUNT - 1U;
     rainbow_cnt_q8 = 0U;
     gaming_cnt = 0U;
@@ -2320,6 +2422,26 @@ uint8_t LED_Animation_Quiet(void)
 uint8_t LED_Animation_Locked(void)
 {
     return lock_indicator;
+}
+
+void LED_Animation_SetMenu(uint8_t active, uint8_t cursor, uint8_t enabled_mask)
+{
+    /* No snap on entry or exit, deliberately. Entering: the render path snaps
+     * every LED itself (RenderMenu sets snap_pending), so the menu appears on
+     * the next frame instead of easing up from the pattern's values. Exiting:
+     * the pattern's own values are already correct underneath -- AdvancePattern
+     * was frozen, not reset -- so the frame after the menu closes draws the
+     * resting picture, and the usual chase carries it from wherever the menu
+     * left the pixels. Snapping on the way out would make closing the menu a
+     * flash, which reads as a confirmation rather than as a return. */
+    menu_active = (active != 0U) ? 1U : 0U;
+    menu_cursor = cursor;
+    menu_enabled_mask = enabled_mask;
+}
+
+uint8_t LED_Animation_MenuActive(void)
+{
+    return menu_active;
 }
 
 void LED_Animation_Acknowledge(void)
