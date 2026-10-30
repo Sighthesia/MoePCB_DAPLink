@@ -270,6 +270,14 @@ void USB_Personality_Service(void)
      * This only touches STK_CTLR/CNT/CMP, all of which led_animation.c owns too,
      * and it is the same state LED_TickStart() leaves behind. */
     LED_Animation_ResyncTimebase();
+
+    /* Replay the power-up walk. The switch really is a detach and re-attach --
+     * the host sees the device disappear and come back as a different one -- so
+     * showing the same "waking up" cue the board gives at power-up is what
+     * makes the change visible on the panel. Without it the strip keeps drawing
+     * the dim resting frame straight through, and the only evidence of a switch
+     * is on the host. */
+    LED_Animation_ReplayBootRamp();
 }
 
 /* ---- boot ------------------------------------------------------------------ */

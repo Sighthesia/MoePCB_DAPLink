@@ -269,6 +269,19 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
  * draws, so counting N down to zero would only ever blank N-1 frames. */
 #define CIRNO_ACK_FRAMES 6U
 
+/* What acknowledge() draws instead of a blackout, and why it is not "just turn
+ * everything up".
+ *
+ * Value is 255 so the pulse is unmistakably brighter than whatever pattern was
+ * on screen, including gaming at level 3 (whose base is 250). Saturation is held
+ * at 255 rather than lifted with it: the patterns' own colours are mostly
+ * pastels (icy rests at sat 60), and a full-value pastel reads as a washed-out
+ * white pulse rather than as "the board answered". Pinning saturation to the
+ * top keeps the hue the pattern commanded but renders it at its most vivid, so
+ * the pulse is recognisably the current picture at maximum. */
+#define CIRNO_ACK_VALUE          255U
+#define CIRNO_ACK_SAT            255U
+
 /* Boot ramp, two passes along the chain. The strip comes up dark; the first
  * pass lights each LED to a neutral highlight, one after another, until the
  * whole chain is lit; the second pass walks the same order again and settles
@@ -1954,11 +1967,29 @@ static void RenderAcknowledge(void)
 {
     uint8_t i;
 
+    /* The reference blanks the strip here -- MoePCB::acknowledge() is
+     * _pixels.clear(); _pixels.show(); delay(60) -- so a press used to read as
+     * "the lights went out" rather than "the board heard me". That is a
+     * deliberate departure from the reference: a blackout carries no
+     * information about what was pressed or how it went, and on a strip this
+     * dim it is indistinguishable from the board resetting.
+     *
+     * Instead every LED is driven to full value at the hue and saturation its
+     * own pattern asked for, so the flash is the current picture at maximum
+     * brightness -- a confirmation the eye reads as a pulse. The grid below is
+     * what makes it uniform regardless of where the pattern had each LED.
+     *
+     * Acknowledge still owns the backlight and still outranks the pattern (see
+     * RenderFrame()), so the rest of the frame loop is untouched; only the
+     * pixels this function commands changed. */
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
-        cmd_hue[i] = 0U;
-        cmd_sat[i] = 0U;
-        cmd_val[i] = 0U;
+        /* Hue is left exactly as the pattern last commanded it. AdvanceFrame()
+         * does not step the pattern while ack_frames_left is non-zero, so
+         * cmd_hue[] still holds that frame's picture and the pulse keeps the
+         * strip's identity instead of turning it into a uniform white bar. */
+        cmd_sat[i] = CIRNO_ACK_SAT;
+        cmd_val[i] = CIRNO_ACK_VALUE;
         snap_pending[i] = 1U;
     }
 }
@@ -2301,6 +2332,36 @@ void LED_Animation_Acknowledge(void)
      * reference's blocking version does too -- a second call would spin the
      * full 60 ms from its own start. */
     ack_frames_left = CIRNO_ACK_FRAMES + 1U;
+}
+
+void LED_Animation_ReplayBootRamp(void)
+{
+    /* Re-run the power-up walk after a USB personality switch.
+     *
+     * The switch is a real detach and re-attach, but from the strip's point of
+     * view nothing happened: it keeps drawing the icy resting frame at V3
+     * straight through, which reads as "the board is still on and idling"
+     * exactly when it has just become a different device. The power-up walk is
+     * the only signal on this board that means "something restarted", so
+     * replaying it is what tells the eye the switch landed.
+     *
+     * Resetting boot_frames is the whole implementation -- RenderFrame() and
+     * AdvanceFrame() already run the schedule off that counter -- but the
+     * ordering it relies on is worth stating: AdvancePattern() is skipped for
+     * the whole ramp, so no sparkle can land mid-walk, and the styles' shared
+     * counters keep stepping in LedUpdate() regardless (only shifting where a
+     * rotating style resumes).
+     *
+     * One side effect is deliberate but easy to miss: boot_frames also gates
+     * the boot stage on the *first* pass after this call, so a flare already in
+     * flight when the switch happened is hidden for ~1.2 s and then reappears
+     * at whatever flash[] decayed to. The alternative -- letting the pattern
+     * run underneath the ramp -- means the first LED of the walk is drawn over a
+     * lit strip, and the walk stops reading as "from black".
+     *
+     * Deliberately does not touch the ack sequence: if a confirmation blink is
+     * in flight, RenderFrame() prefers it, and the ramp starts once it ends. */
+    boot_frames = 0U;
 }
 
 void LED_Activity_Talk(void)

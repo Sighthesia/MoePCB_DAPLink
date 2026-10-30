@@ -253,6 +253,21 @@ check-ble-irq:
 	$(IRQ_MRET_CHECK) $(BLE_IRQ_IMAGES)
 	$(IRQ_MRET_CHECK) $(RTCALARM_IRQ_ALLOW) $(BLE_IRQ_VENDOR_HAL_IMAGES)
 
+# config_store.h claims the last 4 KiB page of the 256 KiB application region for
+# the power-off memory record. An image that grows into it would have its settings
+# wiped by every flash download -- and the erase happens before the settings are
+# ever read, so it would present as "power-off memory stopped working" rather than
+# as a size overflow. Run against every image that links config_store.c.
+CONFIG_PAGE_IMAGES = $(USB_DAP_NATIVE_RUNTIME_TARGET).elf \
+                     $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf \
+                     $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).elf \
+                     $(USB_DAP_NATIVE_RUNTIME_MIDI_TARGET).elf
+
+.PHONY: check-config-page
+check-config-page:
+	@for f in $(CONFIG_PAGE_IMAGES); do test -f $$f || { echo "check-config-page: $$f is not built" >&2; exit 1; }; done
+	python3 tools/check_config_page.py $(CONFIG_PAGE_IMAGES)
+
 # docs/ref/MoePCB is a gitignored clone, so the numbers the moepcb-led-patterns
 # skill quotes from it (including the reference's own bugs) can silently drift.
 # Skips when the clone is absent.
@@ -434,6 +449,7 @@ USB_DAP_NATIVE_RUNTIME_SOURCES := $(DAP_DIR)/usb_dap_native_runtime_main.c \
                                    $(DAP_DIR)/touch_input.c \
                                    $(DAP_DIR)/key_input.c \
                                    $(DAP_DIR)/panel_key.c \
+                                   $(DAP_DIR)/config_store.c \
                                    $(DAP_DIR)/backlight.c \
                                    $(DAP_DIR)/ws2812.c \
                                   $(DAP_DIR)/usb_hid_probe_device.c \
@@ -480,6 +496,7 @@ USB_DAP_NATIVE_RUNTIME_HEADERS := $(DAP_DIR)/usb_personality.h \
                                   $(DAP_DIR)/touch_input.h \
                                   $(DAP_DIR)/key_input.h \
                                   $(DAP_DIR)/panel_key.h \
+                                  $(DAP_DIR)/config_store.h \
                                   $(DAP_DIR)/backlight.h \
                                   $(DAP_DIR)/usb_dap_v2.h \
                                   $(DAP_DIR)/usb_cdc_acm.h \

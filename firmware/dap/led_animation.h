@@ -140,6 +140,20 @@ uint8_t LED_Animation_Quiet(void);
  */
 void LED_Animation_Acknowledge(void);
 
+/* Replay the power-up walk (boot ramp) without a power cycle.
+ *
+ * The USB personality switch tears the device off the bus and brings it back as
+ * a different one, but the strip never stopped animating -- so nothing on the
+ * panel says a restart happened. This re-arms the same two-pass walk the board
+ * runs at power-up, which is the only cue here that means "something
+ * restarted". Takes about 1.2 s (CIRNO_BOOT_FRAMES), during which the pattern
+ * does not advance.
+ *
+ * Safe to call from a main-loop context. It only re-arms a counter; the frame
+ * loop does the drawing, so the caller is not blocked. Do not call it from an
+ * interrupt. */
+void LED_Animation_ReplayBootRamp(void);
+
 /* A USB-MIDI Note On: light one LED on the chain immediately and let the
  * selected pattern fade it out. The LED is drawn at random and the hue rotates
  * with the note number, so pressing the same key twice does not land on the

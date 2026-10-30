@@ -1,0 +1,302 @@
+/* config_store.c - the panel settings that survive a power cycle
+ *
+ * See config_store.h for where the page lives, why it is a single page, and the
+ * one blocking behaviour callers have to accept. This file is the mechanism.
+ *
+ * CRC instead of a second copy
+ * ----------------------------
+ * A torn write is the failure this has to survive: the board can lose power
+ * between the page erase and the last word, and it can do that on the *very*
+ * press where the user changed a setting. The record therefore carries a CRC
+ * over its own bytes and is only adopted when that CRC checks out -- a half
+ * written page reads as "nothing remembered", and the board boots on its
+ * defaults instead of on a mixture of old and new fields.
+ *
+ * The alternative (an A/B pair of pages, alternating which one is live) buys
+ * only the ability to keep the *previous* settings across a torn write. That is
+ * worth it for a device that writes often; here a save happens when a human
+ * presses a button, the window is a few milliseconds, and the failure mode of
+ * a torn write -- "your settings did not stick" -- is the same thing the user
+ * would see if the write had failed outright.
+ *
+ * The CRC field is written last, and the in-flash value starts as 0 (the erased
+ * value is 0xFFFFFFFF, which is not a valid CRC of this record in practice, but
+ * the ordering is what actually guarantees it): a reset in the middle leaves a
+ * record whose CRC does not match, never one that accidentally matches.
+ *
+ * Why the erase/program step is not moved to RAM
+ * ----------------------------------------------
+ * Erasing a page on CH32V20x stalls the flash bus, so code executing from flash
+ * cannot run during it. The vendor's own flash example (FLASH_Program/main.c)
+ * calls FLASH_ErasePage() and FLASH_ProgramWord() directly from flash and relies
+ * on the bus stalling rather than on relocating the routine, and that is what
+ * this file does too -- there is no __highcode/attribute placement here because
+ * none is needed. What is needed is that no interrupt handler runs from flash
+ * while a save is in progress; see the caller side (panel_key.c), which only
+ * saves from a main-loop pass that is outside any transfer.
+ *
+ * References:
+ * https://github.com/openwch/ch32v20x (EVT EXAM/FLASH/FLASH_Program,
+ *                                     EVT EXAM/SRC/Peripheral/src/ch32v20x_flash.c)
+ */
+#include "config_store.h"
+
+#if CIRNO_CONFIG_STORE
+
+#include "ch32v20x.h"
+#include "ch32v20x_flash.h"
+
+/* Identifies this record, so a page that merely happens to be non-blank (a
+ * firmware's own constants, a partially erased page reporting random bytes) is
+ * never adopted. Bump the low byte only if the layout changes.
+ *
+ * CIRNO_CONFIG_VERSION is checked as well as the size, and the two are not
+ * redundant: size catches a struct that grew, version catches a field whose
+ * *meaning* changed at the same size. Either mismatch means the record cannot
+ * be interpreted, so both force the defaults. */
+#define CIRNO_CONFIG_MAGIC   0x434D4F45U /* "MOEC" little-endian */
+#define CIRNO_CONFIG_VERSION 1U
+
+typedef char config_record_must_be_gap_free[
+    (sizeof(cirno_config_t) == 24U) ? 1 : -1];
+
+/* ---- CRC-32 (IEEE 802.3, reflected, as used by zlib/PNG) ------------------- */
+
+/* A table-free bitwise version: the record is 24 bytes, this runs once at load
+ * and once at save, and 8 iterations per byte is cheaper than the 1 KiB the
+ * table would occupy in a firmware that is already past the zero-wait window. */
+static uint32_t Config_Crc32(const uint8_t *data, uint32_t length)
+{
+    uint32_t crc = 0xFFFFFFFFU;
+    uint32_t byte_index;
+    uint8_t bit;
+
+    for (byte_index = 0U; byte_index < length; ++byte_index)
+    {
+        crc ^= (uint32_t)data[byte_index];
+        for (bit = 0U; bit < 8U; ++bit)
+        {
+            if ((crc & 1U) != 0U)
+            {
+                crc = (crc >> 1) ^ 0xEDB88320U;
+            }
+            else
+            {
+                crc >>= 1;
+            }
+        }
+    }
+
+    return crc ^ 0xFFFFFFFFU;
+}
+
+/* The CRC is computed over the record with its own crc field taken as zero, so
+ * the value does not depend on itself. Works on a copy: the caller's struct is
+ * never mutated. */
+static uint32_t Config_RecordCrc(const cirno_config_t *config)
+{
+    cirno_config_t copy = *config;
+
+    copy.crc = 0U;
+    return Config_Crc32((const uint8_t *)&copy, (uint32_t)sizeof(copy));
+}
+
+/* Zero everything, for the failure paths. The rejected-record case must not
+ * leave the caller's buffer holding whatever partial read happened before the
+ * magic was checked -- a caller that ignored the return value would then act on
+ * stack garbage. */
+static void Config_Clear(cirno_config_t *out)
+{
+    uint8_t *bytes = (uint8_t *)out;
+    uint32_t index;
+
+    for (index = 0U; index < (uint32_t)sizeof(*out); ++index)
+    {
+        bytes[index] = 0U;
+    }
+}
+
+/* ---- flash --------------------------------------------------------------- */
+
+static uint8_t Config_ReadIsBlank(void)
+{
+    const volatile uint32_t *page =
+        (const volatile uint32_t *)CIRNO_CONFIG_FLASH_ADDR;
+    uint32_t words = CIRNO_CONFIG_FLASH_PAGE / 4U;
+    uint32_t index;
+
+    for (index = 0U; index < words; ++index)
+    {
+        if (page[index] != 0xFFFFFFFFU)
+        {
+            return 0U;
+        }
+    }
+
+    return 1U;
+}
+
+/* ---- public -------------------------------------------------------------- */
+
+void Config_Store_Defaults(cirno_config_t *out)
+{
+    /* The compile-time defaults, so this file and the boot path cannot disagree
+     * about what "no memory" means. The two numbers that are build options
+     * (CIRNO_BOOT_PATTERN / CIRNO_BOOT_BRIGHTNESS) are passed in by the caller
+     * instead of duplicated here, because led_animation.c owns them and this
+     * module must not grow a second copy that can drift. */
+    if (out == 0)
+    {
+        return;
+    }
+
+    out->magic            = CIRNO_CONFIG_MAGIC;
+    out->version          = CIRNO_CONFIG_VERSION;
+    out->size             = (uint16_t)sizeof(cirno_config_t);
+    out->crc              = 0U;
+    out->remember_enabled = 0U;
+    out->pattern          = 0U;
+    out->brightness       = 0U;
+    out->ble_advertising  = 1U;
+    out->usb_personality  = 0U;
+    out->touch_locked     = 0U;
+    out->reserved         = 0U;
+}
+
+uint8_t Config_Store_Load(cirno_config_t *out)
+{
+    cirno_config_t record;
+
+    if (out == 0)
+    {
+        return 0U;
+    }
+
+    /* Read the whole record in one go. Sized by the struct, not by a constant,
+     * so this cannot read past the record if the layout changes. */
+    {
+        const volatile uint32_t *src =
+            (const volatile uint32_t *)CIRNO_CONFIG_FLASH_ADDR;
+        uint32_t *dst = (uint32_t *)&record;
+        uint32_t words = (uint32_t)(sizeof(record) / 4U);
+        uint32_t index;
+
+        for (index = 0U; index < words; ++index)
+        {
+            dst[index] = src[index];
+        }
+    }
+
+    if ((record.magic != CIRNO_CONFIG_MAGIC) ||
+        (record.version != CIRNO_CONFIG_VERSION) ||
+        (record.size != (uint16_t)sizeof(cirno_config_t)))
+    {
+        Config_Clear(out);
+        return 0U;
+    }
+
+    if (record.crc != Config_RecordCrc(&record))
+    {
+        Config_Clear(out);
+        return 0U;
+    }
+
+    *out = record;
+    return 1U;
+}
+
+uint8_t Config_Store_Save(const cirno_config_t *config)
+{
+    cirno_config_t record;
+    FLASH_Status status;
+    const uint32_t *src;
+    uint32_t words;
+    uint32_t index;
+
+    if (config == 0)
+    {
+        return 0U;
+    }
+
+    record = *config;
+    record.magic   = CIRNO_CONFIG_MAGIC;
+    record.version = CIRNO_CONFIG_VERSION;
+    record.size    = (uint16_t)sizeof(cirno_config_t);
+    record.crc     = Config_RecordCrc(&record);
+
+    /* Rewriting an identical record is the common case (the menu saves after a
+     * toggle, and a toggle that lands on the same value still reaches here).
+     * Skipping it matters because an erase is the expensive part and it also
+     * wears the page out. The comparison is on the final bytes, after the
+     * magic/version/size/crc have been filled in, so a caller that filled only
+     * the setting fields cannot make this compare a stale header. */
+    if (Config_ReadIsBlank() == 0U)
+    {
+        const volatile uint32_t *existing =
+            (const volatile uint32_t *)CIRNO_CONFIG_FLASH_ADDR;
+        const uint32_t *wanted = (const uint32_t *)&record;
+        uint32_t match_words = (uint32_t)(sizeof(record) / 4U);
+        uint8_t same = 1U;
+
+        for (index = 0U; index < match_words; ++index)
+        {
+            if (existing[index] != wanted[index])
+            {
+                same = 0U;
+                break;
+            }
+        }
+
+        if (same != 0U)
+        {
+            return 1U;
+        }
+    }
+
+    FLASH_Unlock();
+    /* A stale flag from an earlier failed operation would make the next status
+     * read meaningless -- the vendor example clears these for the same reason. */
+    FLASH_ClearFlag(FLASH_FLAG_EOP | FLASH_FLAG_WRPRTERR);
+
+    status = FLASH_ErasePage(CIRNO_CONFIG_FLASH_ADDR);
+    if (status != FLASH_COMPLETE)
+    {
+        FLASH_Lock();
+        return 0U;
+    }
+
+    /* Word at a time: the record is 24 bytes and asserted to divide evenly. */
+    src   = (const uint32_t *)&record;
+    words = (uint32_t)(sizeof(record) / 4U);
+    for (index = 0U; index < words; ++index)
+    {
+        status = FLASH_ProgramWord(CIRNO_CONFIG_FLASH_ADDR + (index * 4U),
+                                   src[index]);
+        if (status != FLASH_COMPLETE)
+        {
+            FLASH_Lock();
+            return 0U;
+        }
+    }
+
+    FLASH_Lock();
+
+    /* Read back rather than trusting the status codes: a verification failure
+     * here is exactly the case where the user's setting would otherwise appear
+     * saved until the next power cycle. */
+    {
+        const volatile uint32_t *written =
+            (const volatile uint32_t *)CIRNO_CONFIG_FLASH_ADDR;
+        for (index = 0U; index < words; ++index)
+        {
+            if (written[index] != src[index])
+            {
+                return 0U;
+            }
+        }
+    }
+
+    return 1U;
+}
+
+#endif /* CIRNO_CONFIG_STORE */

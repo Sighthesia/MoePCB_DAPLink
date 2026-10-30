@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+"""test_config_store.py - host build of config_store.c, checking the record rules.
+
+What it protects
+----------------
+The power-off memory record lives in the same flash the firmware runs from, so a
+mistake here is not a cosmetic one: adopting a half-written page means booting on
+a mixture of old and new settings, and rejecting a good page means the user's
+settings silently stop surviving power cycles -- both look like "the menu is
+buggy" rather than like a storage bug.
+
+Three rules are worth a test each, and each has a wrong-but-plausible
+implementation that this catches:
+
+  blank chip / no record    Config_Store_Load() must return 0 AND leave *out
+                            zeroed. A version that returns 0 but only fills the
+                            fields it managed to read hands the caller whatever
+                            was on the stack.
+
+  torn write                A record whose CRC does not match must be rejected,
+                            even though its magic, version and size are intact.
+                            Checking only the header is the natural shortcut and
+                            it is exactly what a power loss in the middle of the
+                            program loop produces.
+
+  round trip                What is saved is what is loaded, field for field, and
+                            the CRC field itself is not part of its own input.
+
+This compiles the real firmware/dap/config_store.c against a stub ch32v20x.h that
+backs the "flash" with a RAM buffer, so it runs on the host with no board.
+
+Usage:
+    python3 -m unittest firmware/tools/test_config_store.py -v
+
+Requires a host C compiler (cc). Skipped, not failed, when there is none.
+"""
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DAP = os.path.join(os.path.dirname(HERE), "dap")
+CONFIG_STORE_C = os.path.join(DAP, "config_store.c")
+
+# config_store.c includes both headers: ch32v20x.h for the types and
+# ch32v20x_flash.h for the driver. Two stubs, mirroring that split -- a single
+# combined stub would hide a missing include, which is exactly the mistake this
+# test caught when the real headers were first used.
+STUB_HEADER = textwrap.dedent(
+    """\
+    #ifndef STUB_CH32V20X_H
+    #define STUB_CH32V20X_H
+    #include <stdint.h>
+    #endif
+    """
+)
+
+STUB_FLASH_HEADER = textwrap.dedent(
+    """\
+    #ifndef STUB_CH32V20X_FLASH_H
+    #define STUB_CH32V20X_FLASH_H
+    #include <stdint.h>
+
+    typedef enum { FLASH_BUSY = 1, FLASH_ERROR_PG, FLASH_ERROR_WRP,
+                   FLASH_COMPLETE, FLASH_TIMEOUT } FLASH_Status;
+
+    #define FLASH_FLAG_EOP      ((uint32_t)0x20)
+    #define FLASH_FLAG_WRPRTERR ((uint32_t)0x10)
+
+    void FLASH_Unlock(void);
+    void FLASH_Lock(void);
+    void FLASH_ClearFlag(uint32_t flags);
+    /* uintptr_t, not uint32_t: the host is 64-bit, so a 32-bit parameter would
+     * truncate the harness page's address. On the target the two are the same
+     * width, which is why the real driver takes uint32_t. */
+    FLASH_Status FLASH_ErasePage(uintptr_t address);
+    FLASH_Status FLASH_ProgramWord(uintptr_t address, uint32_t data);
+
+    /* Host-only: the address macro points at the harness's RAM page. */
+    const uint32_t *cfg_page_address(void);
+    #endif
+    """
+)
+
+# The harness backs the config page with a RAM array and points the record
+# address at it, so the module under test is the real one and only the vendor
+# flash calls are replaced.
+#
+# The array is deliberately NOT zero-initialised to a valid record: it starts as
+# 0xFF, which is what an erased page reads as on the part. That makes the "blank
+# chip" case the initial state rather than something the test has to construct.
+HARNESS = textwrap.dedent(
+    """\
+    #include <stdint.h>
+    #include <stdio.h>
+    #include <string.h>
+    #include "ch32v20x.h"
+    #include "ch32v20x_flash.h"
+    #include "config_store.h"
+
+    /* One page, matching CIRNO_CONFIG_FLASH_PAGE. */
+    static uint32_t g_flash[1024];
+
+    /* Set by the tests to simulate a flash that fails partway through. */
+    static int g_fail_after = -1;
+    static int g_program_count;
+
+    const uint32_t *cfg_page_address(void) { return g_flash; }
+
+    void FLASH_Unlock(void) {}
+    void FLASH_Lock(void) {}
+    void FLASH_ClearFlag(uint32_t flags) { (void)flags; }
+
+    FLASH_Status FLASH_ErasePage(uintptr_t address)
+    {
+        (void)address;
+        memset(g_flash, 0xFF, sizeof(g_flash));
+        g_program_count = 0;
+        return FLASH_COMPLETE;
+    }
+
+    FLASH_Status FLASH_ProgramWord(uintptr_t address, uint32_t data)
+    {
+        /* The stub ignores `address` and writes sequentially: config_store.c
+         * always programs the whole record in order, so a sequential model
+         * catches an off-by-one in the loop index as a mismatch after
+         * read-back, which is what the real part would do. */
+        (void)address;
+        if (g_fail_after >= 0 && g_program_count >= g_fail_after) {
+            return FLASH_ERROR_PG;
+        }
+        if (g_program_count < 1024) {
+            g_flash[g_program_count] = data;
+        }
+        ++g_program_count;
+        return FLASH_COMPLETE;
+    }
+
+    /* Bridge: config_store.c reads CIRNO_CONFIG_FLASH_ADDR directly, which on
+     * the host would be a wild pointer. The build wraps it with a macro that
+     * points at the RAM page above -- see the compiler invocation below -- so no
+     * source change is needed and the real code path is what gets exercised. */
+
+    int main(void)
+    {
+        cirno_config_t cfg;
+        cirno_config_t back;
+        int failures = 0;
+
+        /* ---- 1. blank chip is "nothing remembered", and *out is zeroed ---- */
+        memset(&cfg, 0xAA, sizeof(cfg));
+        if (Config_Store_Load(&cfg) != 0) {
+            printf("FAIL: blank page reported a valid record\\n");
+            ++failures;
+        }
+        {
+            const uint8_t *bytes = (const uint8_t *)&cfg;
+            size_t i;
+            int nonzero = 0;
+            for (i = 0; i < sizeof(cfg); ++i) {
+                if (bytes[i] != 0) {
+                    nonzero = 1;
+                }
+            }
+            if (nonzero) {
+                printf("FAIL: rejected record left the caller's buffer dirty\\n");
+                ++failures;
+            }
+        }
+
+        /* ---- 2. round trip ------------------------------------------------ */
+        Config_Store_Defaults(&cfg);
+        cfg.remember_enabled = 1;
+        cfg.pattern          = 3;
+        cfg.brightness       = 2;
+        cfg.ble_advertising  = 0;
+        cfg.usb_personality  = 1;
+        cfg.touch_locked     = 1;
+
+        if (Config_Store_Save(&cfg) != 1) {
+            printf("FAIL: save reported failure\\n");
+            ++failures;
+        }
+        if (Config_Store_Load(&back) != 1) {
+            printf("FAIL: saved record did not load\\n");
+            ++failures;
+        } else if (back.remember_enabled != 1 || back.pattern != 3 ||
+                   back.brightness != 2 || back.ble_advertising != 0 ||
+                   back.usb_personality != 1 || back.touch_locked != 1) {
+            printf("FAIL: round trip changed a field\\n");
+            ++failures;
+        }
+
+        /* ---- 3. torn write: intact header, wrong CRC ---------------------- */
+        /* Flip one payload bit in the stored copy without touching the header,
+         * which is what a reset midway through the program loop leaves.
+         *
+         * The word index has to be inside the 24-byte record: word 0 is magic,
+         * 1 is version/size, 2 is the CRC, and 3..5 are the payload. Flipping a
+         * word past the record would test nothing at all -- it would corrupt the
+         * page beyond the data the CRC covers, and the record would still load. */
+        g_flash[4] ^= 0x00010000U;
+        memset(&back, 0x55, sizeof(back));
+        if (Config_Store_Load(&back) != 0) {
+            printf("FAIL: corrupted record was accepted\\n");
+            ++failures;
+        }
+
+        /* ---- 4. a failed program must be reported, not swallowed ---------- */
+        Config_Store_Defaults(&cfg);
+        cfg.remember_enabled = 1;
+        cfg.pattern = 4;
+        g_fail_after = 2;
+        if (Config_Store_Save(&cfg) != 0) {
+            printf("FAIL: failed program reported success\\n");
+            ++failures;
+        }
+        g_fail_after = -1;
+
+        /* ---- 5. saving the same record twice is a no-op ------------------- */
+        Config_Store_Defaults(&cfg);
+        cfg.remember_enabled = 1;
+        cfg.pattern = 2;
+        if (Config_Store_Save(&cfg) != 1 || Config_Store_Save(&cfg) != 1) {
+            printf("FAIL: idempotent save reported failure\\n");
+            ++failures;
+        }
+        if (Config_Store_Load(&back) != 1 || back.pattern != 2) {
+            printf("FAIL: idempotent save changed the record\\n");
+            ++failures;
+        }
+
+        if (failures == 0) {
+            printf("ALL PASS\\n");
+        }
+        return failures != 0;
+    }
+    """
+)
+
+
+def find_cc():
+    for name in ("cc", "gcc", "clang"):
+        path = shutil.which(name)
+        if path:
+            return path
+    return None
+
+
+class ConfigStoreTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.cc = find_cc()
+        if cls.cc is None:
+            raise unittest.SkipTest("no host C compiler")
+        cls.tmp = tempfile.mkdtemp(prefix="cirno-config-store-")
+        stub_dir = os.path.join(cls.tmp, "stub")
+        os.makedirs(stub_dir, exist_ok=True)
+        with open(os.path.join(stub_dir, "ch32v20x.h"), "w") as handle:
+            handle.write(STUB_HEADER)
+        with open(os.path.join(stub_dir, "ch32v20x_flash.h"), "w") as handle:
+            handle.write(STUB_FLASH_HEADER)
+        harness = os.path.join(cls.tmp, "harness.c")
+        with open(harness, "w") as handle:
+            handle.write(HARNESS)
+        cls.binary = os.path.join(cls.tmp, "harness")
+        # CONFIG_ADDR points at the harness's RAM page instead of 0x0003F000.
+        compile_cmd = [
+            cls.cc,
+            "-std=c99",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            # The address macro is a 32-bit integer, as it is on the target. The
+            # host is 64-bit, so casting it to a pointer is a size mismatch
+            # here and only here -- suppressing it keeps the module compiling
+            # with warnings-as-errors on the target unchanged.
+            "-Wno-int-to-pointer-cast",
+            "-Wno-pointer-to-int-cast",
+            "-o",
+            cls.binary,
+            harness,
+            CONFIG_STORE_C,
+            "-I",
+            stub_dir,
+            "-I",
+            DAP,
+            # CONFIG_ADDR points at the harness's RAM page instead of 0x0003F000.
+            # Note the cast order: on this 64-bit host the address has to stay a
+            # pointer (no uint32_t round trip) or it gets truncated and the module
+            # dereferences garbage. That is a property of the test harness only --
+            # on the target the macro really is a 32-bit integer constant.
+            f"-DCIRNO_CONFIG_FLASH_ADDR=((uintptr_t)cfg_page_address())",
+            "-DCIRNO_CONFIG_FLASH_PAGE=4096U",
+        ]
+        result = subprocess.run(compile_cmd, capture_output=True, text=True)
+        if result.returncode != 0:
+            raise AssertionError(
+                "config_store.c failed to compile:\n" + result.stdout + result.stderr
+            )
+
+    @classmethod
+    def tearDownClass(cls):
+        if getattr(cls, "tmp", None):
+            shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def test_record_rules(self):
+        result = subprocess.run([self.binary], capture_output=True, text=True)
+        self.assertEqual(
+            result.returncode,
+            0,
+            "config_store behaviour check failed:\n" + result.stdout + result.stderr,
+        )
+        self.assertIn("ALL PASS", result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
