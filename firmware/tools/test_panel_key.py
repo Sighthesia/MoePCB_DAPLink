@@ -220,7 +220,12 @@ HARNESS = textwrap.dedent(
     static int brightness_value;
 
     int harness_save_count;
-    uint8_t harness_load_succeeds;
+    /* Must start as "a record exists": Config_Store_Load() is the boot path's
+     * source of the remembered flag, and a 0 here (the whole point of a static
+     * initialiser) would silently make every scenario boot into defaults --
+     * which is exactly how the first version of the animation-persistence test
+     * failed with the code under test behaving correctly. */
+    uint8_t harness_load_succeeds = 1;
 
     void RCC_APB2PeriphClockCmd(uint32_t periph, int enable)
     {
@@ -304,6 +309,9 @@ HARNESS = textwrap.dedent(
             return 0;
         }
         Config_Store_Defaults(out);
+#if HARNESS_REMEMBER_ENABLED
+        out->remember_enabled = 1;
+#endif
         return 1;
     }
 
@@ -361,7 +369,14 @@ HARNESS = textwrap.dedent(
         ble_calls = 0;
         usb_sets = 0;
 
-        /* Script: one press per line, "hold gap" in milliseconds.
+
+        /* Script: one press per line, "hold gap" in milliseconds. A line
+         * starting with 'p' instead sets the animation pattern, standing in for
+         * a skirt touch: touch_input.c calls LED_Animation_NextPattern()
+         * straight into the animation layer, so that is the path whose result
+         * has to reach flash. Driving the real touch driver is not possible here
+         * (it needs ADC stubs) and what is under test is the polling in
+         * panel_key.c, not the touch driver.
          *
          * The gap is per press rather than a constant because it is what decides
          * whether two presses form a double: it has to be able to be SHORTER
@@ -374,7 +389,24 @@ HARNESS = textwrap.dedent(
         while (fgets(line, sizeof(line), stdin) != NULL) {
             unsigned long hold;
             unsigned long gap;
-            int fields = sscanf(line, "%lu %lu", &hold, &gap);
+            int fields;
+
+            if (line[0] == 'p') {
+                pattern_value = atoi(line + 1);
+                Idle(100u);
+                continue;
+            }
+
+            /* "i<ms>": idle with the key up. Needed because the gap inside a
+             * press line is what separates a single from a double, so a long
+             * "settle and let the deferred save fire" period cannot be expressed
+             * as a press without also being a hold. */
+            if (line[0] == 'i') {
+                Idle((uint32_t)strtoul(line + 1, NULL, 10));
+                continue;
+            }
+
+            fields = sscanf(line, "%lu %lu", &hold, &gap);
 
             if (fields < 1 || hold == 0u) {
                 continue;
@@ -403,6 +435,8 @@ HARNESS = textwrap.dedent(
         printf("menu_cursor %d\\n", menu_cursor_last);
         printf("menu_mask %d\\n", menu_mask_last);
         printf("saves %d\\n", harness_save_count);
+        printf("pattern %d\\n", pattern_value);
+        printf("brightness %d\\n", brightness_value);
         printf("last_action %d\\n", (int)Panel_Key_LastAction());
         printf("menu_open %d\\n", (int)Panel_Key_MenuOpen());
         return 0;
@@ -430,7 +464,8 @@ def _cc():
 
 class _Base(unittest.TestCase):
     extra_defs = ()
-    load_succeeds = 0
+    load_succeeds = 1
+    remember_enabled = 0
 
     @classmethod
     def setUpClass(cls):
@@ -470,6 +505,7 @@ class _Base(unittest.TestCase):
             DAP,
         ]
         cmd.extend(cls.extra_defs)
+        cmd.extend(["-DHARNESS_REMEMBER_ENABLED=%d" % cls.remember_enabled])
         cmd.extend([harness_c, KEY_INPUT_C, PANEL_KEY_C, "-o", cls.binary])
 
         build = subprocess.run(cmd, capture_output=True, text=True)
@@ -493,7 +529,9 @@ class _Base(unittest.TestCase):
         """
         lines = []
         for item in presses:
-            if isinstance(item, tuple):
+            if isinstance(item, str):
+                lines.append(item)
+            elif isinstance(item, tuple):
                 lines.append("%d %d" % item)
             else:
                 lines.append(str(item))
@@ -612,6 +650,44 @@ class PersistenceTest(_Base):
         r = self._run([hold, (100, 250), (100, 900)])
         self.assertEqual(r["menu_cursor"], 0, r)
         self.assertGreaterEqual(r["saves"], 1, r)
+
+
+class AnimationPersistenceOnTest(_Base):
+    """A pattern change made by the pads reaches flash, deferred (memory on)."""
+
+    remember_enabled = 1
+
+    def test_touch_pattern_change_is_saved_when_memory_on(self):
+        """Skirt-style pattern change with memory enabled must eventually write.
+
+        The change goes straight into the animation layer, not through the menu,
+        so this only passes if panel_key.c polls for it. Before that polling was
+        added, the menu's memory item stored only the four items it owned and
+        every touch-driven pattern/brightness change was silently lost -- which
+        is exactly how this was found on the bench.
+        """
+        # Pattern 3 stands in for a skirt touch; the save timer then has to
+        # expire before the write happens (PANEL_KEY_SAVE_DELAY_MS).
+        r = self._run(["p3", "i3000"])
+        self.assertEqual(r["pattern"], 3, r)
+        self.assertEqual(r["menu_open"], 0, r)
+        self.assertGreaterEqual(r["saves"], 1, r)
+
+
+class AnimationPersistenceOffTest(_Base):
+    """Memory off: the live value follows the pads, but nothing is written."""
+
+    remember_enabled = 0
+
+    def test_no_save_when_memory_off(self):
+        """Same change, memory off: tracked but never written.
+
+        The live state must still follow the pads (turning memory on later
+        captures it), so the pattern is 3 -- but nothing is erased or written.
+        """
+        r = self._run(["p3", "i3000"])
+        self.assertEqual(r["pattern"], 3, r)
+        self.assertEqual(r["saves"], 0, r)
 
 
 class NoRadioTest(_Base):

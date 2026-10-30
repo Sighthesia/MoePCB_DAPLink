@@ -21,15 +21,33 @@
  * Where the page is
  * -----------------
  * CIRNO_CONFIG_FLASH_ADDR is the last 4 KiB page of the 256 KiB application
- * region the BLE linker script declares (Link_ble.ld), which leaves ~66 KiB of
- * headroom above the current 189 KB image. CH32V20x erases in 4 KiB pages
- * (FLASH_Page_Erase in the vendor driver, and FLASH_PAGE_SIZE 4096 in the
+ * region the BLE linker script declares (Link_ble.ld), which leaves ~65 KiB of
+ * headroom above the current 191 KB image. CH32V20x erases in 4 KiB pages
+ * (FLASH_ErasePage in the vendor driver, and FLASH_PAGE_SIZE 4096 in the
  * vendor's own flash example), so the base is page-aligned by construction.
+ *
+ * IT IS AN 0x0800_0000 ADDRESS, NOT AN 0x0000_0000 ONE, and that is the whole
+ * subtlety of this file. The chip runs from 0x00000000 (Link_ble.ld's FLASH
+ * ORIGIN), but the flash programming controller takes addresses in the alias
+ * window at 0x08000000 -- ch32v20x.h spells it out next to the constant:
+ *
+ *     #define FLASH_BASE  ((uint32_t)0x08000000)  \
+ *         // (comment, verbatim) FLASH base address in the alias region
+ *
+ * and every vendor routine that writes flash uses that window:
+ * FLASH_Program/main.c erases 0x08008000 and 0x08020000, and the IAP example
+ * stores its calibration word at 0x08038000-4. Writing 0x0003F000 into
+ * FLASH->ADDR instead does not fault -- the status codes come back looking
+ * successful -- but nothing is programmed, and the next read returns whatever
+ * was there. That is exactly how this module first shipped: the record never
+ * persisted, and the only symptom was "power-off memory does not work".
  *
  * Two constraints hold that address in place:
  *   - it must stay above the image. `make check-config-page` (firmware/Makefile)
  *     fails the build if the linked image ever grows into it, rather than
- *     letting a firmware update silently overwrite the user's settings.
+ *     letting a firmware update silently overwrite the user's settings. The
+ *     check compares the ELF's load addresses, which live in the 0x0000_0000
+ *     window, so it converts to the alias before comparing.
  *   - it must not collide with the BLE stack's NV store. That one is opt-in by
  *     SNVAddr, and MoEPCB_BleWchRuntimeInit() leaves it zero (bonding data is
  *     not persisted), so nothing else writes this region today. If bonding is
@@ -58,7 +76,10 @@
 #endif
 
 #ifndef CIRNO_CONFIG_FLASH_ADDR
-#define CIRNO_CONFIG_FLASH_ADDR 0x0003F000U
+/* The alias-window address of the page. See "Where the page is" above for why
+ * this is 0x0803F000 and not 0x0003F000 -- the latter is where the same byte
+ * lives when executed from, but the programming controller will not accept it. */
+#define CIRNO_CONFIG_FLASH_ADDR 0x0803F000U
 #endif
 #ifndef CIRNO_CONFIG_FLASH_PAGE
 #define CIRNO_CONFIG_FLASH_PAGE 0x1000U

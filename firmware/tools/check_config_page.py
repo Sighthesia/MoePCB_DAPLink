@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Fail the build if a linked image grows into the settings page.
 
-config_store.h claims the last 4 KiB page of the 256 KiB application region
-(0x0003F000) for the power-off memory record, and wchisp writes the image from
-address 0 upward. If an image ever grows past the page's base, flashing a new
+config_store.h claims the last 4 KiB page of the 256 KiB application region for
+the power-off memory record, and wchisp writes the image from address 0 upward. If an image ever grows past the page's base, flashing a new
 firmware would erase the page on every download and -- worse -- the erase would
 happen *before* the settings were ever read, so the failure would look like
 "power-off memory randomly stopped working" rather than like a size overflow.
@@ -25,7 +24,17 @@ import subprocess
 import struct
 import sys
 
-CONFIG_PAGE_ADDR = 0x0003F000
+# The page lives at 0x0803F000 in the flash programming alias window, while the
+# ELF's load addresses are in the execution window starting at 0. Both name the
+# same bytes; the comparison has to happen in one of them, so this file asks the
+# ELF's question (execution addresses, 0-based) and converts the page down.
+#
+# Keeping both numbers explicit rather than deriving one from the other is
+# deliberate: the pair is the fact being asserted, and a typo in either should
+# be visible here.
+CONFIG_PAGE_ALIAS_ADDR = 0x0803F000   # what config_store.h writes
+FLASH_ALIAS_BASE = 0x08000000         # ch32v20x.h: FLASH base, alias region
+CONFIG_PAGE_ADDR = CONFIG_PAGE_ALIAS_ADDR - FLASH_ALIAS_BASE
 CONFIG_PAGE_SIZE = 0x1000
 
 
@@ -99,7 +108,8 @@ def main(argv):
         if end > CONFIG_PAGE_ADDR:
             print(
                 f"FAIL {elf}: {detail}, but the settings page starts at "
-                f"0x{CONFIG_PAGE_ADDR:05X}. Move CIRNO_CONFIG_FLASH_ADDR in "
+                f"0x{CONFIG_PAGE_ADDR:05X} (0x{CONFIG_PAGE_ALIAS_ADDR:08X} in "
+                f"the programming window). Move CIRNO_CONFIG_FLASH_ADDR in "
                 f"config_store.h or shrink the image.",
                 file=sys.stderr,
             )

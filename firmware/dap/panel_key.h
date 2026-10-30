@@ -68,6 +68,14 @@
 #define PANEL_KEY_DOUBLE_MS 600U
 #endif
 
+/* How long the settings must sit unchanged before a pattern/brightness change is
+ * written to flash. Long enough that cycling four brightness levels or three
+ * patterns is one write, short enough that a user who taps and then unplugs
+ * still gets their setting remembered. */
+#ifndef PANEL_KEY_SAVE_DELAY_MS
+#define PANEL_KEY_SAVE_DELAY_MS 1500U
+#endif
+
 /* Image-level gate, set by the Makefile: this image has no radio and no USB
  * second personality, so only the short press means anything. */
 #if defined(PANEL_KEY_NO_RADIO)

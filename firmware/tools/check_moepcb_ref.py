@@ -39,6 +39,9 @@ EX = "examples"
 FIRMWARE = os.path.join("firmware", "dap")
 LED = os.path.join(FIRMWARE, "led_animation.c")
 RT_MAIN = os.path.join(FIRMWARE, "usb_dap_native_runtime_main.c")
+CONFIG = os.path.join(FIRMWARE, "config_store.h")
+PANEL = os.path.join(FIRMWARE, "panel_key.c")
+LIGHTS = os.path.join(FIRMWARE, "lights_touch_main.c")
 
 # (description, relative path, regex, expect_present, doc anchor)
 PORT_CHECKS = [
@@ -119,6 +122,28 @@ PORT_CHECKS = [
     ("AdvanceGaming 衰减 flash[]", LED,
      r"static void AdvanceGaming\(void\)\s*\n\{[\s\S]{0,1200}?if \(flash\[i\] > icy_base_table\[brightness\]\)\s*\n\s*\{\s*\n\s*--flash\[i\];", True,
      "BENCH_LOG 2026-10-29 GAMING 下 NoteOn 不可见"),
+    # The settings page must be addressed in the flash programming alias window
+    # (0x0800_0000 + offset). A 0x0000_0000 address -- the window the code is
+    # linked in -- is accepted by FLASH->ADDR without an error status and simply
+    # programs nothing, so this check is the only thing standing between a typo
+    # and "power-off memory does not work" with every build gate green.
+    ("配置页用 0x0800_0000 别名段地址", CONFIG,
+     r"#define CIRNO_CONFIG_FLASH_ADDR 0x0803F000U", True,
+     "BENCH_LOG 2026-10-30 断电记忆未生效"),
+    ("配置页不再使用裸代码段地址", CONFIG,
+     r"#define CIRNO_CONFIG_FLASH_ADDR 0x0003F000U", False,
+     "BENCH_LOG 2026-10-30 断电记忆未生效"),
+    # The pads change pattern/brightness straight into the animation layer, so
+    # saving only from the menu would silently forget every touch-driven change.
+    ("panel_key 轮询图案/亮度变化", PANEL,
+     r"static void WatchAnimationSettings\(uint32_t now\)", True,
+     "BENCH_LOG 2026-10-30 断电记忆未生效"),
+    ("Service 里调用轮询与延迟落盘", PANEL,
+     r"WatchAnimationSettings\(now\);\s*\n\s*ServiceDeferredSave\(now\);", True,
+     "BENCH_LOG 2026-10-30 断电记忆未生效"),
+    ("lights_touch 上电应用记忆", LIGHTS,
+     r"Panel_Key_Init\(\);\s*\n\s*Panel_Key_ApplySettings\(\);", True,
+     "BENCH_LOG 2026-10-30 断电记忆未生效"),
 ]
 
 

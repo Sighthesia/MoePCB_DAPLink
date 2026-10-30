@@ -181,6 +181,35 @@ static cirno_config_t settings;
  * so the boot path can log it; nothing in this module behaves differently. */
 static uint8_t settings_loaded;
 
+/* Deferred-save watch, for the settings the touch pads change.
+ *
+ * The menu writes its four items itself, but two of the things the record holds
+ * -- pattern and brightness -- are also changed by the pads, and those paths know
+ * nothing about this module: touch_input.c calls LED_Animation_NextPattern() and
+ * LED_Animation_AddBrightness() straight into the animation layer. Rather than
+ * reach into the touch driver (which would invert the layering: input is below
+ * this module), the animation layer is POLLED for its current values here. A
+ * change is then picked up no matter who caused it.
+ *
+ * Polling rather than being told is also what makes the menu path and the touch
+ * path converge: both end up in the same "the value moved" test, so there is one
+ * rule about what gets written, in one place.
+ *
+ * Two values are watched, and a change arms a timer instead of saving at once.
+ * The head pad cycles brightness on every press and the skirt cycles patterns,
+ * so a user tapping through four brightness levels would otherwise erase and
+ * rewrite the page four times -- wearing it out and stalling the flash bus four
+ * times for no benefit, since only the last value is wanted. PANEL_KEY_SAVE_DELAY_MS
+ * of quiet is the point at which the user has stopped cycling.
+ *
+ * No save happens when remember_enabled is off: the values are still tracked (so
+ * turning memory on later captures the current state, which is what the menu's
+ * first item promises) but nothing is written. */
+static uint8_t saved_pattern;
+static uint8_t saved_brightness;
+static uint8_t save_due;
+static uint32_t save_at_ms;
+
 static void ApplyUsbPersonality(void)
 {
     /* Deferred by contract: USB_Personality_Set() only records the request, and
@@ -220,6 +249,60 @@ static void SaveSettings(void)
      * report would be worse -- there is nowhere to report it that the user can
      * read without opening the menu they are already in. */
     (void)Config_Store_Save(&settings);
+
+    /* Keep the watch in step with what was just written, or the next polling
+     * pass would see "the live value differs from the stored one" and queue a
+     * second save immediately. */
+    saved_pattern    = settings.pattern;
+    saved_brightness = settings.brightness;
+    save_due         = 0U;
+}
+
+/* Observe the animation layer's live pattern/brightness and arm a deferred save
+ * when either moved. Runs on every service pass; costs two comparisons. */
+static void WatchAnimationSettings(uint32_t now)
+{
+    uint8_t pattern    = LED_Animation_Pattern();
+    uint8_t brightness = LED_Animation_Brightness();
+
+    if ((pattern == saved_pattern) && (brightness == saved_brightness))
+    {
+        return;
+    }
+
+    /* The value moved. Record it so the user's current setting is what a later
+     * "remember this" captures, even when memory is off -- the live state and
+     * the stored state are different things, and the menu's first item is about
+     * the former. */
+    saved_pattern    = pattern;
+    saved_brightness = brightness;
+    settings.pattern    = pattern;
+    settings.brightness = brightness;
+
+    if (settings.remember_enabled == 0U)
+    {
+        return;
+    }
+
+    /* Deferred, so cycling through four levels with the head pad is one write
+     * instead of four. Re-armed on each further change, so the write happens
+     * the configured delay after the user stopped, not after they started. */
+    save_due   = 1U;
+    save_at_ms = now + (uint32_t)PANEL_KEY_SAVE_DELAY_MS;
+}
+
+static void ServiceDeferredSave(uint32_t now)
+{
+    if (save_due == 0U)
+    {
+        return;
+    }
+    if ((int32_t)(now - save_at_ms) < 0)
+    {
+        return;
+    }
+
+    SaveSettings();
 }
 
 static uint8_t ItemEnabled(uint8_t item)
@@ -313,6 +396,8 @@ static uint8_t menu_open;
 static uint8_t menu_cursor;
 static uint32_t last_short_ms;   /* when the previous single press released  */
 static uint8_t have_pending_short; /* a single press is waiting out the window */
+
+
 
 static void PushMenuDisplay(void)
 {
@@ -418,6 +503,17 @@ void Panel_Key_Init(void)
         settings.usb_personality = (uint8_t)USB_PERSONALITY_DAP_V2;
     }
 
+    /* The watch starts from whatever the animation layer currently holds, which
+     * at Init() time is still the compile-time boot value (ApplySettings() runs
+     * later). Seeding it here rather than after ApplySettings() means the change
+     * ApplySettings() makes is NOT treated as a user edit and therefore does not
+     * trigger a write -- re-saving what was just loaded would be a pointless
+     * erase on every boot. */
+    saved_pattern    = LED_Animation_Pattern();
+    saved_brightness = LED_Animation_Brightness();
+    save_due         = 0U;
+    save_at_ms       = 0U;
+
     PushMenuDisplay();
 }
 
@@ -520,6 +616,13 @@ void Panel_Key_Service(void)
     }
 
     ServiceBlinkTrain();
+
+    /* The pads change pattern and brightness without telling this module, so
+     * they are observed rather than reported (see the watch block above). This
+     * has to run after the key work and before the deferred save, so a change
+     * made this pass is already queued when the save timer is checked. */
+    WatchAnimationSettings(now);
+    ServiceDeferredSave(now);
 }
 
 uint8_t Panel_Key_LastAction(void)

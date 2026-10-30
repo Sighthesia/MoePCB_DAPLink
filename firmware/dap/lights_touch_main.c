@@ -56,10 +56,15 @@ int main(void)
      * its first poll is paced off the same LED_Animation_Millis() timebase the
      * touch service uses. */
     Key_Input_Init();
-    /* The gesture tiers. In this image that is the short press only (see
-     * -DPANEL_KEY_NO_RADIO); init is still needed so the module's baseline
-     * matches the timebase the key starts on. */
+    /* The panel key, and the settings that outlive a power cycle. Init() loads
+     * the record (or builds the defaults) and ApplySettings() puts the result
+     * into the animation layer -- without the second call this image would
+     * boot on its compile-time PATTERN=/BRIGHTNESS= every time and the menu's
+     * memory item would do nothing at all, which is exactly the bug this
+     * pairing exists to prevent. There is no USB personality to restore in this
+     * image, so no Panel_Key_BootPersonality() call. */
     Panel_Key_Init();
+    Panel_Key_ApplySettings();
 
     for (;;)
     {
