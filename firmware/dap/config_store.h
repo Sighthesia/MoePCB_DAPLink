@@ -139,4 +139,24 @@ uint8_t Config_Store_Save(const cirno_config_t *config);
 /* Fill *out with the values a blank board boots on. Does not touch flash. */
 void Config_Store_Defaults(cirno_config_t *out);
 
+/* Raw bytes of the record as they sit in flash, for the vendor diagnostic
+ * command (DAP_vendor.c subcommand 0x17). Returns how many bytes were copied.
+ *
+ * This exists because "the settings do not stick" has several very different
+ * causes -- the page was never programmed, it was programmed and then the read
+ * path rejects it, or a different address is being read than written -- and
+ * they are indistinguishable from outside the chip by pressing buttons. Reading
+ * the page directly separates them in one round trip.
+ *
+ * Deliberately bypasses the validity checks: this is the raw page, so a caller
+ * can see a bad magic or a torn write rather than being told "no record". */
+uint32_t Config_Store_RawRead(uint8_t *out, uint32_t max);
+
+/* Force a write of the current in-RAM record, bypassing the "already identical"
+ * shortcut, and report what the flash driver said. For the diagnostic command:
+ * it is the only way to tell a silently-failing erase from a save that was never
+ * called in the first place. Returns the FLASH_Status of the erase step (0 =
+ * FLASH_COMPLETE) plus the program step in *program_status. */
+int32_t Config_Store_ForceWrite(uint32_t *program_status);
+
 #endif

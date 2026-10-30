@@ -299,4 +299,86 @@ uint8_t Config_Store_Save(const cirno_config_t *config)
     return 1U;
 }
 
+uint32_t Config_Store_RawRead(uint8_t *out, uint32_t max)
+{
+    const volatile uint8_t *src =
+        (const volatile uint8_t *)CIRNO_CONFIG_FLASH_ADDR;
+    uint32_t limit = (uint32_t)sizeof(cirno_config_t);
+    uint32_t index;
+
+    if (out == 0)
+    {
+        return 0U;
+    }
+    if (max < limit)
+    {
+        limit = max;
+    }
+    for (index = 0U; index < limit; ++index)
+    {
+        out[index] = src[index];
+    }
+
+    return limit;
+}
+
+/* The write path, with its flash statuses surfaced instead of reduced to a
+ * bool. Config_Store_Save() deliberately reports only success/failure because
+ * its callers (the menu) have nowhere to show a status; a diagnostic readout
+ * needs the difference between "the erase was refused" and "the program was
+ * refused", which are different faults. */
+int32_t Config_Store_ForceWrite(uint32_t *program_status)
+{
+    cirno_config_t record;
+    FLASH_Status erase_status;
+    FLASH_Status program = FLASH_COMPLETE;
+    const uint32_t *src;
+    uint32_t words;
+    uint32_t index;
+
+    if (program_status != 0)
+    {
+        *program_status = (uint32_t)FLASH_COMPLETE;
+    }
+
+    /* Rebuild the same record Save() would, so a diagnostic write leaves
+     * something Load() accepts. */
+    Config_Store_Defaults(&record);
+    record.magic   = CIRNO_CONFIG_MAGIC;
+    record.version = CIRNO_CONFIG_VERSION;
+    record.size    = (uint16_t)sizeof(cirno_config_t);
+    record.crc     = Config_RecordCrc(&record);
+
+    FLASH_Unlock();
+    FLASH_ClearFlag(FLASH_FLAG_EOP | FLASH_FLAG_WRPRTERR);
+
+    erase_status = FLASH_ErasePage(CIRNO_CONFIG_FLASH_ADDR);
+    if (erase_status != FLASH_COMPLETE)
+    {
+        FLASH_Lock();
+        return (int32_t)erase_status;
+    }
+
+    src   = (const uint32_t *)&record;
+    words = (uint32_t)(sizeof(record) / 4U);
+    for (index = 0U; index < words; ++index)
+    {
+        program = FLASH_ProgramWord(CIRNO_CONFIG_FLASH_ADDR + (index * 4U),
+                                    src[index]);
+        if (program != FLASH_COMPLETE)
+        {
+            break;
+        }
+    }
+
+    FLASH_Lock();
+
+    if (program_status != 0)
+    {
+        *program_status = (uint32_t)program;
+    }
+
+    return (int32_t)erase_status;
+}
+
 #endif /* CIRNO_CONFIG_STORE */

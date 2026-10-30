@@ -28,6 +28,7 @@
 #include "DAP_config.h"
 #include "DAP.h"
 #include "moepcb_fault_report.h"
+#include "config_store.h"
 
 /* Touch telemetry is present only in the runtime image. Keep these weak so
  * every other image that shares DAP_vendor.c still links without pulling the
@@ -180,6 +181,8 @@ file to the MDK-ARM project under the file group Configuration.
 #define BLE_FAULT_RECORD_CLEAR       0x14U   /* 清记录并重启回正常路径 */
 #define BLE_DIAG_LINK_STATS          0x15U   /* 读链路/传输计数器（见 moepcb_wireless_link.c） */
 #define BLE_DIAG_PEER_SCAN           0x16U   /* 读对端扫描遥测（见 moepcb_ble_peerscan.c） */
+#define CONFIG_DIAG_READ             0x17U   /* 读断电记忆页原始字节（见 config_store.h） */
+#define CONFIG_DIAG_WRITE            0x18U   /* 强制写一次并回报两个 flash 状态码 */
 
 static uint8_t touch_diag_available(void)
 {
@@ -685,6 +688,48 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
             *response++ = 0U;
           }
           num++;
+          break;
+
+        case CONFIG_DIAG_READ:
+          /* 断电记忆页的原始 24 字节。判读见 firmware/tools/CONFIG_STORE.md：
+           * 全 0xFF = 从没写进去；magic 对但 CRC 错 = 写了一半；
+           * 读得通 = 写进去了，问题在别处。 */
+          num += 1U << 16;
+          {
+            uint8_t raw[24];
+            uint32_t n = Config_Store_RawRead(raw, (uint32_t)sizeof(raw));
+            uint32_t index;
+
+            for (index = 0U; index < n; ++index)
+            {
+              response[index] = raw[index];
+            }
+            response += n;
+            num += n;
+          }
+          break;
+
+        case CONFIG_DIAG_WRITE:
+          /* 强制擦+写一次，把「擦除被拒」和「编程被拒」分开回报。
+           * 应答：[erase_status, program_status] 各一字节（0 = 成功），
+           * 后接写后回读的 24 字节。 */
+          num += 1U << 16;
+          {
+            uint32_t program_status = 0U;
+            int32_t erase_status = Config_Store_ForceWrite(&program_status);
+            uint8_t raw[24];
+            uint32_t n = Config_Store_RawRead(raw, (uint32_t)sizeof(raw));
+            uint32_t index;
+
+            response[0] = (uint8_t)erase_status;
+            response[1] = (uint8_t)program_status;
+            for (index = 0U; index < n; ++index)
+            {
+              response[2U + index] = raw[index];
+            }
+            response += 2U + n;
+            num += 2U + n;
+          }
           break;
 
         default:
