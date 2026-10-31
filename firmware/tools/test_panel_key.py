@@ -633,7 +633,28 @@ class MenuTest(_Base):
 
 
 class PersistenceTest(_Base):
-    """A change is written back only when the user asked for memory."""
+    """A change is written back whenever the user asked for memory, either way.
+
+    In particular turning memory OFF must be persisted too. Gating the write on
+    "remember_enabled is set" reads correctly and is wrong: after the toggle the
+    flag is clear, so the one change that disables memory is the one that never
+    reaches flash, and the board comes back with memory still on -- the user
+    cannot switch it off at all.
+    """
+
+    remember_enabled = 1
+
+    def test_turning_memory_off_is_persisted(self):
+        """Double press item 0 with memory already ON must still write.
+
+        This is the regression test for the un-turn-off-able switch: with the
+        gate on remember_enabled, the writes counter stays at 0 here and every
+        later boot restores memory as on.
+        """
+        hold = MENU_HOLD_MS + 100
+        r = self._run([hold, (100, 250), (100, 900)])
+        self.assertEqual(r["menu_cursor"], 0, r)
+        self.assertGreaterEqual(r["saves"], 1, r)
 
     def test_toggle_on_then_twice_saves_twice(self):
         """Turning memory on captures the live state; the next toggle persists.

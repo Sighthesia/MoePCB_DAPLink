@@ -380,14 +380,23 @@ static void ToggleItem(uint8_t item)
         return;
     }
 
-    /* Only save when the user asked for settings to be remembered. Writing
-     * flash for a menu the user has explicitly said should forget everything
-     * next boot would be surprising, and it would wear the page out for a value
-     * nobody asked to keep. */
-    if (settings.remember_enabled != 0U)
-    {
-        SaveSettings();
-    }
+    /* Save on every toggle, INCLUDING the one that turns memory off.
+     *
+     * The obvious reading of "only remember when the user asked to remember"
+     * -- gate the write on `remember_enabled` -- contains a trap that shipped
+     * once and is worth spelling out: turning the switch OFF leaves the flag
+     * clear at the end of this function, so the gate is false and the very act
+     * of disabling memory is the one change that never reaches flash. The board
+     * then comes back with memory still ON and the user cannot turn it off at
+     * all -- which reads as "even the switch is not remembered".
+     *
+     * The correct question is not "is memory on now" but "is the flag still
+     * disagreeing with what was loaded earlier": a change has to be persisted
+     * whenever the user asked for it, in either direction. Toggling anything
+     * else while memory is off is also worth writing -- it costs one erase, and
+     * not writing it would mean the stored bits silently keep the values from
+     * an older session, which is a different lie from "forgotten on boot". */
+    SaveSettings();
 }
 
 /* ---- the menu state ------------------------------------------------------- */
