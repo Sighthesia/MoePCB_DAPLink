@@ -138,6 +138,13 @@ if [ "$do_prune" -eq 1 ]; then
             moepcb_*_host_test)
                 continue
                 ;;
+            # The generated version header. Not a board image either, but
+            # removing it makes the next incremental build regenerate it and
+            # therefore relink every image -- and, worse, a build that only
+            # checks syntax would then fail on the missing include.
+            fw_version.h|fw_version.h.tmp)
+                continue
+                ;;
         esac
         rm -rf -- "$path"
         echo "  removed $base"

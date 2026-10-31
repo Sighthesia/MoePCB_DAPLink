@@ -37,14 +37,24 @@
 // rounds it was impossible to tell a fresh image from a stale one by behaviour
 // alone, and a bug was chased in code that was not even running.
 //
-// So the version carries the commit. firmware/Makefile passes it with
-// -DDAP_FW_VER=... (see there for how it is derived and how it degrades when
-// git is unavailable); the literal below is only the fallback for a build that
-// does not set it.
+// The value comes from build/fw_version.h, which firmware/Makefile generates
+// from the git commit. It is a generated header rather than a -D on purpose:
+// make does not track CPPFLAGS, so a -D would silently keep the previous
+// commit's string after a checkout -- the exact failure this is meant to catch.
+// The header is optional: a build that does not generate it (the syntax-only
+// `check` targets compile individual files) falls back to the literal below.
+#if defined(__has_include)
+#  if __has_include("fw_version.h")
+#    include "fw_version.h"
+#  endif
+#endif
+
+#ifdef CIRNO_FW_VERSION
+#define DAP_FW_VER                     CIRNO_FW_VERSION
+#else
 #ifdef  DAP_FW_V1
 #define DAP_FW_VER                      "1.3.0"
 #else
-#ifndef DAP_FW_VER
 #define DAP_FW_VER                      "2.1.2"
 #endif
 #endif

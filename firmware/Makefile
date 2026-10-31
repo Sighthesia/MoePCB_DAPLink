@@ -122,7 +122,42 @@ else
 FW_DIRTY := +dirty
 endif
 
-CPPFLAGS := -DCH32V20x_D8W -DDAP_FW_VER='"$(FW_COMMIT)$(FW_DIRTY)"' -I. -I$(DAP_DIR) -I$(CMSIS_DIR) -I$(DEBUG) -I$(SRC)/Peripheral/inc -I$(SRC)/Core -I$(EXAMPLE)
+# The firmware version string embeds the git commit so "which build is on the
+# board?" is answerable by the host (ID_DAP_Info(4), firmware/tools/fw_version.py)
+# instead of inferred from behaviour. That mistake has cost real time here: an
+# image from before the fix was flashed and reported as the fix not working.
+#
+# Generated into a header rather than passed as -D, because make does not track
+# CPPFLAGS changes: with a -D the string would silently stay at whatever the last
+# full build saw, which is exactly the failure mode this is meant to prevent. A
+# generated header is a real prerequisite, so changing the commit changes it and
+# the objects that include it are rebuilt.
+#
+# Written only when the content actually changes, so a normal incremental build
+# does not relink the world. Falls back to a fixed string when git is unavailable
+# (a tarball, a container without .git), keeping the build reproducible instead
+# of embedding a timestamp.
+FW_COMMIT := $(shell git -C $(CURDIR)/.. rev-parse --short=7 HEAD 2>/dev/null)
+ifeq ($(FW_COMMIT),)
+FW_COMMIT := unknown
+endif
+ifeq ($(shell git -C $(CURDIR)/.. diff --quiet 2>/dev/null && echo clean),clean)
+FW_DIRTY :=
+else
+FW_DIRTY := +dirty
+endif
+FW_VERSION_HDR := $(BUILD)/fw_version.h
+
+CPPFLAGS := -DCH32V20x_D8W -I$(BUILD) -I. -I$(DAP_DIR) -I$(CMSIS_DIR) -I$(DEBUG) -I$(SRC)/Peripheral/inc -I$(SRC)/Core -I$(EXAMPLE)
+$(FW_VERSION_HDR): FORCE | $(BUILD)
+	@mkdir -p $(BUILD)
+	@printf '#ifndef CIRNO_FW_VERSION_H\n#define CIRNO_FW_VERSION_H\n#define CIRNO_FW_VERSION "%s"\n#endif\n' '$(FW_COMMIT)$(FW_DIRTY)' > $@.tmp
+	@cmp -s $@.tmp $@ || mv $@.tmp $@
+	@rm -f $@.tmp
+
+.PHONY: FORCE
+FORCE:
+
 CFLAGS := -march=rv32imac -mabi=ilp32 -std=gnu99 -Os -g3 -ffreestanding -fno-common -ffunction-sections -fdata-sections -Wall -Wextra -Werror
 DAP_CFLAGS := $(filter-out -Werror,$(CFLAGS)) -Wno-unused-parameter -Wno-attributes
 LDFLAGS := -march=rv32imac -mabi=ilp32 -nostdlib -TLink.ld -Wl,--gc-sections,-Map=$(TARGET).map
@@ -694,7 +729,7 @@ LIGHTS_TOUCH_HEADERS := $(DAP_DIR)/led_animation.h \
 # image difference is deliberate and is what AGENTS.md documents.
 LIGHTS_TOUCH_PANEL_DEFS := -DPANEL_KEY_NO_RADIO
 
-$(LIGHTS_TOUCH_TARGET).elf: $(LIGHTS_TOUCH_SOURCES) $(STARTUP) $(LIGHTS_TOUCH_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
+$(LIGHTS_TOUCH_TARGET).elf: $(FW_VERSION_HDR) $(LIGHTS_TOUCH_SOURCES) $(STARTUP) $(LIGHTS_TOUCH_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) \
 		$(LIGHTS_TOUCH_BACKLIGHT_DEFS) $(TOUCH_TUNING_DEFS) \
 		$(LIGHTS_TOUCH_PANEL_DEFS) \
@@ -845,7 +880,7 @@ USB_DAP_NATIVE_RUNTIME_DUAL_SOURCES := $(DAP_DIR)/usb_midi.c \
 .PHONY: usb-dap-native-runtime-dual
 usb-dap-native-runtime-dual: $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).hex $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).bin
 
-$(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).elf: $(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
+$(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).elf: $(FW_VERSION_HDR) $(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
                                            $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) \
                                            $(USB_DAP_NATIVE_RUNTIME_DUAL_SOURCES) \
                                            $(BLE_ADAPTER_SOURCES) $(DAP_DIR)/moepcb_ble_irq.c \
@@ -900,7 +935,7 @@ $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET)
 $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
-$(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf: $(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(BLE_ADAPTER_SOURCES) $(DAP_DIR)/moepcb_ble_irq.c \
+$(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf: $(FW_VERSION_HDR) $(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(BLE_ADAPTER_SOURCES) $(DAP_DIR)/moepcb_ble_irq.c \
                                            $(DAP_DIR)/moepcb_fault_report.c \
                                            $(SRC)/Peripheral/src/ch32v20x_flash.c \
                                            $(SRC)/Peripheral/src/ch32v20x_rtc.c \
