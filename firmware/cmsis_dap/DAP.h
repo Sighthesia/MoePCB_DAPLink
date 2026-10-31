@@ -30,10 +30,23 @@
 
 
 // DAP Firmware Version
+//
+// CMSIS-DAP's ID_DAP_Info(4) returns this verbatim, so it is the one string a
+// host can read back to answer "which build is actually on the board?". That
+// question went unanswered once too often here: after a few build-flash-verify
+// rounds it was impossible to tell a fresh image from a stale one by behaviour
+// alone, and a bug was chased in code that was not even running.
+//
+// So the version carries the commit. firmware/Makefile passes it with
+// -DDAP_FW_VER=... (see there for how it is derived and how it degrades when
+// git is unavailable); the literal below is only the fallback for a build that
+// does not set it.
 #ifdef  DAP_FW_V1
 #define DAP_FW_VER                      "1.3.0"
 #else
+#ifndef DAP_FW_VER
 #define DAP_FW_VER                      "2.1.2"
+#endif
 #endif
 
 // DAP Command IDs

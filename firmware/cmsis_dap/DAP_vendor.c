@@ -183,6 +183,7 @@ file to the MDK-ARM project under the file group Configuration.
 #define BLE_DIAG_PEER_SCAN           0x16U   /* 读对端扫描遥测（见 moepcb_ble_peerscan.c） */
 #define CONFIG_DIAG_READ             0x17U   /* 读断电记忆页原始字节（见 config_store.h） */
 #define CONFIG_DIAG_WRITE            0x18U   /* 强制写一次并回报两个 flash 状态码 */
+#define CONFIG_DIAG_REGS             0x19U   /* 读 FLASH->STATR/CTLR（等待前/后） */
 
 static uint8_t touch_diag_available(void)
 {
@@ -729,6 +730,28 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
             }
             response += 2U + n;
             num += 2U + n;
+          }
+          break;
+
+        case CONFIG_DIAG_REGS:
+          /* FLASH->STATR / CTLR，等待前和等待后各一份，外加等待的返回值。
+           * 判读：STATR bit0 = BSY。若等待前后 BSY 都是 1，说明标志真的卡住；
+           * 若等待前 1、等待后 0 但返回 TIMEOUT，则是驱动自己的记账问题。 */
+          num += 1U << 16;
+          {
+            uint32_t before[2] = { 0U, 0U };
+            uint32_t after[3] = { 0U, 0U, 0U };
+            uint8_t index;
+
+            Config_Store_FlashRegs(before, after);
+            for (index = 0U; index < 2U; ++index)
+            {
+              response[index] = (uint8_t)(before[index] & 0xFFU);
+              response[2U + index] = (uint8_t)(after[index] & 0xFFU);
+            }
+            response[4] = (uint8_t)(after[2] & 0xFFU);
+            response += 5U;
+            num += 5U;
           }
           break;
 

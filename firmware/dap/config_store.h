@@ -159,4 +159,12 @@ uint32_t Config_Store_RawRead(uint8_t *out, uint32_t max);
  * FLASH_COMPLETE) plus the program step in *program_status. */
 int32_t Config_Store_ForceWrite(uint32_t *program_status);
 
+/* FLASH->STATR and FLASH->CTLR as they read right now, plus the same two values
+ * sampled after a single FLASH_WaitForLastOperation() call. For the diagnostic
+ * command: "the driver returns TIMEOUT" has two very different causes -- the
+ * busy flag is genuinely stuck, or the wait's own bookkeeping is wrong -- and
+ * the registers say which. */
+void Config_Store_FlashRegs(uint32_t *status_ctl_before,
+                            uint32_t *status_ctl_after);
+
 #endif

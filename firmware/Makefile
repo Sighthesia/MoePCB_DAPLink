@@ -104,7 +104,25 @@ BLE_ADAPTER_HEADERS := $(DAP_DIR)/moepcb_ble_config.h $(DAP_DIR)/moepcb_ble_wch.
                        $(DAP_DIR)/moepcb_ble_profile.h $(DAP_DIR)/moepcb_ble_transport.h \
                        $(DAP_DIR)/moepcb_ble_peer.h $(DAP_DIR)/moepcb_ble_central.h \
                        $(DAP_DIR)/moepcb_link_protocol.h $(DAP_DIR)/moepcb_wireless_link.h
-CPPFLAGS := -DCH32V20x_D8W -I. -I$(DAP_DIR) -I$(CMSIS_DIR) -I$(DEBUG) -I$(SRC)/Peripheral/inc -I$(SRC)/Core -I$(EXAMPLE)
+# The firmware reports its own build through CMSIS-DAP ID_DAP_Info(4), so "which
+# image is on the board?" is a question the host can ask instead of infer from
+# behaviour. That mistake has cost real time here: a bug was chased in code that
+# had never been flashed, and the only symptom was that the fix "did not work".
+#
+# Falls back to a fixed string when git is unavailable (a tarball, a build in a
+# container without .git), which keeps the build reproducible rather than
+# failing or embedding a timestamp that would make every build differ.
+FW_COMMIT := $(shell git -C $(CURDIR)/.. rev-parse --short=7 HEAD 2>/dev/null)
+ifeq ($(FW_COMMIT),)
+FW_COMMIT := unknown
+endif
+ifeq ($(shell git -C $(CURDIR)/.. diff --quiet 2>/dev/null && echo clean),clean)
+FW_DIRTY :=
+else
+FW_DIRTY := +dirty
+endif
+
+CPPFLAGS := -DCH32V20x_D8W -DDAP_FW_VER='"$(FW_COMMIT)$(FW_DIRTY)"' -I. -I$(DAP_DIR) -I$(CMSIS_DIR) -I$(DEBUG) -I$(SRC)/Peripheral/inc -I$(SRC)/Core -I$(EXAMPLE)
 CFLAGS := -march=rv32imac -mabi=ilp32 -std=gnu99 -Os -g3 -ffreestanding -fno-common -ffunction-sections -fdata-sections -Wall -Wextra -Werror
 DAP_CFLAGS := $(filter-out -Werror,$(CFLAGS)) -Wno-unused-parameter -Wno-attributes
 LDFLAGS := -march=rv32imac -mabi=ilp32 -nostdlib -TLink.ld -Wl,--gc-sections,-Map=$(TARGET).map

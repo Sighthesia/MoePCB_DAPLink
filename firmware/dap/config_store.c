@@ -118,6 +118,46 @@ static void Config_Clear(cirno_config_t *out)
 
 /* ---- flash --------------------------------------------------------------- */
 
+/* Interrupts off for the whole erase+program sequence. See Config_Store_Save()
+ * for why this is required rather than defensive: with interrupts live, every
+ * save on the BLE images returned FLASH_TIMEOUT and wrote nothing, because the
+ * radio's interrupt vectors and library code run from the flash being erased.
+ *
+ * Snapshot/restore goes through PFIC's IENR/IRER (write-1-to-act, read back as
+ * zero), not mstatus.MIE: this project was already bitten by writing mstatus
+ * from the WS2812 send path (AGENTS.md), so the interrupt controller's own
+ * registers are the safer instrument. */
+static void Config_IrqMask(uint32_t *saved)
+{
+    uint32_t index;
+
+    for (index = 0U; index < 8U; ++index)
+    {
+        saved[index] = NVIC->ISR[index];
+    }
+    for (index = 0U; index < 8U; ++index)
+    {
+        NVIC->IRER[index] = 0xFFFFFFFFU;
+    }
+    /* The pipeline must not still be executing fetched instructions from the
+     * region about to be erased. */
+    __asm volatile ("fence.i" ::);
+}
+
+static void Config_IrqRestore(const uint32_t *saved)
+{
+    uint32_t index;
+
+    for (index = 0U; index < 8U; ++index)
+    {
+        if (saved[index] != 0U)
+        {
+            NVIC->IENR[index] = saved[index];
+        }
+    }
+    __asm volatile ("fence.i" ::);
+}
+
 static uint8_t Config_ReadIsBlank(void)
 {
     const volatile uint32_t *page =
@@ -145,9 +185,31 @@ void Config_Store_Defaults(cirno_config_t *out)
      * (CIRNO_BOOT_PATTERN / CIRNO_BOOT_BRIGHTNESS) are passed in by the caller
      * instead of duplicated here, because led_animation.c owns them and this
      * module must not grow a second copy that can drift. */
+    uint8_t *bytes;
+    uint32_t index;
+
     if (out == 0)
     {
         return;
+    }
+
+    /* Byte-zero the whole struct FIRST, and this is not tidiness.
+     *
+     * cirno_config_t has a 2-byte hole before `reserved` (six uint8 fields end
+     * at offset 18, and the uint32 that follows needs 4-byte alignment). Field
+     * assignments leave that hole holding whatever the caller's stack did, and
+     * the CRC is computed over sizeof(cirno_config_t) -- so the hole is part of
+     * the checksum. Two records with identical settings then produce different
+     * CRCs, which defeats Config_Store_Save()'s "already identical, skip the
+     * erase" test: every save re-erases the page, and a record written by one
+     * build can fail to verify under another.
+     *
+     * Measured on the bench: the padding came back as 0x7F64 and the CRC
+     * differed on every write, which is how this was found. */
+    bytes = (uint8_t *)out;
+    for (index = 0U; index < (uint32_t)sizeof(*out); ++index)
+    {
+        bytes[index] = 0U;
     }
 
     out->magic            = CIRNO_CONFIG_MAGIC;
@@ -212,6 +274,8 @@ uint8_t Config_Store_Save(const cirno_config_t *config)
     const uint32_t *src;
     uint32_t words;
     uint32_t index;
+    uint32_t saved_ien[8];
+    uint8_t reenable;
 
     if (config == 0)
     {
@@ -253,6 +317,36 @@ uint8_t Config_Store_Save(const cirno_config_t *config)
         }
     }
 
+    /* INTERRUPTS OFF for the whole erase+program sequence, and this is not
+     * defensive coding -- it is the difference between working and not.
+     *
+     * Measured on the bench: with interrupts enabled every single save returned
+     * FLASH_TIMEOUT from both FLASH_ErasePage() and FLASH_ProgramWord(), and the
+     * page kept its previous contents. The BLE image runs the baseband and link
+     * layer interrupts continuously, and their vectors AND the library code they
+     * call all live in the same flash being erased. An interrupt arriving mid
+     * erase executes from a bus that is stalled for the operation, so the flash
+     * controller never gets to clear its busy flag and the driver's polling loop
+     * spins to its timeout.
+     *
+     * The vendor's own IAP example disables interrupts around its flash work for
+     * exactly this reason (NVIC_DisableIRQ in the IAP main.c); this module did
+     * not, and that was the whole fault.
+     *
+     * The cost is the stall itself: a 4 KiB page erase blocks the bus for a few
+     * milliseconds, during which USB endpoints are not serviced and the radio
+     * misses its slots. That is why saving only ever happens from a panel-key
+     * gesture (a human is pressing a button, no transfer is in flight) and never
+     * from a hot path.
+     *
+     * Saved and restored through PFIC's IENR/IRER rather than mstatus.MIE: the
+     * vendor core header exposes __get_MSTATUS/__set_MSTATUS, but this project
+     * has already been bitten once by writing mstatus from the WS2812 send path
+     * (see AGENTS.md), so the interrupt controller's own enable registers are
+     * the safer instrument here. IENR/IRER are write-1-to-act and read back as
+     * zero, hence the explicit snapshot into saved_ien[]. */
+    Config_IrqMask(saved_ien);
+
     FLASH_Unlock();
     /* A stale flag from an earlier failed operation would make the next status
      * read meaningless -- the vendor example clears these for the same reason. */
@@ -262,7 +356,8 @@ uint8_t Config_Store_Save(const cirno_config_t *config)
     if (status != FLASH_COMPLETE)
     {
         FLASH_Lock();
-        return 0U;
+        reenable = 1U;
+        goto restore_irqs;
     }
 
     /* Word at a time: the record is 24 bytes and asserted to divide evenly. */
@@ -275,11 +370,22 @@ uint8_t Config_Store_Save(const cirno_config_t *config)
         if (status != FLASH_COMPLETE)
         {
             FLASH_Lock();
-            return 0U;
+            reenable = 1U;
+            goto restore_irqs;
         }
     }
 
     FLASH_Lock();
+    reenable = 1U;
+
+restore_irqs:
+    Config_IrqRestore(saved_ien);
+    (void)reenable;
+
+    if (status != FLASH_COMPLETE)
+    {
+        return 0U;
+    }
 
     /* Read back rather than trusting the status codes: a verification failure
      * here is exactly the case where the user's setting would otherwise appear
@@ -335,6 +441,7 @@ int32_t Config_Store_ForceWrite(uint32_t *program_status)
     const uint32_t *src;
     uint32_t words;
     uint32_t index;
+    uint32_t saved_ien[8];
 
     if (program_status != 0)
     {
@@ -349,29 +456,32 @@ int32_t Config_Store_ForceWrite(uint32_t *program_status)
     record.size    = (uint16_t)sizeof(cirno_config_t);
     record.crc     = Config_RecordCrc(&record);
 
+    /* Same interrupt rule as Config_Store_Save() -- without it the diagnostic
+     * reports FLASH_TIMEOUT for a reason that has nothing to do with the fault
+     * being investigated. */
+    Config_IrqMask(saved_ien);
+
     FLASH_Unlock();
     FLASH_ClearFlag(FLASH_FLAG_EOP | FLASH_FLAG_WRPRTERR);
 
     erase_status = FLASH_ErasePage(CIRNO_CONFIG_FLASH_ADDR);
-    if (erase_status != FLASH_COMPLETE)
+    if (erase_status == FLASH_COMPLETE)
     {
-        FLASH_Lock();
-        return (int32_t)erase_status;
-    }
-
-    src   = (const uint32_t *)&record;
-    words = (uint32_t)(sizeof(record) / 4U);
-    for (index = 0U; index < words; ++index)
-    {
-        program = FLASH_ProgramWord(CIRNO_CONFIG_FLASH_ADDR + (index * 4U),
-                                    src[index]);
-        if (program != FLASH_COMPLETE)
+        src   = (const uint32_t *)&record;
+        words = (uint32_t)(sizeof(record) / 4U);
+        for (index = 0U; index < words; ++index)
         {
-            break;
+            program = FLASH_ProgramWord(CIRNO_CONFIG_FLASH_ADDR + (index * 4U),
+                                        src[index]);
+            if (program != FLASH_COMPLETE)
+            {
+                break;
+            }
         }
     }
 
     FLASH_Lock();
+    Config_IrqRestore(saved_ien);
 
     if (program_status != 0)
     {
@@ -379,6 +489,26 @@ int32_t Config_Store_ForceWrite(uint32_t *program_status)
     }
 
     return (int32_t)erase_status;
+}
+
+void Config_Store_FlashRegs(uint32_t *before, uint32_t *after)
+{
+    FLASH_Status wait_result;
+
+    if (before != 0)
+    {
+        before[0] = FLASH->STATR;
+        before[1] = FLASH->CTLR;
+    }
+
+    wait_result = FLASH_WaitForLastOperation(0x0000FFFFU);
+
+    if (after != 0)
+    {
+        after[0] = FLASH->STATR;
+        after[1] = FLASH->CTLR;
+        after[2] = (uint32_t)wait_result;
+    }
 }
 
 #endif /* CIRNO_CONFIG_STORE */

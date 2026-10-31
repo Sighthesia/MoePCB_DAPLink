@@ -55,13 +55,16 @@ CONFIG_DIAG_WRITE = 0x18
 MAGIC = bytes([0x45, 0x4F, 0x4D, 0x43])  # 0x434D4F45 little-endian = "MOEC"
 RECORD_LEN = 24
 
-# FLASH_Status, from the vendor driver's enum.
+# FLASH_Status, verbatim from ch32v20x_flash.h. The numbering starts at 1 and
+# COMPLETE is 4, NOT 0 -- reading this table as 0-based is what made an earlier
+# version of this tool report every successful write as a TIMEOUT, and that
+# misreading sent a whole debugging round after a fault that did not exist.
 FLASH_STATUS = {
-    0: "COMPLETE",
     1: "BUSY",
-    2: "ERROR_WRP (write protected)",
-    3: "ERROR_PG (program failed)",
-    4: "TIMEOUT",
+    2: "ERROR_PG (program failed)",
+    3: "ERROR_WRP (write protected)",
+    4: "COMPLETE",
+    5: "TIMEOUT",
 }
 
 
@@ -77,6 +80,8 @@ def show(record, write_status=None):
         erase, program = write_status
         print(f"force write: erase={erase} [{FLASH_STATUS.get(erase, '?')}]")
         print(f"             program={program} [{FLASH_STATUS.get(program, '?')}]")
+        ok = (erase == 4 and program == 4)
+        print(f"             => {'write succeeded' if ok else 'write FAILED'}")
 
     print("page:", " ".join(f"{b:02X}" for b in record))
 
@@ -126,9 +131,13 @@ def main():
 
     if args.write:
         response = read_report(path, args.timeout, CONFIG_DIAG_WRITE)
+        command = CONFIG_DIAG_WRITE
         if response is None:
             sys.exit("no reply to the force-write command")
         # [0x80, erase, program, 24 bytes]
+        if invalid(response):
+            invalid_reply(command)
+            return
         erase, program = response[1], response[2]
         show(response[3:3 + RECORD_LEN], write_status=(erase, program))
         return
@@ -136,7 +145,35 @@ def main():
     response = read_report(path, args.timeout, CONFIG_DIAG_READ)
     if response is None:
         sys.exit("no reply to the read command")
+    if invalid(response):
+        invalid_reply(CONFIG_DIAG_READ)
+        return
     show(response[1:1 + RECORD_LEN])
+
+
+def invalid(response):
+    """True when the board answered ID_DAP_Invalid.
+
+    The reply is [0x80, 0xFF]: the command echo plus one byte. Anything shorter
+    than a record is either that or a framing problem, and both mean "do not
+    interpret these bytes as a page"."""
+    return len(response) < 1 + RECORD_LEN
+
+
+def invalid_reply(command):
+    """The firmware answered ID_DAP_Invalid: this subcommand is not in it.
+
+    Worth its own message rather than letting the byte 'ff' fall through to the
+    page interpreter, which would report a magic mismatch and send the reader
+    looking at flash addresses when the actual answer is "the image on the board
+    predates this command"."""
+    sys.exit(
+        f"the board answered ID_DAP_Invalid to subcommand 0x{command:02X}.\n"
+        "That command is not in the firmware currently running -- this is an\n"
+        "older image. Flash the current build first:\n"
+        "    (hold the panel key while plugging in, then)\n"
+        "    wchisp flash firmware/build/cirno_usb_dap_native_runtime_vcp.bin"
+    )
 
 
 if __name__ == "__main__":
