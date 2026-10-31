@@ -51,11 +51,35 @@ CONFIG_STORE_C = os.path.join(DAP, "config_store.c")
 # ch32v20x_flash.h for the driver. Two stubs, mirroring that split -- a single
 # combined stub would hide a missing include, which is exactly the mistake this
 # test caught when the real headers were first used.
+# config_store.c masks interrupts around the erase/program sequence through
+# PFIC's IENR/IRER (the radio's vectors and library code live in the flash being
+# erased, so an interrupt arriving mid-erase wedges the controller). The stub
+# needs those two registers for the module to compile; the host never runs the
+# sequence, so plain memory is enough.
 STUB_HEADER = textwrap.dedent(
     """\
     #ifndef STUB_CH32V20X_H
     #define STUB_CH32V20X_H
     #include <stdint.h>
+
+    typedef struct {
+        volatile uint32_t ISR[8];
+        volatile uint32_t IENR[8];
+        volatile uint32_t IRER[8];
+    } PFIC_Type;
+
+    extern PFIC_Type stub_pfic;
+    #define NVIC (&stub_pfic)
+
+    /* The flash interface registers, for Config_Store_FlashRegs(). Only STATR
+     * and CTLR are ever read, and the host never performs a real flash cycle. */
+    typedef struct {
+        volatile uint32_t STATR;
+        volatile uint32_t CTLR;
+    } FLASH_Type;
+
+    extern FLASH_Type stub_flash;
+    #define FLASH (&stub_flash)
     #endif
     """
 )
@@ -80,6 +104,7 @@ STUB_FLASH_HEADER = textwrap.dedent(
      * width, which is why the real driver takes uint32_t. */
     FLASH_Status FLASH_ErasePage(uintptr_t address);
     FLASH_Status FLASH_ProgramWord(uintptr_t address, uint32_t data);
+    FLASH_Status FLASH_WaitForLastOperation(uint32_t Timeout);
 
     /* Host-only: the address macro points at the harness's RAM page. */
     const uint32_t *cfg_page_address(void);
@@ -106,6 +131,9 @@ HARNESS = textwrap.dedent(
     /* One page, matching CIRNO_CONFIG_FLASH_PAGE. */
     static uint32_t g_flash[1024];
 
+    PFIC_Type stub_pfic;
+    FLASH_Type stub_flash;
+
     /* Set by the tests to simulate a flash that fails partway through. */
     static int g_fail_after = -1;
     static int g_program_count;
@@ -121,6 +149,12 @@ HARNESS = textwrap.dedent(
         (void)address;
         memset(g_flash, 0xFF, sizeof(g_flash));
         g_program_count = 0;
+        return FLASH_COMPLETE;
+    }
+
+    FLASH_Status FLASH_WaitForLastOperation(uint32_t Timeout)
+    {
+        (void)Timeout;
         return FLASH_COMPLETE;
     }
 

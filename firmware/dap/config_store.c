@@ -46,6 +46,16 @@
 #include "ch32v20x.h"
 #include "ch32v20x_flash.h"
 
+/* The pipeline fence that must follow an interrupt-mask change: the core must
+ * not still be executing instructions fetched from the region about to be
+ * erased. Guarded because the host unit test compiles this file with a desktop
+ * assembler, which does not know the RISC-V mnemonic. */
+#if defined(__riscv)
+#define CONFIG_FENCE_I() __asm volatile ("fence.i" ::)
+#else
+#define CONFIG_FENCE_I() ((void)0)
+#endif
+
 /* Identifies this record, so a page that merely happens to be non-blank (a
  * firmware's own constants, a partially erased page reporting random bytes) is
  * never adopted. Bump the low byte only if the layout changes.
@@ -139,9 +149,7 @@ static void Config_IrqMask(uint32_t *saved)
     {
         NVIC->IRER[index] = 0xFFFFFFFFU;
     }
-    /* The pipeline must not still be executing fetched instructions from the
-     * region about to be erased. */
-    __asm volatile ("fence.i" ::);
+    CONFIG_FENCE_I();
 }
 
 static void Config_IrqRestore(const uint32_t *saved)
@@ -155,7 +163,7 @@ static void Config_IrqRestore(const uint32_t *saved)
             NVIC->IENR[index] = saved[index];
         }
     }
-    __asm volatile ("fence.i" ::);
+    CONFIG_FENCE_I();
 }
 
 static uint8_t Config_ReadIsBlank(void)
