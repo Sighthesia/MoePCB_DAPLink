@@ -2072,11 +2072,17 @@ static void RenderAcknowledge(void)
 
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
-        /* "Already on" is decided from the rendered value, not from flash[]:
-         * flash[] is a sparkle amount that many patterns leave at zero while
-         * still drawing a lit base (icy rests at V3 on all six). cmd_val[] is
-         * what the strip is actually showing this frame. */
-        if ((cmd_val[i] == 0U) && (flash[i] == 0U))
+        /* "Already on" is decided from cmd_val[] alone -- what the strip is
+         * actually showing.
+         *
+         * Testing flash[] as well was a bug with a visible symptom: the menu
+         * darkens LEDs 4 and 5 by writing cmd_val = 0, but it does not touch
+         * flash[], so a flare that was in flight when the menu opened left
+         * flash[4] nonzero. The AND then failed, the pulse lit them, and the
+         * menu briefly showed six items instead of four. cmd_val is the
+         * rendered value; flash is one pattern style's internal amount and the
+         * menu overrides it. */
+        if (cmd_val[i] == 0U)
         {
             /* Dark on purpose -- the menu's spare LEDs, a star pattern's
              * unstruck points. Leave it dark: touching cmd_* here would be the
@@ -2213,8 +2219,9 @@ static void ApplyCharge(void)
         uint8_t floor_value;
 
         /* Dark stays dark: the menu's spare LEDs and a star pattern's unstruck
-         * points must not be lit by holding the key. */
-        if ((cmd_val[i] == 0U) && (flash[i] == 0U))
+         * points must not be lit by holding the key. Same rule, and the same
+         * reason it is cmd_val alone -- see RenderAcknowledge(). */
+        if (cmd_val[i] == 0U)
         {
             continue;
         }
@@ -2239,14 +2246,31 @@ static void RenderMenu(void)
     uint8_t cursor = (menu_cursor < CIRNO_MENU_ITEMS) ? menu_cursor
                                                       : (CIRNO_MENU_ITEMS - 1U);
 
+    /* No snap_pending anywhere in here, on purpose.
+     *
+     * Snapping made opening and closing the menu a cut: the strip jumped from
+     * the pattern's dim resting values straight to the menu's, which reads as the
+     * board resetting rather than as a mode change. Leaving snap_pending clear
+     * hands the frame to the chase that LedUpdate() already runs for every
+     * other transition, so brightness eases toward the menu's values and the
+     * strip tells the user "something changed" before it tells them what.
+     *
+     * Saturation eases on the same chase (delta/10 per frame). Hue does not --
+     * the reference cuts hue everywhere and this file follows it -- so the
+     * colour arrives one frame after the mode switch while the brightness walks
+     * in. That asymmetry is the existing behaviour for pattern changes and is
+     * left alone: inventing a hue ease for the menu alone would make the menu
+     * the one thing on this board that transitions differently. */
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
         if (i >= CIRNO_MENU_ITEMS)
         {
+            /* LEDs past the last item stay dark. Writing 0 and letting the chase
+             * take them down means closing a pattern into the menu fades those
+             * two out instead of blinking them off. */
             cmd_hue[i] = 0U;
             cmd_sat[i] = 0U;
             cmd_val[i] = 0U;
-            snap_pending[i] = 1U;
             continue;
         }
 
@@ -2259,7 +2283,6 @@ static void RenderMenu(void)
         cmd_sat[i] = CIRNO_MENU_SAT;
         cmd_val[i] = (i == cursor) ? CIRNO_MENU_CURSOR_VALUE
                                    : CIRNO_MENU_IDLE_VALUE;
-        snap_pending[i] = 1U;
     }
 }
 

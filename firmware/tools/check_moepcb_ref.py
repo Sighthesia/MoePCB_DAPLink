@@ -150,9 +150,22 @@ PORT_CHECKS = [
     # Anchored inside RenderAcknowledge(), not just anywhere: ApplyCharge() uses
     # the same "dark stays dark" test, so an unanchored pattern would still pass
     # with the ack rule deleted.
-    ("ack 只脉冲已亮的灯", LED,
-     r"static void RenderAcknowledge\(void\)\s*\n\{[\s\S]{0,2600}?"
-     r"if \(\(cmd_val\[i\] == 0U\) && \(flash\[i\] == 0U\)\)", True,
+    #
+    # The test is cmd_val alone. Including flash again would reintroduce the bug
+    # this check was written for: the menu darkens its spare LEDs by writing
+    # cmd_val = 0 but leaves flash[] holding a flare that was in flight, so an
+    # AND with flash lit them and the menu briefly showed six items.
+    ("ack 只脉冲已亮的灯（只看 cmd_val）", LED,
+     r"static void RenderAcknowledge\(void\)\s*\n\{[\s\S]{0,3000}?"
+     r"if \(cmd_val\[i\] == 0U\)", True,
+     "BENCH_LOG 2026-11-01 灯效反馈"),
+    ("ack 跳过条件不再带 flash", LED,
+     r"cmd_val\[i\] == 0U\) && \(flash\[i\] == 0U\)", False,
+     "BENCH_LOG 2026-11-01 灯效反馈"),
+    # The menu must not snap: opening it should ease in like every other
+    # transition on this board, not cut.
+    ("菜单渲染不再 snap", LED,
+     r"static void RenderMenu\(void\)\s*\n\{[\s\S]{0,3000}?snap_pending\[i\] = 1U;", False,
      "BENCH_LOG 2026-11-01 灯效反馈"),
     # The pulse has to fade on the twinkle's schedule, which means its own
     # decayer -- only ripple calls DecayFlash(), so an injected pulse would sit
