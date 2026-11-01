@@ -207,6 +207,80 @@ HARNESS = textwrap.dedent(
             }
         }
 
+        /* ---- 1b. the record's padding must not carry stack garbage -------- */
+        /* cirno_config_t has a hole before `reserved` (six uint8 fields end at
+         * offset 18, the uint32 after them needs 4-byte alignment) and the CRC
+         * covers sizeof(cirno_config_t). Config_Store_Defaults() therefore has
+         * to byte-zero the whole struct, not just assign fields.
+         *
+         * This is the bug that shipped: the hole held whatever the caller's
+         * stack had (measured on the board as 0x7F64), so two records with
+         * identical settings produced different CRCs. That defeated the
+         * "already identical, skip the erase" test -- every save re-erased the
+         * page -- and made a record written by one build fail to verify under
+         * another.
+         *
+         * The check: fill the struct with a marker pattern, then Defaults() it,
+         * and require every byte to be zero except the ones the function is
+         * documented to set. Any hole left holding 0xCD fails here. */
+        {
+            uint8_t *raw = (uint8_t *)&cfg;
+            uint8_t expected[sizeof(cirno_config_t)];
+            size_t i;
+            int dirty = 0;
+
+            memset(&cfg, 0xCD, sizeof(cfg));
+            Config_Store_Defaults(&cfg);
+
+            memset(expected, 0, sizeof(expected));
+            /* magic, version, size, then ble_advertising = 1 (offset 12..17
+             * hold remember/pattern/brightness/ble/usb/locked). */
+            expected[0] = 0x45; expected[1] = 0x4F;
+            expected[2] = 0x4D; expected[3] = 0x43;
+            expected[4] = 0x01;
+            expected[6] = (uint8_t)sizeof(cirno_config_t);
+            expected[15] = 1;   /* ble_advertising */
+
+            for (i = 0; i < sizeof(expected); ++i) {
+                if (raw[i] != expected[i]) {
+                    dirty = 1;
+                }
+            }
+            if (dirty) {
+                size_t j;
+                printf("FAIL: Defaults() left bytes the caller did not ask for "
+                       "(padding?): ");
+                for (j = 0; j < sizeof(expected); ++j) {
+                    if (raw[j] != expected[j]) {
+                        printf("[%zu]=0x%02X ", j, raw[j]);
+                    }
+                }
+                putchar(10);
+                ++failures;
+            }
+        }
+
+        /* ---- 1c. identical settings must produce an identical CRC --------- */
+        /* The consequence of the padding bug, tested directly: two Defaults()
+         * calls from differently-dirtied memory have to serialise the same. */
+        {
+            cirno_config_t a;
+            cirno_config_t b;
+            uint8_t page_a[sizeof(cirno_config_t)];
+            size_t i;
+
+            memset(&a, 0x11, sizeof(a));
+            memset(&b, 0xEE, sizeof(b));
+            Config_Store_Defaults(&a);
+            Config_Store_Defaults(&b);
+            if (memcmp(&a, &b, sizeof(a)) != 0) {
+                printf("FAIL: two Defaults() calls differ byte for byte");
+                putchar(10);
+                ++failures;
+            }
+            (void)page_a; (void)i;
+        }
+
         /* ---- 2. round trip ------------------------------------------------ */
         Config_Store_Defaults(&cfg);
         cfg.remember_enabled = 1;
