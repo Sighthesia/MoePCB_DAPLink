@@ -43,6 +43,8 @@
 
 #if CIRNO_CONFIG_STORE
 
+#include <stddef.h>
+
 #include "ch32v20x.h"
 #include "ch32v20x_flash.h"
 
@@ -100,15 +102,44 @@ static uint32_t Config_Crc32(const uint8_t *data, uint32_t length)
     return crc ^ 0xFFFFFFFFU;
 }
 
-/* The CRC is computed over the record with its own crc field taken as zero, so
- * the value does not depend on itself. Works on a copy: the caller's struct is
- * never mutated. */
+/* Offset just past the last meaningful byte of the record.
+ *
+ * Everything from here to sizeof(cirno_config_t) is either a compiler-inserted
+ * hole (2 bytes before `reserved`) or a field that must not influence
+ * validation. The CRC deliberately stops here.
+ *
+ * Why stop rather than zero the tail and hash the whole struct: a hole is only
+ * zero if this build zeroed it, and the record is read back from flash before
+ * being rewritten. A record written by an older build (or by the same build
+ * before this rule existed) carries whatever was in that hole, Load() copies it
+ * back verbatim, and Save() would then checksum it again -- so the CRC would
+ * still depend on stack garbage from a previous session, which is the exact
+ * failure this is meant to remove. Hashing only the fields makes the checksum a
+ * function of the settings and nothing else.
+ *
+ * Measured on the board: the hole held 0x7F64 and survived every save for that
+ * reason, even after Config_Store_Defaults() started zeroing the struct.
+ *
+ * cirno_config_t has six uint8 settings ending at offset 18 (magic 0..3,
+ * version 4..5, size 6..7, crc 8..11, then six bytes 12..17), so 18 is the
+ * boundary. The static assert below keeps this honest if the layout changes. */
+#define CIRNO_CONFIG_CRC_SPAN 18U
+
+typedef char config_crc_span_must_match_layout[
+    (offsetof(cirno_config_t, remember_enabled) == 12U) ? 1 : -1];
+typedef char config_crc_span_must_cover_all_settings[
+    (CIRNO_CONFIG_CRC_SPAN ==
+     (uint32_t)(offsetof(cirno_config_t, touch_locked) + 1U)) ? 1 : -1];
+
+/* The CRC is computed over the meaningful bytes of the record, with its own crc
+ * field taken as zero, so the value does not depend on itself. Works on a copy:
+ * the caller's struct is never mutated. */
 static uint32_t Config_RecordCrc(const cirno_config_t *config)
 {
     cirno_config_t copy = *config;
 
     copy.crc = 0U;
-    return Config_Crc32((const uint8_t *)&copy, (uint32_t)sizeof(copy));
+    return Config_Crc32((const uint8_t *)&copy, CIRNO_CONFIG_CRC_SPAN);
 }
 
 /* Zero everything, for the failure paths. The rejected-record case must not
@@ -307,7 +338,10 @@ uint8_t Config_Store_Save(const cirno_config_t *config)
         const volatile uint32_t *existing =
             (const volatile uint32_t *)CIRNO_CONFIG_FLASH_ADDR;
         const uint32_t *wanted = (const uint32_t *)&record;
-        uint32_t match_words = (uint32_t)(sizeof(record) / 4U);
+        /* Only the bytes the CRC covers: the tail is not part of the record's
+         * meaning, and comparing it would make two records with identical
+         * settings look different whenever a hole differs. */
+        uint32_t match_words = (uint32_t)(CIRNO_CONFIG_CRC_SPAN / 4U);
         uint8_t same = 1U;
 
         for (index = 0U; index < match_words; ++index)

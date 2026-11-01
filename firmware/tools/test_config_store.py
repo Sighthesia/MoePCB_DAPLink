@@ -304,15 +304,65 @@ HARNESS = textwrap.dedent(
             ++failures;
         }
 
+        /* ---- 2b. the struct's tail must NOT affect the CRC ---------------- */
+        /* The CRC covers only the meaningful fields (offsets 0..17); everything
+         * from 18 to sizeof() is a hole plus `reserved`. This has to be true
+         * even for a record that came off flash with a dirty hole, because
+         * Load() copies the page verbatim into the struct -- so a CRC over
+         * sizeof() would inherit a previous session's stack garbage and never
+         * match.
+         *
+         * Constructing it directly: two records with identical settings but
+         * different tail bytes must both be accepted after being written and
+         * read back. If the CRC covered the tail, the second would be rejected.
+         */
+        {
+            cirno_config_t a;
+            cirno_config_t b;
+            uint8_t *tail;
+
+            Config_Store_Defaults(&a);
+            a.remember_enabled = 1;
+            a.pattern = 2;
+            if (Config_Store_Save(&a) != 1) {
+                printf("FAIL: baseline save failed");
+                putchar(10);
+                ++failures;
+            } else if (Config_Store_Load(&b) != 1) {
+                printf("FAIL: baseline record did not load");
+                putchar(10);
+                ++failures;
+            } else {
+                /* Dirty the tail in the stored page, leaving the settings
+                 * alone. The record must still validate. */
+                tail = (uint8_t *)g_flash;
+                tail[18] ^= 0xFF;
+                tail[19] ^= 0xFF;
+                if (Config_Store_Load(&b) != 1) {
+                    printf("FAIL: dirty struct tail rejected the record "
+                           "(CRC must not cover padding)");
+                    putchar(10);
+                    ++failures;
+                } else if (b.pattern != 2 || b.remember_enabled != 1) {
+                    printf("FAIL: settings changed by a dirty tail");
+                    putchar(10);
+                    ++failures;
+                }
+            }
+        }
+
         /* ---- 3. torn write: intact header, wrong CRC ---------------------- */
         /* Flip one payload bit in the stored copy without touching the header,
          * which is what a reset midway through the program loop leaves.
          *
-         * The word index has to be inside the 24-byte record: word 0 is magic,
-         * 1 is version/size, 2 is the CRC, and 3..5 are the payload. Flipping a
-         * word past the record would test nothing at all -- it would corrupt the
-         * page beyond the data the CRC covers, and the record would still load. */
-        g_flash[4] ^= 0x00010000U;
+         * The word index has to be inside the CRC's span: word 0 is magic,
+         * word 1 is version/size, word 2 is the CRC, and word 3 holds the first
+         * four setting bytes (offset 12..15). The CRC deliberately stops at
+         * offset 18, so flipping word 4 (offset 16..19) would land on two
+         * setting bytes plus the struct's padding and is NOT a reliable
+         * corruption -- see the padding case above for why the tail is
+         * excluded. Flip word 3, which is entirely settings. */
+        g_flash[3] ^= 0x00000100U;
         memset(&back, 0x55, sizeof(back));
         if (Config_Store_Load(&back) != 0) {
             printf("FAIL: corrupted record was accepted\\n");
