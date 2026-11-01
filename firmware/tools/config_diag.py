@@ -51,6 +51,17 @@ from ble_diag_read import find_hidraw, read_report  # noqa: E402
 
 CONFIG_DIAG_READ = 0x17
 CONFIG_DIAG_WRITE = 0x18
+CONFIG_DIAG_STATE = 0x1A
+
+# Mirrors PANEL_KEY_ACTION_* in panel_key.h.
+ACTION_NAMES = {
+    0: "NONE",
+    1: "LOCK (short press, menu closed)",
+    2: "MENU_MOVE (short press, menu open)",
+    3: "MENU_TOGGLE (double press, menu open)",
+    4: "MENU_OPEN (hold)",
+    5: "MENU_CLOSE (hold while open)",
+}
 
 MAGIC = bytes([0x45, 0x4F, 0x4D, 0x43])  # 0x434D4F45 little-endian = "MOEC"
 RECORD_LEN = 24
@@ -68,9 +79,17 @@ FLASH_STATUS = {
 }
 
 
+# The CRC covers only the meaningful bytes of the record -- magic, version,
+# size, the CRC field itself, and the six settings -- and stops before the
+# compiler-inserted hole that precedes `reserved`. See CIRNO_CONFIG_CRC_SPAN in
+# config_store.c: hashing the tail made the checksum depend on stack garbage
+# from whichever session wrote the record.
+CRC_SPAN = 18
+
+
 def crc32_with_zeroed_crc(record):
-    """The module's CRC: CRC-32 over the record with the crc field zeroed."""
-    buf = bytearray(record)
+    """The module's CRC: CRC-32 over the first CRC_SPAN bytes, crc field zeroed."""
+    buf = bytearray(record[:CRC_SPAN])
     buf[8:12] = b"\x00\x00\x00\x00"
     return zlib.crc32(bytes(buf)) & 0xFFFFFFFF
 
@@ -117,10 +136,67 @@ def show(record, write_status=None):
     print("   or the read address is not the write address.")
 
 
+def show_state(path, timeout):
+    """Save counters plus the live in-RAM settings (vendor subcommand 0x1A).
+
+    This is what separates "the write path is never reached" from "it is reached
+    and fails": the raw page cannot tell them apart, and neither can pressing
+    buttons.
+    """
+    response = read_report(path, timeout, CONFIG_DIAG_STATE)
+    if response is None or len(response) < 25:
+        print("no state reply (image predates subcommand 0x1A?)")
+        return
+    body = response[1:]
+    entered = int.from_bytes(body[0:4], "little")
+    written = int.from_bytes(body[4:8], "little")
+    succeeded = int.from_bytes(body[8:12], "little")
+    last_status = body[12]
+    remember = body[13]
+    pattern = body[14]
+    brightness = body[15]
+    usb = body[16]
+    locked = body[17]
+    ble = body[18]
+    loaded = body[19]
+    live_lock = body[20]
+    menu_open = body[21]
+    key_down = body[22]
+    last_action = body[23]
+
+    print(f"Save() entered:    {entered}")
+    print(f"  ...actually wrote: {written}")
+    print(f"  ...succeeded:      {succeeded}")
+    print(f"  last flash status: {last_status} "
+          f"[{FLASH_STATUS.get(last_status, '?')}]")
+    print()
+    print(f"live settings in RAM (record loaded at boot: {loaded}):")
+    print(f"  remember_enabled={remember} pattern={pattern} "
+          f"brightness={brightness}")
+    print(f"  ble={ble} usb={usb} touch_locked(record)={locked}")
+    print(f"  live touch lock={live_lock}  menu open={menu_open}")
+    print(f"  key held={key_down}  last gesture={last_action} "
+          f"[{ACTION_NAMES.get(last_action, '?')}]")
+    print()
+    if entered == 0:
+        print("=> Save() has NEVER been called. The problem is upstream of the")
+        print("   flash: no gesture reached the save path.")
+    elif written == 0:
+        print("=> Save() ran but always took the 'already identical' branch.")
+        print("   Either the settings never changed, or the comparison looks at")
+        print("   bytes that always differ.")
+    elif succeeded == 0:
+        print("=> Save() wrote and failed every time. See the flash status above.")
+    else:
+        print("=> Save() has written successfully at least once.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write", action="store_true",
                         help="force an erase+write first, reporting the flash statuses")
+    parser.add_argument("--state", action="store_true",
+                        help="save counters and the live in-RAM settings")
     parser.add_argument("--timeout", type=float, default=1.0)
     args = parser.parse_args()
 
@@ -128,6 +204,10 @@ def main():
     if path is None:
         sys.exit("probe not found: no hidraw node with USB id 1a86:8019.\n"
                  "Is the board plugged in and enumerated?")
+
+    if args.state:
+        show_state(path, args.timeout)
+        return
 
     if args.write:
         response = read_report(path, args.timeout, CONFIG_DIAG_WRITE)

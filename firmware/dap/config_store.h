@@ -167,4 +167,11 @@ int32_t Config_Store_ForceWrite(uint32_t *program_status);
 void Config_Store_FlashRegs(uint32_t *status_ctl_before,
                             uint32_t *status_ctl_after);
 
+/* Counters for the diagnostic channel: how many times Save() was entered, how
+ * many times it actually erased+programmed (i.e. got past the "identical, skip"
+ * test), and how many of those returned success. "Settings do not stick" cannot
+ * be told apart from "Save() is never called" without these. */
+void Config_Store_Counters(uint32_t *entered, uint32_t *written,
+                           uint32_t *succeeded, uint32_t *last_status);
+
 #endif

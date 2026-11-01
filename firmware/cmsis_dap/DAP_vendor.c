@@ -29,6 +29,9 @@
 #include "DAP.h"
 #include "moepcb_fault_report.h"
 #include "config_store.h"
+#include "panel_key.h"
+#include "touch_input.h"
+#include "key_input.h"
 
 /* Touch telemetry is present only in the runtime image. Keep these weak so
  * every other image that shares DAP_vendor.c still links without pulling the
@@ -184,6 +187,7 @@ file to the MDK-ARM project under the file group Configuration.
 #define CONFIG_DIAG_READ             0x17U   /* 读断电记忆页原始字节（见 config_store.h） */
 #define CONFIG_DIAG_WRITE            0x18U   /* 强制写一次并回报两个 flash 状态码 */
 #define CONFIG_DIAG_REGS             0x19U   /* 读 FLASH->STATR/CTLR（等待前/后） */
+#define CONFIG_DIAG_STATE            0x1AU   /* 保存计数器 + 内存中的实时设置 */
 
 static uint8_t touch_diag_available(void)
 {
@@ -752,6 +756,64 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
             response[4] = (uint8_t)(after[2] & 0xFFU);
             response += 5U;
             num += 5U;
+          }
+          break;
+
+        case CONFIG_DIAG_STATE:
+          /* 「设置不落盘」有两种完全不同的原因：写路径根本没被调到，还是调到了但
+           * 失败/被跳过。原始页面读不出这个区别，计数器可以。
+           * 负载 12 字节：
+           *   [0..3]   entered   Save() 被调用次数
+           *   [4..7]   written   真正擦+编程的次数（越过“内容相同”判断）
+           *   [8..11]  succeeded 其中成功的次数
+           * 后接 8 字节：last_status, remember_enabled, pattern, brightness,
+           * usb_personality, touch_locked, ble_advertising, 0。 */
+          num += 1U << 16;
+          {
+            uint32_t entered = 0U;
+            uint32_t written = 0U;
+            uint32_t succeeded = 0U;
+            uint32_t last_status = 0U;
+            const cirno_config_t *live;
+            uint8_t index;
+
+            Config_Store_Counters(&entered, &written, &succeeded, &last_status);
+            response[0]  = (uint8_t)(entered & 0xFFU);
+            response[1]  = (uint8_t)((entered >> 8) & 0xFFU);
+            response[2]  = (uint8_t)((entered >> 16) & 0xFFU);
+            response[3]  = (uint8_t)((entered >> 24) & 0xFFU);
+            response[4]  = (uint8_t)(written & 0xFFU);
+            response[5]  = (uint8_t)((written >> 8) & 0xFFU);
+            response[6]  = (uint8_t)((written >> 16) & 0xFFU);
+            response[7]  = (uint8_t)((written >> 24) & 0xFFU);
+            response[8]  = (uint8_t)(succeeded & 0xFFU);
+            response[9]  = (uint8_t)((succeeded >> 8) & 0xFFU);
+            response[10] = (uint8_t)((succeeded >> 16) & 0xFFU);
+            response[11] = (uint8_t)((succeeded >> 24) & 0xFFU);
+
+            live = Panel_Key_Settings();
+            response[12] = (uint8_t)last_status;
+            response[13] = (live != 0) ? live->remember_enabled : 0xFFU;
+            response[14] = (live != 0) ? live->pattern : 0xFFU;
+            response[15] = (live != 0) ? live->brightness : 0xFFU;
+            response[16] = (live != 0) ? live->usb_personality : 0xFFU;
+            response[17] = (live != 0) ? live->touch_locked : 0xFFU;
+            response[18] = (live != 0) ? live->ble_advertising : 0xFFU;
+            response[19] = (uint8_t)Panel_Key_SettingsLoaded();
+            /* The live lock, which is NOT the same as settings.touch_locked:
+             * the short press toggles the lock directly and only mirrors it into
+             * the record when memory is on. Reporting the record field alone
+             * makes a working button look dead. */
+            response[20] = Touch_Input_Locked();
+            response[21] = Panel_Key_MenuOpen();
+            /* The key's own state. Without this, "the menu never opened" cannot
+             * be told apart from "the button is not being read at all", and both
+             * look like a broken save path from the page. */
+            response[22] = Key_Input_Active();
+            response[23] = (uint8_t)Panel_Key_LastAction();
+            (void)index;
+            response += 24U;
+            num += 24U;
           }
           break;
 

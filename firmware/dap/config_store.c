@@ -197,6 +197,23 @@ static void Config_IrqRestore(const uint32_t *saved)
     CONFIG_FENCE_I();
 }
 
+/* Diagnostic counters. Cheap (three increments per save, and saves only happen
+ * on a human gesture) and they answer the question the raw page cannot: whether
+ * the write path was even reached. */
+static uint32_t cfg_save_entered;
+static uint32_t cfg_save_written;
+static uint32_t cfg_save_succeeded;
+static uint32_t cfg_save_last_status;
+
+void Config_Store_Counters(uint32_t *entered, uint32_t *written,
+                           uint32_t *succeeded, uint32_t *last_status)
+{
+    if (entered != 0)      { *entered = cfg_save_entered; }
+    if (written != 0)      { *written = cfg_save_written; }
+    if (succeeded != 0)    { *succeeded = cfg_save_succeeded; }
+    if (last_status != 0)  { *last_status = cfg_save_last_status; }
+}
+
 static uint8_t Config_ReadIsBlank(void)
 {
     const volatile uint32_t *page =
@@ -321,6 +338,8 @@ uint8_t Config_Store_Save(const cirno_config_t *config)
         return 0U;
     }
 
+    ++cfg_save_entered;
+
     record = *config;
     record.magic   = CIRNO_CONFIG_MAGIC;
     record.version = CIRNO_CONFIG_VERSION;
@@ -355,9 +374,14 @@ uint8_t Config_Store_Save(const cirno_config_t *config)
 
         if (same != 0U)
         {
+            /* Nothing to do: the page already holds these bytes. Counted as a
+             * success (the caller's intent is satisfied) but not as a write. */
+            cfg_save_last_status = (uint32_t)FLASH_COMPLETE;
             return 1U;
         }
     }
+
+    ++cfg_save_written;
 
     /* INTERRUPTS OFF for the whole erase+program sequence, and this is not
      * defensive coding -- it is the difference between working and not.
@@ -395,6 +419,7 @@ uint8_t Config_Store_Save(const cirno_config_t *config)
     FLASH_ClearFlag(FLASH_FLAG_EOP | FLASH_FLAG_WRPRTERR);
 
     status = FLASH_ErasePage(CIRNO_CONFIG_FLASH_ADDR);
+    cfg_save_last_status = (uint32_t)status;
     if (status != FLASH_COMPLETE)
     {
         FLASH_Lock();
@@ -444,6 +469,7 @@ restore_irqs:
         }
     }
 
+    ++cfg_save_succeeded;
     return 1U;
 }
 
