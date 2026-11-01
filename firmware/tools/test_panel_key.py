@@ -189,6 +189,7 @@ HARNESS = textwrap.dedent(
     #include <stdint.h>
     #include <stdio.h>
     #include <stdlib.h>
+#include <string.h>
 
     #include "ch32v20x.h"
     #include "key_input.h"
@@ -211,8 +212,10 @@ HARNESS = textwrap.dedent(
     static int ble_calls;
     static int ble_last;
     static int usb_sets;
+    static int usb_cursor_at_toggle;
     static int usb_last;
     static int menu_pushes;
+    static char menu_trace[256];
     static int menu_active_last;
     static int menu_cursor_last;
     static int menu_mask_last;
@@ -255,10 +258,17 @@ HARNESS = textwrap.dedent(
 
     void LED_Animation_SetMenu(uint8_t active, uint8_t cursor, uint8_t mask)
     {
+        char item[16];
         ++menu_pushes;
         menu_active_last = active ? 1 : 0;
         menu_cursor_last = cursor;
         menu_mask_last = mask;
+        /* Record the cursor AND the gesture that caused the push, so the
+         * scenario can be read back: "which item was toggled" is the only thing
+         * that matters and the final cursor value does not answer it. */
+        snprintf(item, sizeof(item), "m%d/a%d ", (int)cursor,
+                 (int)Panel_Key_LastAction());
+        strncat(menu_trace, item, sizeof(menu_trace) - strlen(menu_trace) - 1);
     }
 
     void LED_Animation_SetPattern(uint8_t mode) { pattern_value = mode; }
@@ -275,15 +285,26 @@ HARNESS = textwrap.dedent(
         touch_locked = touch_locked ? 0 : 1;
     }
 
+    static int usb_get_calls;
+
     uint8_t USB_Personality_Get(void)
     {
+        ++usb_get_calls;
         return (usb_last == USB_PERSONALITY_MIDI) ? USB_PERSONALITY_MIDI
                                                   : USB_PERSONALITY_DAP_V2;
     }
 
+    /* Set by the scenario to simulate a single-personality image, where the
+     * real USB_Personality_Set() is a static inline returning -1. */
+    static int usb_refuse;
+
     int USB_Personality_Set(uint8_t which)
     {
         ++usb_sets;
+        usb_cursor_at_toggle = menu_cursor_last;
+        if (usb_refuse) {
+            return -1;
+        }
         usb_last = which;
         return 0;
     }
@@ -334,10 +355,29 @@ HARNESS = textwrap.dedent(
         return 1;
     }
 
+    /* Trace of (cursor, last_action) after each gesture, so a scenario can be
+     * read back rather than guessed at. */
+    static char trace[512];
+    static uint8_t trace_last_action = 0xFF;
+
     static void LoopPass(void)
     {
+        uint8_t a;
+
         Key_Input_Service();
         Panel_Key_Service();
+
+        a = Panel_Key_LastAction();
+        if (a != trace_last_action) {
+            char item[24];
+            /* For MENU_TOGGLE, menu_cursor_last is still the pre-toggle value
+             * here only if PushMenuDisplay has not run yet -- it has, so report
+             * the cursor the menu was told about, which is post-toggle and
+             * therefore the item that was toggled. */
+            snprintf(item, sizeof(item), "%d:c%d ", (int)a, menu_cursor_last);
+            strncat(trace, item, sizeof(trace) - strlen(trace) - 1);
+            trace_last_action = a;
+        }
     }
 
     static void Idle(uint32_t ms)
@@ -397,6 +437,11 @@ HARNESS = textwrap.dedent(
                 continue;
             }
 
+            if (line[0] == 'r') {
+                usb_refuse = atoi(line + 1);
+                continue;
+            }
+
             /* "i<ms>": idle with the key up. Needed because the gap inside a
              * press line is what separates a single from a double, so a long
              * "settle and let the deferred save fire" period cannot be expressed
@@ -429,12 +474,17 @@ HARNESS = textwrap.dedent(
         printf("ble_calls %d\\n", ble_calls);
         printf("ble_last %d\\n", ble_last);
         printf("usb_sets %d\\n", usb_sets);
+        printf("usb_get_calls %d\\n", usb_get_calls);
+        printf("usb_cursor_at_toggle %d\\n", usb_cursor_at_toggle);
+        printf("trace %s\\n", trace);
+        printf("menu_trace %s\\n", menu_trace);
         printf("usb_last %d\\n", usb_last);
         printf("menu_pushes %d\\n", menu_pushes);
         printf("menu_active %d\\n", menu_active_last);
         printf("menu_cursor %d\\n", menu_cursor_last);
         printf("menu_mask %d\\n", menu_mask_last);
         printf("saves %d\\n", harness_save_count);
+        printf("menu_mask %d\\n", menu_mask_last);
         printf("pattern %d\\n", pattern_value);
         printf("brightness %d\\n", brightness_value);
         printf("last_action %d\\n", (int)Panel_Key_LastAction());
@@ -466,6 +516,13 @@ class _Base(unittest.TestCase):
     extra_defs = ()
     load_succeeds = 1
     remember_enabled = 0
+    # panel_key.c includes the real usb_personality.h. Without this define it
+    # gets the single-personality arm, where USB_Personality_Set() is a static
+    # inline returning -1 -- so every USB toggle is refused and the stub's
+    # strong definition is never reached. That is a faithful model of the
+    # shipped VCP image, but it is NOT what the menu is meant to be tested
+    # against; the switch only exists in the dual image.
+    extra_defs = ("-DREIMU_DUAL_TRANSPORT",)
 
     @classmethod
     def setUpClass(cls):
@@ -544,9 +601,15 @@ class _Base(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         fields = {}
         for line in out.stdout.splitlines():
-            parts = line.split()
-            if len(parts) == 2:
+            parts = line.split(None, 1)
+            if len(parts) != 2:
+                continue
+            try:
                 fields[parts[0]] = int(parts[1])
+            except ValueError:
+                # Trace lines ("trace 0:c0 2:c0", "menu_trace m0/a0 ...") are
+                # diagnostics, not counters.
+                fields[parts[0]] = parts[1]
         return fields
 
 
@@ -709,6 +772,31 @@ class AnimationPersistenceOffTest(_Base):
         r = self._run(["p3", "i3000"])
         self.assertEqual(r["pattern"], 3, r)
         self.assertEqual(r["saves"], 0, r)
+
+
+class UsbRefusalTest(_Base):
+    """A refused personality switch must not leave the menu claiming it happened.
+
+    In a single-personality image USB_Personality_Set() is a static inline that
+    returns -1. Discarding that result made the item flip and turn red while
+    nothing changed on the bus -- the menu asserted a change it had not made,
+    which is the failure the radio item was already careful to avoid.
+    """
+
+    remember_enabled = 1
+
+    def test_refused_switch_rolls_the_item_back(self):
+        hold = MENU_HOLD_MS + 100
+        # Open, move the cursor to item 2 (USB), refuse, then double press.
+        # Two single taps move the cursor 0 -> 1 -> 2; then a double press.
+        r = self._run(["r1", hold, (100, 900), (100, 900), (100, 250), (100, 900)])
+        self.assertEqual(r["menu_cursor"], 2, r)
+        # The switch was attempted...
+        self.assertGreaterEqual(r["usb_sets"], 1, r)
+        # ...and refused, so the stored personality is still DAP v2 == item on.
+        # Bit 2 set means the item still reads "enabled" (green), i.e. rolled back.
+        self.assertTrue(r["menu_mask"] & (1 << 2),
+                        "refused switch left item 2 reading as changed: %r" % (r,))
 
 
 class NoRadioTest(_Base):

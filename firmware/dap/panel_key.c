@@ -216,8 +216,26 @@ static void ApplyUsbPersonality(void)
      * USB_Personality_Service() (one pass later, before the pads and the
      * animation) carries out the re-enumeration. Calling it from the gesture
      * handler is the one thing that would put a 15 ms bus teardown inside a
-     * key press, which is why the split exists at all. */
-    (void)USB_Personality_Set(settings.usb_personality);
+     * key press, which is why the split exists at all.
+     *
+     * THE RETURN VALUE MATTERS, and discarding it was a real bug. In a
+     * single-personality image USB_Personality_Set() is a static inline that
+     * returns -1 -- there is nothing to switch, and the header says so. With the
+     * result discarded, toggling this menu item flipped the stored bit and turned
+     * LED2 red while nothing at all happened on the bus: the menu claimed a
+     * change it had not made. That is exactly the "acknowledging something that
+     * did not happen" failure the radio item avoids, and it must not happen here.
+     *
+     * On refusal the stored value is rolled back so the menu's colour keeps
+     * telling the truth, and the blink says so. 4 blinks matches the count the
+     * other refusal paths in this module use. */
+    if (USB_Personality_Set(settings.usb_personality) != 0)
+    {
+        settings.usb_personality = (USB_Personality_Get() == USB_PERSONALITY_MIDI)
+                                       ? (uint8_t)USB_PERSONALITY_MIDI
+                                       : (uint8_t)USB_PERSONALITY_DAP_V2;
+        Panel_Key_AnnounceBlink(4U);
+    }
 }
 
 static void ApplyBleAdvertising(void)
