@@ -5,6 +5,126 @@
 
 ---
 
+## 2026-10-31 断电记忆「完全不生效」——四个独立的错，其中两个是我自己造的
+
+用户报告：断电记忆没有实现，连「记忆开关」本身都无法记忆。
+
+这条线索的正确读法是「有多层故障」，不是「某一处写错」。逐个查证后确认了**四个**彼此独立的错，
+其中第 3 和第 4 条是**排查过程中我自己引入的误判**。
+
+### 1. 地址写在了错误的窗口（真 bug）
+
+`CIRNO_CONFIG_FLASH_ADDR` 原为 `0x0003F000`——即**执行时**该字节所在的地址（`Link_ble.ld` 的
+`FLASH ORIGIN = 0`）。但 flash 编程控制器的 `FLASH->ADDR` 接受的是 **`0x0800_0000` 别名段**：
+
+```
+ch32v20x.h 中紧挨 FLASH_BASE 的注释（原文）：
+    #define FLASH_BASE ((uint32_t)0x08000000)
+        // FLASH base address in the alias region
+```
+
+WCH 每一个写 flash 的例程都用别名段：`FLASH_Program/main.c` 擦 `0x08008000` 与 `0x08020000`，
+IAP 例程把校准字存 `0x08038000-4`。手册 2.3 存储器映射表也标 `0x08000000` 为
+"Aliased to Flash or system memory depending on BOOT pins"，CodeFlash 480 KB 覆盖
+`0x08000000..0x08077FFF`（`ValidAddrEnd = FLASH_BASE + 0x78000`），所以 `0x0803F000` 合法。
+
+**关键坑**：把 0 基地址写进 `FLASH->ADDR` **不报错**，状态码照常返回成功，而那一页根本没动。
+所以 `Config_Store_Save()` 一直返回“成功”，现场表现就是“记不住”。
+
+### 2. 触摸改的图案/亮度从不落盘（真 bug）
+
+`touch_input.c` 直接调 `LED_Animation_NextPattern()` / `LED_Animation_AddBrightness()`，
+完全不知道 `panel_key.c` 存在。菜单只保存它自己那四项，于是用户整场切图案、调亮度全部丢失。
+
+修法：`panel_key.c` 每轮**轮询**动画层的图案/亮度并与上次比对，谁改的都能抓到；
+写入延迟 `PANEL_KEY_SAVE_DELAY_MS`（1.5 s），避免连按 4 档亮度擦 4 次页。
+
+### 3. `lights_touch` 加载了记录却从不应用（真 bug）
+
+`lights_touch_main.c` 调了 `Panel_Key_Init()`（加载），但**没有** `Panel_Key_ApplySettings()`（应用）。
+两个纯灯效镜像读了记忆然后扔掉。
+
+### 4. 记忆开关关不掉（真 bug，逻辑陷阱）
+
+```c
+if (settings.remember_enabled != 0U) { SaveSettings(); }
+```
+
+读作“只有用户要求记住时才写”。但**关掉记忆时** `remember_enabled` 刚刚被改成 0，
+条件为假 → **“关闭记忆”这个动作是唯一一个永远不写的**。于是下次上电仍是开，用户无法关掉。
+
+正确的问题不是“现在开着吗”，而是“存的和要的是不是还不一样”——两个方向都必须写。
+
+### 5. ⚠️ 我自己造的误判 A：把 `FLASH_COMPLETE` 读成了 `TIMEOUT`
+
+```c
+typedef enum {
+    FLASH_BUSY = 1, FLASH_ERROR_PG, FLASH_ERROR_WRP,
+    FLASH_COMPLETE,     // = 4
+    FLASH_TIMEOUT,      // = 5
+}
+```
+
+我写的诊断工具按 **0 基**建表，于是把 `4`（成功）打印成 `TIMEOUT`。我在整整一轮里相信了这个读数，
+并据此加了一段“擦写时关中断”的代码去修一个**不存在的**故障。
+
+真正终结它的是新增的 `0x19` 命令（读 `FLASH->STATR`/`CTLR`）：
+
+```
+等待前 STATR=0x00  BSY=0
+等待后 STATR=0x00  BSY=0        ← 芯片明确空闲
+WaitForLastOperation 返回 = 4   ← 而 4 就是 COMPLETE
+```
+
+BSY 为 0 却报“忙等超时”在物理上不可能，除非状态码编号被误读——确实是。
+修正读数后同一块板子：`erase=4 [COMPLETE] program=4 [COMPLETE] => 成功`。
+
+关中断代码**保留**了：它本身是正确做法（BLE 中断向量与库代码都在被擦的 flash 里，
+WCH 的 IAP 例程也 `NVIC_DisableIRQ`），代价为零，只是它不是病因。
+
+### 6. 真 bug：结构体 padding 污染 CRC
+
+`cirno_config_t` 在 `reserved` 前有 **2 字节编译器填充**（6 个 `uint8` 结束于 offset 18，
+后面的 `uint32` 需 4 字节对齐）。`Config_Store_Defaults()` 逐字段赋值、**不清填充**，
+而 CRC 覆盖 `sizeof()` 整块 → **填充是栈垃圾**（板上实测 `0x7F64`）→ 每次 CRC 都不同。
+
+后果：`Save()` 的“内容相同就跳过擦除”永不成立，每次保存都真擦一页；且一个构建写的记录
+可能通不过另一个构建的校验。
+
+修法：`Defaults()` 先整块字节清零。实测连写三次，页面字节完全一致。
+
+### 7. ⚠️ 我自己造的误判 B：板上跑的是老固件
+
+排查到一半用 `ID_DAP_Info(4)` 问版本，答 `2.1.2`——即**所有改动之前的默认串**。
+用户报告的“断电记忆没实现”测的是一个**不含这些代码的镜像**。
+
+`wchisp` 的 `Verify OK` 只证明“写入的字节与文件一致”，**不证明这个文件是刚编的**。
+
+修法：`DAP_FW_VER` 改为从 `build/fw_version.h` 取 git commit——**生成 header 而不是 `-D`**，
+因为 make 不追踪 `CPPFLAGS`，`-D` 会在 checkout 后静默保留旧 commit（这条在修的过程中又踩了一次：
+HEAD 是 `12adef6` 而镜像里是 `9f2bc79`）。
+主机侧 `firmware/tools/fw_version.py`，**每次烧录后先跑它**。
+
+### 结论与纪律
+
+- **断电记忆现在确认工作**：菜单写入 → CRC 匹配 → 拔插 USB 后保持 → 重烧固件后仍存活
+  （`wchisp` 只擦 code flash，配置页在应用区末尾未被覆盖）。
+- 教训 1（已有纪律的再验证）：**「设备行为不符合预期」先问“板上跑的是哪个构建”**。
+  版本自报现在是一条命令。
+- 教训 2（新）：**工具的读数也要先验证**。状态码枚举 0 基/1 基读错，会让“成功”看起来像“失败”，
+  并因此去修不存在的 bug。凡是要靠某个数值下结论，先用一条已知成功/已知失败的操作校准那个数值。
+- 教训 3（新）：**CRC 覆盖 `sizeof(struct)` 时，结构体必须整块初始化**。逐字段赋值在存在
+  padding 时会让校验和依赖栈内容。
+
+| # | 实验 | 结果 | 状态 |
+|---|---|---|---|
+| 1 | `config_diag.py --write` 三次 | `erase=4 program=4`（COMPLETE），页面字节三次一致 | ✅ 通过 |
+| 2 | 菜单双击切记忆项 → 读页 | `remember_enabled=1`，`crc=0x91239F6C` 匹配 | ✅ 通过 |
+| 3 | 拔插 USB → 读页 | 记录完整保持 | ✅ 通过 |
+| 4 | 重新烧录固件 → 读页 | 记录仍存活 | ✅ 通过 |
+
+---
+
 ## 2026-10-04
 
 条件：STM32H750VBT6 target，探针 `1a86:8019` / `0123456789` 与 Horco `faed:4873` / `88cc9289` 先后单独接入，示波器 SDS824X HD（`192.168.10.2:5025`，10x 探头）在第二轮之后接入并保持接入。全部 pyocd `0.45.1` / OpenOCD `0.12.0`，100 kHz。

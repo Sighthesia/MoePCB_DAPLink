@@ -219,34 +219,65 @@ done
   判定入口是 `Touch_Input_SetLocked()/Locked()/ToggleLock()`（`touch_input.c`），按键驱动是 `key_input.c`。
   视觉：锁定期间 PA6 背光常亮（`LED_Animation_SetLocked()`，在 `RenderFrame()` 里和 angry 取或），
   每次翻转再打一次 `LED_Animation_Acknowledge()`。**不做多击**。
-- **按键按时长分三档**（`firmware/dap/panel_key.c`，各镜像共用）：
+- **面板键 = 短按锁定 + 长按菜单**（`firmware/dap/panel_key.c`，各镜像共用）：
 
-  | 按住时长 | `usb-dap-native-runtime-dual` | `cirno_usb_dap_native_runtime_vcp` | `cirno_lights_touch` / `_hsi` |
-  |---|---|---|---|
-  | < 1.5 s | 切触摸锁定 | 切触摸锁定 | 切触摸锁定 |
-  | ≥ 1.5 s | **蓝牙广播开关**（1 闪=开、2 闪=关、4 闪=栈拒绝） | 同左 | 忽略（静默，连闪都不闪） |
-  | ≥ 3 s | **DAP v2 ⇄ MIDI 人格切换**（3 闪=切到 MIDI、1 闪=切回、4 闪=没切） | 无实现，静默（单人格镜像没有可切的东西） | 忽略（静默） |
+  | 操作 | 效果 |
+  |---|---|
+  | 短按（菜单未开） | 切触摸锁定（原行为，保留） |
+  | 长按 ≥ 1.5 s | **开菜单**；菜单已开时再长按＝退出 |
+  | 短按（菜单已开） | 光标移到下一项（等双击窗口过后才生效） |
+  | 双击（菜单已开） | 切当前项开关 |
 
-  三档在 dual 镜像的**两种人格下语义完全一样**：BLE 是独立栈，与 USB 人格无关；
-  旧设计稿里"MIDI 模式下把长按蓝牙改成切回 DAP"是错的，已在设计稿 §3 改正。
+  菜单四项，一项一颗灯（LED0..LED3）：
 
-  - **判定在松开时做**，不在按下时做：按时长分级就必须知道按了多久，按下即触发会让"想长按"先被当成短按。
-    代价是短按锁定在松手后约 50 ms 才响应，手感上察觉不到。
-  - 按住期间**每跨过一档背光闪一次**（1.5 s 一次、3 s 再一次）。跨档只闪一次、不是在 3 s 闪两次：
-    `LED_Animation_Acknowledge()` 会把 `ack_frames_left` 重置，连调两次只会合并成一次闪，
-    而"你在下一档"这个信息一次闪已经表达完。**所以一次 1.5 s 长按总共会看到 2 次闪（跨档 + 动作反馈），
-    不是"关=2 闪"里的那 2 次单独出现**，数闪要数松手之后的那一串。
-  - `lights_touch` 的两个长档由 Makefile 的 `-DPANEL_KEY_NO_RADIO` 编译掉：那镜像没有蓝牙也没有 USB，
-    让它承认一个不存在的开关是骗人的，所以长按什么都不做、也不闪。
-  - 蓝牙那一档：`firmware/dap/panel_key_ble.c` 的**强定义**，编进 VCP 族镜像（含 dual）。
-    MIDI/人格那一档：`firmware/dap/panel_key_midi.c` 的**强定义**，只编进 dual 镜像；
-    其余镜像落回 `panel_key.c` 的弱占位（静默 —— 不再闪 3 次假反馈，单人格镜像没有可切的东西）。
-    ⚠️ 强/弱靠 `panel_key.h` 的声明决定：那里**不能**给这两个钩子加 `__attribute__((weak))`——
-    定义会继承 weak，链接器于是留下 `panel_key.c` 的占位、丢掉真实实现，而所有构建检查照样全绿（踩过一次）。
-  - 时长是 `LED_Animation_Millis()` 毫秒（轮询时基，会被 ADC 阻塞吃 tick），**不是墙上时间**：
-    实测按住会比秒表略短，方向是"要多按一点"，对 1.5 s/3 s 无影响，**不能当精确定时器用**。
-  - `touch_telemetry` 镜像**故意不接手势分级**，它只保留 `Key_Input_Pressed()` 的短按锁定（只翻 lock 列）。
-- 各镜像主循环写法一致：`Key_Input_Service(); Panel_Key_Service();`（dual 镜像在其后多一行
+  | LED | 项 | 语义 |
+  |---|---|---|
+  | 0 | 断电记忆 | 总开关；关掉时其余项仍即时生效但上电不恢复 |
+  | 1 | 蓝牙广播 | 只停广播，不拆 BLE 栈 |
+  | 2 | USB 人格 | DAP v2 ⇄ USB-MIDI（会重新枚举） |
+  | 3 | 触摸锁定 | 焊盘静音 |
+
+  显示：**所有项常亮**（关掉的项也亮，否则菜单会“少一项”），**颜色表示开/关**
+  （绿=开、红=关），**光标那颗最亮**。菜单打开时图案冻结（`AdvancePattern()` 不跑），
+  否则读完菜单会跳到几秒后的图案状态。`LED_Animation_SetMenu()` 推状态，
+  优先级低于 `Acknowledge()`、高于 activity 与图案。
+
+  - **单击 vs 双击**：单击移光标、双击提交，不能反过来——单击若直接切换，
+    每次移动光标都会顺带改动要移到的项。代价是单击必须等 `PANEL_KEY_DOUBLE_MS`（默认 600 ms）
+    窗口过期才能生效，即光标移动滞后松手约 600 ms。双击不滞后（第二下的松手即判定），
+    所以延迟只落在没有时限的手势上。
+  - **判定在松开时做**，不在按下时做：按时长分级必须知道按了多久，按下即触发会让"想长按"先被当成短按。
+  - 时长是 `LED_Animation_Millis()` 毫秒（轮询时基，会被 ADC 阻塞吃 tick），**不是墙上时间**，
+    实测按住比秒表略短，**不能当精确定时器用**。
+  - `lights_touch` / `_hsi` 由 `-DPANEL_KEY_NO_RADIO` 编译掉蓝牙与 USB 两项的**实际动作**
+    （菜单项仍显示、仍翻存储位，但调用被 guard 掉）：承认一个不存在的开关是骗人的。
+  - ⚠️ 旧的 `panel_key_ble.c` / `panel_key_midi.c` 弱/强符号机制**已删除**。菜单直接调
+    `MoEPCB_BleWchSetAdvertising()` 与 `USB_Personality_Set()`，用 `PANEL_KEY_HAS_RADIO`
+    编译期 guard。再引入一层钩子来问同一个问题，就是两者最终不一致的途径。
+
+- **断电记忆**（`firmware/dap/config_store.c`，4 项设置 + 图案/亮度）：
+
+  | 项 | 说明 |
+  |---|---|
+  | 存放位置 | CodeFlash 最后一页 **`0x0803F000`**（24 字节记录） |
+  | 地址窗口 | ⚠️ 必须是 **`0x0800_0000` 别名段**。`FLASH->ADDR` 不接受 0 基地址，写进去**不报错**但什么也不发生 |
+  | 完整性 | magic + version + size + CRC-32（覆盖 `sizeof()` 整块） |
+  | 掉电写坏 | CRC 不匹配 → 当作“没有记录”，回默认值 |
+  | 记忆开关关掉 | **两个方向都写**。只在 `remember_enabled` 为真时写，会让“关掉记忆”这个动作永远存不住 → 开关关不掉（踩过一次） |
+  | 触摸改图案/亮度 | `panel_key.c` **轮询**动画层的值（触摸直接调 `LED_Animation_*`，不知道 panel_key 存在）。写入延迟 `PANEL_KEY_SAVE_DELAY_MS`（1.5 s），连按 4 档亮度只写一次 |
+  | ⚠️ padding | `cirno_config_t` 在 `reserved` 前有 2 字节编译器填充，CRC 覆盖 `sizeof()`。`Config_Store_Defaults()` **必须整块清零**，否则填充是栈垃圾 → 每次 CRC 不同 → “内容相同就跳过”永不成立（踩过一次） |
+  | ⚠️ 中断 | 擦写期间**必须关中断**（`Config_IrqMask/Restore`，走 PFIC `IENR`/`IRER`）。BLE 中断向量与库代码都在被擦的 flash 里；WCH IAP 例程同样这么做。**不要用 mstatus**（WS2812 踩过） |
+  | ⚠️ 状态码 | `FLASH_Status` **从 1 开始**：`1=BUSY 2=ERROR_PG 3=ERROR_WRP 4=COMPLETE 5=TIMEOUT`。**`4` 是成功**，按 0 基读表会把它当 TIMEOUT，据此排查会追一个不存在的故障（踩过一次） |
+
+  诊断：厂商命令 **`0x17`** 读原始页、**`0x18`** 强制擦写并回报两个状态码、**`0x19`** 读
+  `FLASH->STATR/CTLR`；主机侧 `firmware/tools/config_diag.py`（`--write`）。
+
+- **固件版本自报**：`DAP_FW_VER` = `build/fw_version.h` 里的 git commit（生成 header，**不是 `-D`**——
+  make 不追踪 `CPPFLAGS`，`-D` 会在 checkout 后静默保留旧 commit）。主机侧
+  `python3 firmware/tools/fw_version.py [--expect HEAD]`。**每次烧录后先跑它确认板上跑的是哪个构建**：
+  本仓库出过“烧录 Verify OK 但板上仍是老镜像”的情况，白白排查了一轮不存在的 bug。
+
+- 各镜像主循环写法一致：- 各镜像主循环写法一致：`Key_Input_Service(); Panel_Key_Service();`（dual 镜像在其后多一行
   `USB_Personality_Service()`）—— 后者自己问
   `Key_Input_Pressed()/Released()` 并执行动作，所以主循环只有一次调用、不可能把顺序搞错；
   它仍排在 `Touch_Input_Service()` 之前（锁定的那一下不能同时点到焊盘）。
@@ -369,9 +400,11 @@ wchisp flash firmware/build/cirno_usb_dap_native_runtime_dual.bin   # 先让芯�
 
 | 按住时长 | 动作 | 背光反馈 |
 |---|---|---|
-| < 1.5 s | 触摸锁定 | 锁定状态常亮 |
-| ≥ 1.5 s | 蓝牙广播开/关 | 1 闪 = 开，2 闪 = 关，4 闪 = 栈拒绝 |
-| ≥ 3 s | **切到** MIDI / **切回** DAP v2 | 3 闪 = 切到 MIDI，1 闪 = 切回 DAP，4 闪 = 没切 |
+| 短按（菜单未开） | 触摸锁定 | 锁定状态常亮 |
+| 长按 ≥ 1.5 s | 开/关菜单 | 一次闪（确认） |
+| 短按 / 双击（菜单内） | 移光标 / 切当前项 | 光标那颗最亮，颜色=开关 |
+
+> 旧的三档（1.5 s 蓝牙、3 s 人格）已被菜单取代，见上文「面板键 = 短按锁定 + 长按菜单」。
 
 **切换 = 重新枚举。** 设备会消失再出现（同一 VID:PID `1a86:8019`），代价必须提前知道：
 
