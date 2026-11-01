@@ -94,6 +94,15 @@ echo
 
 # --- build -----------------------------------------------------------------
 if [ "$do_build" -eq 1 ]; then
+    # The firmware version header carries the git commit and is a prerequisite of
+    # the image rules, so it has to exist before anything includes DAP.h. It is
+    # generated first and explicitly: `make check` only runs -fsyntax-only and
+    # would otherwise either fail on the missing include or leave a header from a
+    # previous commit in place, which is how "the fix does not work" turned out to
+    # mean "the image is older than the source" more than once.
+    echo "== make build/fw_version.h"
+    make -s SDK_DIR="$SDK_DIR" CROSS_COMPILE="$CROSS_COMPILE" build/fw_version.h
+
     # make check is the crate-wide syntax gate plus the moepcb-reference drift
     # check; it is cheap and it is the gate that keeps the LED docs honest.
     echo "== make check"
