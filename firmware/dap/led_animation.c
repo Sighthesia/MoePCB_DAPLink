@@ -498,6 +498,16 @@ static uint8_t pulsation;
  * CIRNO_ACK_FRAMES for why the initial load is one more than that. */
 static uint8_t ack_frames_left;
 
+/* Set by RenderAcknowledge(), cleared by DecayAckPulse() when the pulse has
+ * faded back to whatever the pattern is commanding. See DecayAckPulse(). */
+static uint8_t ack_fade_active;
+static uint8_t ack_decay_phase;
+
+/* Hold-charge level, 0..255, pushed in by panel_key.c while the key is down.
+ * Applied in RenderFrame() as a floor on every lit LED's commanded value, which
+ * is the same "lift, never invent" rule acknowledge() follows. */
+static uint8_t hold_charge;
+
 /* Shared timebase counters, stepped inside LedUpdate() exactly as the library
  * does it in its own update().
  *
@@ -1998,34 +2008,159 @@ void LED_Animation_NoteOn(uint8_t note)
  * confirmation blink. snap_pending is the mechanism this file already uses for
  * "land this value on the actual layer this frame", so nothing here writes raw_*
  * and WS2812_Show() still happens exactly once, inside LedUpdate(). */
+/* The brightest value the current pattern would ever command for a flare.
+ *
+ * The pulse reuses flash[], and each style maps that field onto its own value
+ * with its own denominator, so the ceiling has to come from the style that is
+ * running. Falling back to 255 for the styles that do not use flash[] as a
+ * blend amount is harmless: they either ignore it (gaming, star) or treat it as
+ * a raw level (ripple). */
+static uint8_t CirnoAckCeiling(void)
+{
+    switch (pattern_mode)
+    {
+        case LED_PATTERNICY_STEPPED:
+        case LED_PATTERNICY:
+            return icy_flare_table[brightness];
+        case LED_PATTERN_RAINBOW:
+            return rainbow_twinkle_table[brightness];
+        default:
+            return 255U;
+    }
+}
+
 static void RenderAcknowledge(void)
+{
+    /* One frame of the acknowledgement: the strip at full value on the LEDs that
+     * are already lit, then handed straight back to the pattern.
+     *
+     * What this replaced, and why
+     * ---------------------------
+     * Two earlier versions were wrong in opposite directions.
+     *
+     * The reference blanks the strip (MoePCB::acknowledge() is _pixels.clear();
+     * _pixels.show(); delay(60)), which reads as "the lights went out" rather
+     * than "the board heard me" -- and on a strip this dim it is
+     * indistinguishable from the board resetting.
+     *
+     * The fix for that drove EVERY LED to CIRNO_ACK_VALUE for six frames. That
+     * is wrong wherever some LEDs are meant to be dark: opening the panel menu
+     * and pressing a key lit LEDs 4 and 5, which the menu deliberately leaves
+     * off to show that it has four items. A confirmation must not invent
+     * content.
+     *
+     * What it does now
+     * ----------------
+     * Only LEDs whose commanded value is already above zero are pulsed. That is
+     * the whole rule: "brighten what is on, do not turn anything on". In the
+     * icy/rainbow/ripple patterns every LED is on, so the effect is the whole
+     * strip; in the menu it is the four item LEDs; in star it is whichever
+     * points are currently struck.
+     *
+     * The bright value is written into flash[], which the patterns already read
+     * and which the shared decayers already walk back down on the same schedule
+     * the twinkle effect uses (one level every CIRNO_DECAY_STEPS frames). So the
+     * pulse fades exactly like a flare instead of vanishing after 60 ms -- the
+     * user asked for the twinkle's timing, and this reuses the twinkle's own
+     * mechanism rather than approximating it with a second timer.
+     *
+     * advance() and the boot ramp still prefer this renderer for the single
+     * frame it owns (see RenderFrame()), so the flash is a hard cut to full
+     * brightness and the fade is the decay, which is how the reference's icy
+     * flares look too. */
+    uint8_t i;
+
+    for (i = 0U; i < WS2812_LED_COUNT; ++i)
+    {
+        /* "Already on" is decided from the rendered value, not from flash[]:
+         * flash[] is a sparkle amount that many patterns leave at zero while
+         * still drawing a lit base (icy rests at V3 on all six). cmd_val[] is
+         * what the strip is actually showing this frame. */
+        if ((cmd_val[i] == 0U) && (flash[i] == 0U))
+        {
+            /* Dark on purpose -- the menu's spare LEDs, a star pattern's
+             * unstruck points. Leave it dark: touching cmd_* here would be the
+             * same mistake in the other direction, and the pattern has already
+             * written the values this frame needs. */
+            continue;
+        }
+
+        cmd_sat[i] = CIRNO_ACK_SAT;
+        cmd_val[i] = CIRNO_ACK_VALUE;
+        /* The same field the flare uses, so the pattern's own decayer takes
+         * over on the next frame. Capped at the brightest table entry so a
+         * pulse cannot exceed what the pattern itself would ever ask for. */
+        /* Capped at the pattern's own brightest entry rather than at 255: the
+         * icy renderer uses (flare - base) as the denominator when it maps
+         * flash[] onto its blend, so a value above the table's maximum would
+         * wrap in Fraction8 and turn the pulse into a dimming. Using the same
+         * ceiling the flare uses also means the pulse is exactly as bright as
+         * the pattern's own twinkle, which is what "same as twinkle" asked
+         * for. */
+        flash[i] = CirnoAckCeiling();
+        flash_hue[i] = (uint16_t)(cmd_hue[i] % CIRNO_HUE_STEPS);
+        snap_pending[i] = 1U;
+    }
+
+    /* Arm the fade. Not ack_frames_left: that counter is what made this a fixed
+     * 60 ms blink, and the user asked for the twinkle's timing instead. */
+    ack_frames_left = 1U;
+    ack_fade_active = 1U;
+}
+
+/* Walk the acknowledgement pulse back down on the twinkle's own schedule.
+ *
+ * This cannot be left to the patterns: only the ripple style calls DecayFlash(),
+ * the icy style decays inside AdvanceIcyMode() and only up to its base value and
+ * only under some sub-modes, and the star style does not use flash[] at all. A
+ * pulse injected from here therefore has to be taken back from here, or it would
+ * sit at CIRNO_ACK_VALUE forever in most patterns.
+ *
+ * The rate is deliberately the twinkle's: one level every CIRNO_DECAY_STEPS
+ * frames. Sharing decay_phase with the styles would make the pulse fade at
+ * whatever phase the style happened to be at, so this keeps its own counter --
+ * the two run at the same speed, they just must not disturb each other's
+ * bookkeeping. */
+static void DecayAckPulse(void)
 {
     uint8_t i;
 
-    /* The reference blanks the strip here -- MoePCB::acknowledge() is
-     * _pixels.clear(); _pixels.show(); delay(60) -- so a press used to read as
-     * "the lights went out" rather than "the board heard me". That is a
-     * deliberate departure from the reference: a blackout carries no
-     * information about what was pressed or how it went, and on a strip this
-     * dim it is indistinguishable from the board resetting.
-     *
-     * Instead every LED is driven to full value at the hue and saturation its
-     * own pattern asked for, so the flash is the current picture at maximum
-     * brightness -- a confirmation the eye reads as a pulse. The grid below is
-     * what makes it uniform regardless of where the pattern had each LED.
-     *
-     * Acknowledge still owns the backlight and still outranks the pattern (see
-     * RenderFrame()), so the rest of the frame loop is untouched; only the
-     * pixels this function commands changed. */
+    if (ack_fade_active == 0U)
+    {
+        return;
+    }
+
+    /* Never decay below what the pattern is currently commanding: in icy that is
+     * the resting V3, and stepping past it would make the pulse dim the strip
+     * before the pattern got a chance to draw. */
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
-        /* Hue is left exactly as the pattern last commanded it. AdvanceFrame()
-         * does not step the pattern while ack_frames_left is non-zero, so
-         * cmd_hue[] still holds that frame's picture and the pulse keeps the
-         * strip's identity instead of turning it into a uniform white bar. */
-        cmd_sat[i] = CIRNO_ACK_SAT;
-        cmd_val[i] = CIRNO_ACK_VALUE;
-        snap_pending[i] = 1U;
+        if ((flash[i] > cmd_val[i]) && (ack_decay_phase == 0U))
+        {
+            --flash[i];
+        }
+    }
+
+    ack_decay_phase = (uint8_t)((ack_decay_phase + 1U) % CIRNO_DECAY_STEPS);
+
+    /* Done once the pulse has walked all the way back: from then on flash[] is
+     * the pattern's business again. */
+    if (ack_decay_phase == 0U)
+    {
+        uint8_t still_high = 0U;
+
+        for (i = 0U; i < WS2812_LED_COUNT; ++i)
+        {
+            if (flash[i] > cmd_val[i])
+            {
+                still_high = 1U;
+                break;
+            }
+        }
+        if (still_high == 0U)
+        {
+            ack_fade_active = 0U;
+        }
     }
 }
 
@@ -2054,6 +2189,49 @@ static void SnapAll(void)
  * than taking it from the caller means an out-of-range count cannot index past
  * the strip. */
 #define CIRNO_MENU_ITEMS 4U
+
+/* Apply the hold charge as a floor on the LEDs that are already lit.
+ *
+ * Runs after whichever renderer drew this frame, so it covers the pattern, the
+ * menu and the activity gauge with one rule. A value that is already brighter
+ * than the charge is left alone: charging must never dim anything.
+ *
+ * The floor is scaled by hold_charge so the strip walks up with the finger
+ * rather than snapping, and it tops out at CIRNO_ACK_VALUE -- the same ceiling
+ * acknowledge() uses, because both mean "as bright as this LED gets". */
+static void ApplyCharge(void)
+{
+    uint8_t i;
+
+    if (hold_charge == 0U)
+    {
+        return;
+    }
+
+    for (i = 0U; i < WS2812_LED_COUNT; ++i)
+    {
+        uint8_t floor_value;
+
+        /* Dark stays dark: the menu's spare LEDs and a star pattern's unstruck
+         * points must not be lit by holding the key. */
+        if ((cmd_val[i] == 0U) && (flash[i] == 0U))
+        {
+            continue;
+        }
+
+        floor_value = (uint8_t)(((uint16_t)hold_charge * CIRNO_ACK_VALUE) /
+                                255U);
+        if (cmd_val[i] < floor_value)
+        {
+            cmd_val[i] = floor_value;
+            cmd_sat[i] = CIRNO_ACK_SAT;
+            /* Snapped, not chased: the ramp is already a ramp (charge_level
+             * moves with the finger), and letting the V chase smear it would
+             * make the top of the ramp lag the release that ends it. */
+            snap_pending[i] = 1U;
+        }
+    }
+}
 
 static void RenderMenu(void)
 {
@@ -2139,6 +2317,15 @@ static void RenderFrame(void)
             RenderPattern();
         }
     }
+
+    /* Last, so it lifts whatever was just drawn -- pattern, menu or activity --
+     * by one rule. Not applied during acknowledge(): that frame is already at
+     * full value, and the charge would only fight the pulse. */
+    if (ack_frames_left == 0U)
+    {
+        ApplyCharge();
+    }
+
     LedUpdate();
 }
 
@@ -2184,6 +2371,9 @@ static void AdvanceFrame(void)
     else
     {
         AdvancePattern();
+        /* The acknowledgement pulse fades independently of which style is
+         * running -- see DecayAckPulse() for why it cannot live inside one. */
+        DecayAckPulse();
     }
     RenderFrame();
 }
@@ -2219,6 +2409,9 @@ void LED_Animation_Init(void)
     fury_active = 0U;
     pulsation = 0U;
     ack_frames_left = 0U;
+    ack_fade_active = 0U;
+    ack_decay_phase = 0U;
+    hold_charge = 0U;
     boot_frames = 0U;
     decay_phase = 0U;
     flare_phase = 0U;
@@ -2442,6 +2635,16 @@ void LED_Animation_SetMenu(uint8_t active, uint8_t cursor, uint8_t enabled_mask)
 uint8_t LED_Animation_MenuActive(void)
 {
     return menu_active;
+}
+
+void LED_Animation_SetCharge(uint8_t progress)
+{
+    /* Level, not event: panel_key.c pushes the current fraction of the hold on
+     * every service pass, and zero when the key is up. Nothing is remembered
+     * here, so a caller that stops calling this releases the strip -- which is
+     * the right failure direction for a signal whose whole meaning is "the
+     * finger is still down". */
+    hold_charge = progress;
 }
 
 void LED_Animation_Acknowledge(void)

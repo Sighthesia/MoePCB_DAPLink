@@ -118,6 +118,10 @@ if [ "$do_build" -eq 1 ]; then
     # The configuration descriptor is hand counted and a wrong wTotalLength is a
     # host-side "descriptor error" that names nothing useful. Walk it out of the
     # ELF before this image can be flashed.
+    #
+    # The runtime image carries BOTH personalities now (DAP v2 and USB-MIDI), so
+    # the checker validates two tables rather than one. It prints which one
+    # failed, because "descriptor error" alone cannot tell them apart.
     python3 tools/check_cfg_desc.py --quiet "build/${IMAGES[0]}.elf"
     # Every installed handler must be able to leave its trap with mret; this
     # toolchain ignores WCH's interrupt attribute and the baseband bridge would

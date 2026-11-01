@@ -94,6 +94,7 @@ LED_STUB = textwrap.dedent(
     void LED_Animation_SetLocked(uint8_t locked);
     uint8_t LED_Animation_Locked(void);
     void LED_Animation_SetMenu(uint8_t active, uint8_t cursor, uint8_t enabled_mask);
+    void LED_Animation_SetCharge(uint8_t progress);
     void LED_Animation_SetPattern(uint8_t mode);
     uint8_t LED_Animation_Pattern(void);
     void LED_Animation_SetBrightness(uint8_t level);
@@ -255,6 +256,17 @@ HARNESS = textwrap.dedent(
 
     void LED_Animation_SetLocked(uint8_t locked) { touch_locked = locked ? 1 : 0; }
     uint8_t LED_Animation_Locked(void) { return (uint8_t)touch_locked; }
+
+    static int charge_last;
+    static int charge_max;
+
+    void LED_Animation_SetCharge(uint8_t progress)
+    {
+        charge_last = progress;
+        if (progress > charge_max) {
+            charge_max = progress;
+        }
+    }
 
     void LED_Animation_SetMenu(uint8_t active, uint8_t cursor, uint8_t mask)
     {
@@ -478,6 +490,8 @@ HARNESS = textwrap.dedent(
         printf("usb_cursor_at_toggle %d\\n", usb_cursor_at_toggle);
         printf("trace %s\\n", trace);
         printf("menu_trace %s\\n", menu_trace);
+        printf("charge_last %d\\n", charge_last);
+        printf("charge_max %d\\n", charge_max);
         printf("usb_last %d\\n", usb_last);
         printf("menu_pushes %d\\n", menu_pushes);
         printf("menu_active %d\\n", menu_active_last);
@@ -797,6 +811,37 @@ class UsbRefusalTest(_Base):
         # Bit 2 set means the item still reads "enabled" (green), i.e. rolled back.
         self.assertTrue(r["menu_mask"] & (1 << 2),
                         "refused switch left item 2 reading as changed: %r" % (r,))
+
+
+class ChargeTest(_Base):
+    """Holding the key charges the strip; releasing it drops the charge.
+
+    The charge is the press's duration made visible, which is the only way the
+    menu threshold can be aimed at without counting seconds in your head.
+    """
+
+    def test_short_press_charges_then_releases(self):
+        """A 100 ms press must produce a partial charge and end at zero.
+
+        charge_max > 0 proves the ramp ran during the hold; charge_last == 0
+        proves it was released afterwards, which is what lets the pattern come
+        back. A version that forgot the release would leave the strip pinned at
+        whatever brightness the last press reached.
+        """
+        r = self._run([100])
+        self.assertGreater(r["charge_max"], 0, r)
+        self.assertLess(r["charge_max"], 255, r)
+        self.assertEqual(r["charge_last"], 0, r)
+
+    def test_hold_reaches_full_charge(self):
+        """A press at the menu threshold must reach the ceiling and hold it.
+
+        Not "approximately full": the ramp is the only indication that letting
+        go now opens the menu, so it has to actually arrive.
+        """
+        r = self._run([MENU_HOLD_MS + 200])
+        self.assertEqual(r["charge_max"], 255, r)
+        self.assertEqual(r["charge_last"], 0, r)
 
 
 class NoRadioTest(_Base):

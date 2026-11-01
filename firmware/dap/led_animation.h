@@ -183,6 +183,27 @@ void LED_Animation_Acknowledge(void);
  * interrupt. */
 void LED_Animation_ReplayBootRamp(void);
 
+/* Hold charging: while the panel key is down, a ramp that raises the strip's
+ * brightness from where it is to full, ending the moment the key has been held
+ * for the menu threshold.
+ *
+ * `progress` is 0..255 and comes from the caller's own hold timer, so this layer
+ * does not need to know how long a "menu press" is -- panel_key.c owns that
+ * number and derives the fraction. 0 clears the charge and lets the strip fall
+ * back to its pattern; 255 is "fully charged, hold it there until the finger
+ * leaves".
+ *
+ * Why the level is lifted rather than the pattern switched: the press is the
+ * same gesture whether the user means to lock the pads, open the menu or abort,
+ * and the menu threshold has to be visible without a second renderer. A ramp
+ * also gives the press a duration, which is the thing a pure flash cannot do --
+ * this is the same shape as the chest pad's anger gauge, and for the same
+ * reason: a held input needs held feedback.
+ *
+ * Only LEDs that are already lit are lifted (the same rule acknowledge() uses),
+ * so charging inside the menu does not turn its spare LEDs on. */
+void LED_Animation_SetCharge(uint8_t progress);
+
 /* A USB-MIDI Note On: light one LED on the chain immediately and let the
  * selected pattern fade it out. The LED is drawn at random and the hue rotates
  * with the note number, so pressing the same key twice does not land on the

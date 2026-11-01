@@ -42,6 +42,7 @@ RT_MAIN = os.path.join(FIRMWARE, "usb_dap_native_runtime_main.c")
 CONFIG = os.path.join(FIRMWARE, "config_store.h")
 PANEL = os.path.join(FIRMWARE, "panel_key.c")
 LIGHTS = os.path.join(FIRMWARE, "lights_touch_main.c")
+LED_HDR = os.path.join(FIRMWARE, "led_animation.h")
 
 # (description, relative path, regex, expect_present, doc anchor)
 PORT_CHECKS = [
@@ -144,6 +145,38 @@ PORT_CHECKS = [
     ("lights_touch 上电应用记忆", LIGHTS,
      r"Panel_Key_Init\(\);\s*\n\s*Panel_Key_ApplySettings\(\);", True,
      "BENCH_LOG 2026-10-30 断电记忆未生效"),
+    # acknowledge() must not invent content: only LEDs that are already lit are
+    # pulsed, or a menu with four items lights its two spare LEDs on every press.
+    # Anchored inside RenderAcknowledge(), not just anywhere: ApplyCharge() uses
+    # the same "dark stays dark" test, so an unanchored pattern would still pass
+    # with the ack rule deleted.
+    ("ack 只脉冲已亮的灯", LED,
+     r"static void RenderAcknowledge\(void\)\s*\n\{[\s\S]{0,2600}?"
+     r"if \(\(cmd_val\[i\] == 0U\) && \(flash\[i\] == 0U\)\)", True,
+     "BENCH_LOG 2026-11-01 灯效反馈"),
+    # The pulse has to fade on the twinkle's schedule, which means its own
+    # decayer -- only ripple calls DecayFlash(), so an injected pulse would sit
+    # at full brightness forever in the other styles.
+    ("ack 脉冲有自己的衰减器", LED,
+     r"static void DecayAckPulse\(void\)", True,
+     "BENCH_LOG 2026-11-01 灯效反馈"),
+    ("ack 衰减由 AdvanceFrame 驱动", LED,
+     r"AdvancePattern\(\);\s*\n\s*/\*[\s\S]{0,400}?DecayAckPulse\(\);", True,
+     "BENCH_LOG 2026-11-01 灯效反馈"),
+    # Hold charging is a level pushed in while the key is down.
+    ("长按蓄力接口存在", LED_HDR,
+     r"void LED_Animation_SetCharge\(uint8_t progress\);", True,
+     "BENCH_LOG 2026-11-01 灯效反馈"),
+    ("蓄力只抬已亮的灯", LED,
+     r"static void ApplyCharge\(void\)", True,
+     "BENCH_LOG 2026-11-01 灯效反馈"),
+    ("panel_key 按按住时长驱动蓄力", PANEL,
+     r"LED_Animation_SetCharge\(\(uint8_t\)\(\(hold_ms \* 255U\)", True,
+     "BENCH_LOG 2026-11-01 灯效反馈"),
+    # The shipped runtime image carries both personalities now.
+    ("出货镜像合并 dual 传输", RT_MAIN,
+     r"USB_Personality_Service\(\);", True,
+     "BENCH_LOG 2026-11-01 合并镜像"),
 ]
 
 

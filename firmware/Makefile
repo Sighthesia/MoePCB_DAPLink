@@ -873,12 +873,23 @@ $(USB_DAP_NATIVE_RUNTIME_MIDI_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_MIDI_TARGET)
 # firmware/tools/MIDI_MODE.md: the device disconnects and comes back, so probe
 # sessions, tty and MIDI ports all drop; Windows may want the v2 interface bound
 # to WinUSB again after switching back.
-USB_DAP_NATIVE_RUNTIME_DUAL_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_dual
+# The dual target is now an ALIAS of the shipped VCP image, which carries both
+# personalities itself. Keeping it as a separate build would mean shipping two
+# images that differ only in a characterisation detail and can drift apart -- and
+# then "which one is on the board?" becomes a question again, which is the class
+# of mistake this repository has already paid for twice.
+#
+# Cost of merging, measured: 1260 bytes of text and 152 bytes of bss over the
+# old single-personality VCP image (the second configuration descriptor, the
+# USB-MIDI glue, and one personality byte compared per EP3 packet). The DAP hot
+# path is otherwise byte-identical: USB_Descriptor_Config() is only consulted
+# during enumeration, and the per-packet test is a single compare.
+USB_DAP_NATIVE_RUNTIME_DUAL_TARGET := $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET)
 USB_DAP_NATIVE_RUNTIME_DUAL_SOURCES := $(DAP_DIR)/usb_midi.c \
                                        $(DAP_DIR)/usb_personality.c \
 
 .PHONY: usb-dap-native-runtime-dual
-usb-dap-native-runtime-dual: $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).hex $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).bin
+usb-dap-native-runtime-dual: usb-dap-native-runtime-vcp
 
 $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).elf: $(FW_VERSION_HDR) $(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
                                            $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) \
@@ -935,7 +946,7 @@ $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET)
 $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
-$(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf: $(FW_VERSION_HDR) $(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(BLE_ADAPTER_SOURCES) $(DAP_DIR)/moepcb_ble_irq.c \
+$(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf: $(FW_VERSION_HDR) $(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_DUAL_SOURCES) $(BLE_ADAPTER_SOURCES) $(DAP_DIR)/moepcb_ble_irq.c \
                                            $(DAP_DIR)/moepcb_fault_report.c \
                                            $(SRC)/Peripheral/src/ch32v20x_flash.c \
                                            $(SRC)/Peripheral/src/ch32v20x_rtc.c \
@@ -949,10 +960,11 @@ $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf: $(FW_VERSION_HDR) $(filter-out $(DAP_D
                                            $(BLE_SCHEDULER_SOURCE) $(BLE_LINKER_SCRIPT) Makefile | \
                                            $(BUILD) check-ble-sdk
 	$(CC) $(CPPFLAGS) $(BLE_SDK_CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) \
-		-DREIMU_CDC_VCP -DMOEPCB_BLE_RUNTIME -DMOEPCB_BLE_ROLE=MOEPCB_BLE_ROLE_PERIPHERAL \
+		-DREIMU_CDC_VCP -DREIMU_DUAL_TRANSPORT \
+		-DMOEPCB_BLE_RUNTIME -DMOEPCB_BLE_ROLE=MOEPCB_BLE_ROLE_PERIPHERAL \
 		-DMOEPCB_BLE_EXTERNAL_PA $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) \
 		$(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
-		$(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(BLE_ADAPTER_SOURCES) \
+		$(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_DUAL_SOURCES) $(BLE_ADAPTER_SOURCES) \
 		$(DAP_DIR)/moepcb_ble_irq.c \
 		$(DAP_DIR)/moepcb_fault_report.c \
 		$(SRC)/Peripheral/src/ch32v20x_flash.c \

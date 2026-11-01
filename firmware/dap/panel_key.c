@@ -566,7 +566,36 @@ void Panel_Key_Service(void)
 
     if (Key_Input_Active() != 0U)
     {
-        AnnounceTier(0U, Key_Input_HoldMillis());
+        uint32_t hold_ms = Key_Input_HoldMillis();
+
+        AnnounceTier(0U, hold_ms);
+
+        /* Charge the strip with the finger: brightness walks up over the same
+         * interval the menu threshold lives on, so "how much longer do I hold"
+         * is a thing the strip answers without the user knowing the number.
+         *
+         * Clamped at the threshold rather than continuing past it: once the
+         * menu is armed the gesture is decided, and a strip that kept getting
+         * brighter would imply another level exists.
+         *
+         * The value is a fraction, not a level: led_animation.c scales it against
+         * its own ceiling so the units stay in one place. */
+        if (hold_ms >= (uint32_t)PANEL_KEY_MENU_HOLD_MS)
+        {
+            LED_Animation_SetCharge(255U);
+        }
+        else
+        {
+            LED_Animation_SetCharge((uint8_t)((hold_ms * 255U) /
+                                              (uint32_t)PANEL_KEY_MENU_HOLD_MS));
+        }
+    }
+    else
+    {
+        /* Released (or never pressed): let the strip fall back to its pattern.
+         * The acknowledge pulse from the completed gesture carries the rest of
+         * the confirmation and fades on its own. */
+        LED_Animation_SetCharge(0U);
     }
 
     if (Key_Input_Released() != 0U)
