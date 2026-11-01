@@ -891,61 +891,6 @@ USB_DAP_NATIVE_RUNTIME_DUAL_SOURCES := $(DAP_DIR)/usb_midi.c \
 .PHONY: usb-dap-native-runtime-dual
 usb-dap-native-runtime-dual: usb-dap-native-runtime-vcp
 
-$(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).elf: $(FW_VERSION_HDR) $(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
-                                           $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) \
-                                           $(USB_DAP_NATIVE_RUNTIME_DUAL_SOURCES) \
-                                           $(BLE_ADAPTER_SOURCES) $(DAP_DIR)/moepcb_ble_irq.c \
-                                           $(DAP_DIR)/moepcb_fault_report.c \
-                                           $(SRC)/Peripheral/src/ch32v20x_flash.c \
-                                           $(SRC)/Peripheral/src/ch32v20x_rtc.c \
-                                           $(SRC)/Peripheral/src/ch32v20x_pwr.c \
-                                           $(SRC)/Peripheral/src/ch32v20x_bkp.c \
-                                           $(SRC)/Peripheral/src/ch32v20x_iwdg.c \
-                                           $(DEBUG)/debug.c $(STARTUP) \
-                                           $(USB_DAP_NATIVE_RUNTIME_HEADERS) \
-                                           $(DAP_DIR)/usb_midi.h \
-                                           $(DAP_DIR)/uart_dma.h \
-                                           $(DAP_DIR)/moepcb_fault_report.h \
-                                           $(BLE_SCHEDULER_SOURCE) $(BLE_LINKER_SCRIPT) Makefile | \
-                                           $(BUILD) check-ble-sdk
-	$(CC) $(CPPFLAGS) $(BLE_SDK_CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) \
-		-DREIMU_CDC_VCP -DREIMU_DUAL_TRANSPORT -DMOEPCB_BLE_RUNTIME -DMOEPCB_BLE_ROLE=MOEPCB_BLE_ROLE_PERIPHERAL \
-		-DMOEPCB_BLE_EXTERNAL_PA $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) \
-		$(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
-		$(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) \
-		$(USB_DAP_NATIVE_RUNTIME_DUAL_SOURCES) $(BLE_ADAPTER_SOURCES) \
-		$(DAP_DIR)/moepcb_ble_irq.c \
-		$(DAP_DIR)/moepcb_fault_report.c \
-		$(SRC)/Peripheral/src/ch32v20x_flash.c \
-		$(SRC)/Peripheral/src/ch32v20x_rtc.c \
-		$(SRC)/Peripheral/src/ch32v20x_pwr.c \
-		$(SRC)/Peripheral/src/ch32v20x_bkp.c \
-		$(SRC)/Peripheral/src/ch32v20x_iwdg.c $(DEBUG)/debug.c \
-		$(BLE_SCHEDULER_SOURCE) $(STARTUP) -nostdlib \
-		-T$(BLE_LINKER_SCRIPT) $(BLE_SDK_LDFLAGS) \
-		-Wl,--gc-sections,-Map=$(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).map -o $@
-	@if $(CROSS_COMPILE)nm $@ | grep -qE '^[0-9a-fA-F]+ [Tt] USB_Personality_Set$$'; then \
-		echo "PASS: dual image links the USB personality switch"; \
-	else \
-		echo "FAIL: USB_Personality_Set is missing; the menu could not switch" >&2; \
-		exit 1; \
-	fi
-	@if $(CROSS_COMPILE)nm -n $@ | awk '$$3 == "BB_IRQHandler" && $$2 ~ /^[Tt]$$/ { found = 1 } END { exit found ? 0 : 1 }'; then \
-		echo "PASS: USB+Dual+VCP+BLE runtime BB_IRQHandler is a strong definition"; \
-	else \
-		echo "FAIL: USB+Dual+VCP+BLE runtime BB_IRQHandler is missing or weak" >&2; \
-		exit 1; \
-	fi
-	$(IRQ_MRET_CHECK) $@
-	python3 tools/check_cfg_desc.py --cfg-symbol MyCfgDescrDapV2 --cfg-symbol MyCfgDescrMidi --quiet $@
-	$(SIZE) $@
-
-$(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).hex: $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).elf
-	$(OBJCOPY) -O ihex $< $@
-
-$(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_DUAL_TARGET).elf
-	$(OBJCOPY) -O binary $< $@
-
 $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf: $(FW_VERSION_HDR) $(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_DUAL_SOURCES) $(BLE_ADAPTER_SOURCES) $(DAP_DIR)/moepcb_ble_irq.c \
                                            $(DAP_DIR)/moepcb_fault_report.c \
                                            $(SRC)/Peripheral/src/ch32v20x_flash.c \
