@@ -257,6 +257,22 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
 
 /* The press gauge's rates.
  *
+ * ARM MUST BE BELOW THE PEAK THE CALLER ACTUALLY PUSHES.
+ *
+ * These were written as if the gauge could reach 255, because that is what the
+ * anger does. It cannot: panel_key.c pushes at most CIRNO_CHARGE_PEAK (160),
+ * because the charge deliberately tops out below the ceiling so the release can
+ * be the brightest instant. With ARM at 250 the tremor therefore NEVER armed --
+ * press_gauge peaked at 160 and the guard never opened. The effect on the bench
+ * was "nothing changed at all", and the host test missed it because the harness
+ * called LED_Animation_SetCharge(255) directly, exercising a path the firmware
+ * never takes.
+ *
+ * ARM is now 150, so the tremor arms as the gauge arrives at 160 and holds.
+ * Keeping it a named constant rather than inlining 150 is deliberate: the two
+ * numbers are coupled, and the assertion in test_led_brightness.py now checks
+ * that ARM < CIRNO_CHARGE_PEAK so this cannot silently regress again.
+ *
  * Rise: 3/frame, arriving from empty in 85 frames (0.85 s). The anger uses the
  * same number; the press has to be at the ceiling well before
  * PANEL_KEY_MENU_HOLD_MS (1.5 s), because the whole point is that the user can
@@ -271,16 +287,20 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
  * The anger's tremor subtracts up to CIRNO_PULSATION_MAX (160) from a full 255,
  * i.e. it swings the whole strip down to about V95. That is right for the chest:
  * it is a big deliberate gesture and the strip is held magenta throughout, so the
- * swing reads as trembling. Reused at full depth here it measured V255 -> V95,
- * which on a menu is not a tremor, it is a flicker -- and it would fight the
- * cursor highlight it is supposed to be emphasising. 48 keeps the top of the
- * swing at the ceiling and the bottom near V207, which reads as a live, breathing
- * level rather than as a strobe. */
+ * swing reads as trembling.
+ *
+ * Here the gauge tops out at CIRNO_CHARGE_PEAK (160), not 255, so the same depth
+ * would cut it to V64 -- half the charge gone, which reads as the strip failing
+ * rather than as it trembling. 24 keeps the swing at V136..V160: a fifth of the
+ * level, clearly alive, never mistakable for the effect dropping out.
+ *
+ * The depth is tied to the peak, not to the anger's absolute number, because the
+ * two gauges top out at different heights. */
 #define CIRNO_PRESS_RISE_STEP       3U
 #define CIRNO_PRESS_FALL_STEP       10U
-#define CIRNO_PRESS_PULSATION_ARM   250U
+#define CIRNO_PRESS_PULSATION_ARM   150U
 #define CIRNO_PRESS_PULSATION_STEP  2U
-#define CIRNO_PRESS_PULSATION_MAX   48U
+#define CIRNO_PRESS_PULSATION_MAX   24U
 
 /* ---- acknowledge() ---------------------------------------------------------- */
 
@@ -1229,8 +1249,16 @@ static void LedUpdate(void)
             /* The tremor, exactly as the chest does it: subtract from the max,
              * in that order, so a pixel already at 255 trembles too. Taking the
              * max only would leave the brightest pixels still and make the strip
-             * tremble unevenly. */
-            if (press_pulsation != 0U)
+             * tremble unevenly.
+             *
+             * Not inside the menu. There the strip is answering a different
+             * question -- which item will I act on -- and the cursor's own breath
+             * is already the motion that answers it. A tremor on top would fight
+             * the breath for the same pixels: measured, it pulled the cursor to
+             * V181 while its resting breath already reached V200, so holding a key
+             * made the selection DIMMER than leaving it alone. The gauge still
+             * rises in the menu; only the tremor is suppressed there. */
+            if ((press_pulsation != 0U) && (menu_active == 0U))
             {
                 uint16_t cut = (uint16_t)press_pulsation * 2U;
                 if (raw_val_half[i] > cut)

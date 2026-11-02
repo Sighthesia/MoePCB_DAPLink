@@ -219,11 +219,18 @@ PORT_CHECKS = [
     ("长按是仪表而非一次性脉冲", LED,
      r"static uint8_t press_gauge;", True,
      "BENCH_LOG 2026-11-01 灯效反馈"),
+    # Suppressed inside the menu on purpose: there the cursor's breath is the
+    # motion, and a tremor on the same pixels fought it.
     ("到顶后震颤", LED,
-     r"if \(press_pulsation != 0U\)", True,
+     r"if \(\(press_pulsation != 0U\) && \(menu_active == 0U\)\)", True,
      "BENCH_LOG 2026-11-01 灯效反馈"),
-    ("震颤深度小于怒气", LED,
-     r"#define CIRNO_PRESS_PULSATION_MAX   48U", True,
+    # The arm must be below the peak the caller actually pushes, or it never fires.
+    ("震颤阈值可达", LED,
+     r"#define CIRNO_PRESS_PULSATION_ARM   150U", True,
+     "BENCH_LOG 2026-11-01 灯效反馈"),
+    # Depth is tied to this gauge's own peak (160), not the anger's (255).
+    ("震颤深度适配本仪表", LED,
+     r"#define CIRNO_PRESS_PULSATION_MAX   24U", True,
      "BENCH_LOG 2026-11-01 灯效反馈"),
     # Moving the cursor must darken the old item in one frame.
     ("光标移动立即熄灭旧项", LED,

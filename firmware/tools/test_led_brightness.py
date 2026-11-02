@@ -37,6 +37,7 @@ Usage: python3 firmware/tools/test_led_brightness.py
 """
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -220,7 +221,7 @@ int main(void)
         }
         printf("menu_idle_item %d\n", (int)idle_before);
 
-        LED_Animation_SetCharge(255);
+        LED_Animation_SetCharge(CIRNO_CHARGE_PEAK);
         step_ms(1200);              /* the gauge needs ~850 ms to arrive */
         cursor_after = max_value();
         idle_after = px_value(1);
@@ -263,15 +264,23 @@ int main(void)
         printf("held_breath_swing %d\n", (int)(held_hi - held_lo));
     }
 
-    /* A full charge inside the menu must reach the ceiling and then tremble:
-     * the tremor means the value is not constant once it has arrived. */
+    /* A full charge with the menu CLOSED must tremble. Inside the menu the tremor
+     * is suppressed on purpose -- the cursor's breath is the motion there -- so
+     * testing it inside would assert behaviour the firmware does not have. */
+    LED_Animation_SetMenu(0, 0, 0x7);
+    step_ms(600);
+    LED_Animation_SetCharge(0);
+    step_ms(600);
     {
         uint8_t settled_lo = 255, settled_hi = 0;
         int saw_tremor = 0;
         uint8_t prev = 0;
         int changes = 0;
 
-        LED_Animation_SetCharge(255);
+        /* CIRNO_CHARGE_PEAK, not 255: this is the most the firmware ever pushes.
+         * Using 255 here made the suite pass while the real board showed no
+         * tremor at all, because the arm threshold sat above the real peak. */
+        LED_Animation_SetCharge(CIRNO_CHARGE_PEAK);
         step_ms(2000);              /* let the gauge arrive and the tremor arm */
         prev = max_value();
         for (f = 0; f < 120; ++f) {
@@ -318,6 +327,44 @@ def _cc():
         if found:
             return found
     return None
+
+
+_LED_C = os.path.join(DAP_DIR, "led_animation.c")
+_LED_HDR = os.path.join(DAP_DIR, "led_animation.h")
+
+
+def _define(name, path):
+    """Read a `#define NAME <n>U` out of a real source file.
+
+    Reading the numbers from the sources rather than restating them is what lets
+    TremorArmReachableTest assert a RELATIONSHIP between two constants that live
+    in different files -- the check that was missing when the arm threshold sat
+    above the peak the firmware actually pushes.
+    """
+    with open(path, "r", encoding="utf-8") as handle:
+        match = re.search(r"#define\s+%s\s+(\d+)U" % name, handle.read())
+    if match is None:
+        raise AssertionError("%s not found in %s" % (name, path))
+    return int(match.group(1))
+
+
+class TremorArmReachableTest(unittest.TestCase):
+    """The tremor's arm threshold must be below the peak the caller pushes.
+
+    This is a separate test because it is a pure relationship between two
+    constants, and it is the one check that would have caught the worst bug in
+    this module's history: the arm sat at 250 while panel_key.c never pushes past
+    CIRNO_CHARGE_PEAK (160), so the tremor never armed and the whole held-press
+    effect was dead on the board while every behavioural test passed.
+    """
+
+    def test_arm_is_below_the_real_peak(self):
+        peak = _define("CIRNO_CHARGE_PEAK", _LED_HDR)
+        arm = _define("CIRNO_PRESS_PULSATION_ARM", _LED_C)
+        self.assertLess(
+            arm, peak,
+            "the tremor arms at %d but the caller never pushes past %d, so it "
+            "can never arm" % (arm, peak))
 
 
 class LedBrightnessTest(unittest.TestCase):
@@ -386,7 +433,12 @@ class LedBrightnessTest(unittest.TestCase):
 
         self.assertGreater(low, rest, "a third of a charge must brighten")
         self.assertGreater(high, low, "a full charge must be brighter still")
-        self.assertEqual(held, high, "the charge must not keep climbing")
+        # The gauge arrives at the peak and then tremors, so "does not keep
+        # climbing" means "stays within the tremor band around the peak", not
+        # "equals one sample".
+        self.assertLessEqual(abs(held - high), 40,
+                             "the charge must settle near the peak, not climb "
+                             "(%d vs %d)" % (held, high))
         self.assertLess(high, 255, "the charge must leave headroom for the release")
 
     def test_release_pulse_is_brighter_than_the_charge(self):
@@ -476,8 +528,10 @@ class LedBrightnessTest(unittest.TestCase):
                            "the tremor must be visible (swing %d)" % (high - low))
         # But it must stay a tremor: a swing that reaches back down the whole
         # range reads as a strobe and fights the cursor highlight.
-        self.assertGreater(low, 150,
-                           "the tremor must stay near the ceiling (dipped to %d)"
+        # The gauge tops out at CIRNO_CHARGE_PEAK (160), so the tremor dips to
+        # roughly 160 minus its depth. The bound is set from that, not from 255.
+        self.assertGreater(low, 120,
+                           "the tremor must stay near the peak (dipped to %d)"
                            % low)
 
     def test_breath_survives_a_hold(self):
