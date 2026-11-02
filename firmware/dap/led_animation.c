@@ -309,7 +309,17 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
 #define CIRNO_MENU_IDLE_VALUE    24U   /* non-cursor item, lit */
 #define CIRNO_MENU_CURSOR_VALUE  160U  /* the one the cursor is on */
 #define CIRNO_MENU_SAT           255U
-#define CIRNO_MENU_ITEMS         4U    /* one LED per item, see panel_key.h   */
+#define CIRNO_MENU_ITEMS         4U
+
+/* Ceiling for the press lift: 255, and nothing style-specific.
+ *
+ * The lift is added to the ACTUAL value in LedUpdate(), so the only real
+ * constraint is that the sum cannot wrap; it is computed in uint16 and clamped
+ * here. It must never be clamped to something the running pattern would draw:
+ * an earlier version capped it at icy's flare table (65 at level 1) while the
+ * menu's cursor sits at 160, so every confirmation CLAMPED DOWN and squashed the
+ * menu to a flat value. A lift that darkens is not a lift. */
+#define CIRNO_PULSE_CEILING 255U    /* one LED per item, see panel_key.h   */
 
 /* Boot ramp, two passes along the chain. The strip comes up dark; the first
  * pass lights each LED to a neutral highlight, one after another, until the
@@ -503,6 +513,18 @@ static uint8_t pulsation;
 /* Breath clock for the menu cursor, stepped in LedUpdate() like the other
  * shared timebases. */
 static uint8_t breath_cnt;
+
+/* The press lift: pulse and hold charge, and the max of the two for this frame.
+ *
+ * Applied to raw_val_half in LedUpdate() -- the ACTUAL layer, after the chase --
+ * not to cmd_val[]. cmd_val is a target the chase walks toward over ~30 frames,
+ * so a confirmation written there arrives far too late to read as a response.
+ * See the comment at the point of use. */
+static uint8_t pulse_level;   /* decaying confirmation, 0..255               */
+static uint8_t pulse_phase;   /* decay phase, shared by every pulse          */
+static uint8_t hold_charge;   /* 0..CIRNO_CHARGE_PEAK, pushed in while held  */
+static uint8_t press_lift;    /* max(pulse, charge) for the current frame    */
+static uint8_t menu_breath;   /* cursor breath offset, 0..CIRNO_MENU_BREATH_DEPTH */
 
 /* Frames remaining of the eased hue transition that follows a key release.
  *
@@ -934,6 +956,12 @@ static void LedUpdate(void)
     /* Mood overlay: the block MoePCB::update() puts at the top of its per-LED
      * loop, applied to cmd_* at the head of the loop below. See there. */
 
+    /* Resolve the frame's single lift before any LED is drawn. Max, not sum:
+     * the pulse and the charge are the same signal at different intensities, and
+     * adding them would make releasing a fully charged press twice as bright as
+     * any other confirmation. */
+    press_lift = (pulse_level > hold_charge) ? pulse_level : hold_charge;
+
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
         int16_t step_q;
@@ -1039,6 +1067,112 @@ static void LedUpdate(void)
         if (snap_pending[i] != 0U)
         {
             LedSnap(i);
+        }
+
+        /* The menu cursor's breath, on the ACTUAL layer for the same reason as
+         * the lift below. Only the cursor: the other items must hold still so
+         * the eye has something steady to compare the moving one against. */
+        if ((menu_breath != 0U) && (menu_active != 0U) &&
+            (i == menu_cursor) && (hold_charge == 0U))
+        {
+            uint16_t breath_half = (uint16_t)((CIRNO_MENU_CURSOR_VALUE +
+                                               menu_breath) * 2U);
+            if (raw_val_half[i] < breath_half)
+            {
+                raw_val_half[i] = breath_half;
+            }
+        }
+
+        /* The press lift, on the ACTUAL layer and after the chase -- the same
+         * place, and for the same reason, as the anger gauge's lift just below.
+         *
+         * This was originally written against cmd_val[], one layer up, and it
+         * did not work. cmd_val is a target: the chase walks raw_val_half toward
+         * it at delta/30 per frame, so a lift applied there arrives over about
+         * thirty frames. Measured on the host harness, a full charge took two
+         * seconds to reach its value and a threshold pulse peaked ~400 ms late
+         * and only ~50 levels above where it started. Both are far outside what
+         * an eye reads as "the board answered", which is exactly the complaint.
+         *
+         * Writing raw here makes the confirmation instant, like the chest pad's
+         * anger, which is the only other held input on this board. */
+        if (press_lift != 0U)
+        {
+            uint16_t floor_half;
+
+            /* Inside the menu the lift belongs to the cursor alone: lifting all
+             * four items together shrinks the cursor's lead exactly while the
+             * user is deciding where to let go. */
+            if ((menu_active != 0U) && (i != menu_cursor))
+            {
+                continue;
+            }
+
+            /* Nothing dark gets lit -- the menu's spare LEDs, a star pattern's
+             * unstruck points, a boot ramp's not-yet-lit slots. */
+            if (raw_val_half[i] == 0U)
+            {
+                continue;
+            }
+
+            /* The lift is a FLOOR, not an increment.
+             *
+             * Both of the other rules were wrong, and in opposite directions:
+             *
+             * Adding a fixed amount saturated instantly, because icy rests at V3
+             * and any charge at all is a huge fraction of 3.
+             *
+             * Scaling the remaining headroom was worse: it made a one-third
+             * charge (80) jump V3 to 228, so the strip had two visible states --
+             * resting and full -- and no ramp in between. The headroom near V3 is
+             * almost the whole range, so a fraction of it is almost all of it.
+             *
+             * A floor gives what the gesture actually means: "the strip is at
+             * least this bright while the press is being heard". At V3 a third
+             * of a charge shows V48, a full charge shows V160 (the peak), and a
+             * release shows V255 -- a real, monotonic ramp with no saturation
+             * anywhere along it. It also cannot dim anything, because a floor
+             * never lowers a value already above it.
+             *
+             * Saturated pixels simply stay put, which is correct: a pattern that
+             * already draws brighter than the press level should not be pulled
+             * down to it. */
+            /* Inside the menu the floor is measured from the cursor's own
+             * level, not from zero.
+             *
+             * A fixed floor of press_lift is wrong here: the cursor already
+             * rests at CIRNO_MENU_CURSOR_VALUE and breathes above it, so a
+             * charge that reached only the cursor's resting level would be
+             * DARKER than the breath it replaced -- holding the key would dim
+             * the selection. The floor is therefore the cursor's level plus the
+             * charge's headroom, so holding always reads as brighter than idle
+             * and the charge is still what the finger is moving. */
+            if ((menu_active != 0U) && (i == menu_cursor))
+            {
+                uint16_t span = (uint16_t)CIRNO_PULSE_CEILING -
+                                (uint16_t)CIRNO_MENU_CURSOR_VALUE;
+                floor_half = (uint16_t)(CIRNO_MENU_CURSOR_VALUE +
+                                        (uint16_t)(((uint32_t)span *
+                                                    (uint32_t)press_lift) /
+                                                   255U));
+                floor_half *= 2U;
+            }
+            else
+            {
+                floor_half = (uint16_t)press_lift * 2U;
+            }
+            if (raw_val_half[i] < floor_half)
+            {
+                raw_val_half[i] = floor_half;
+            }
+
+            /* Saturation only as far as the lift goes: a full charge renders the
+             * hue at full vividness, a half charge half so. Pinning it to the
+             * top on a small lift would read as a colour change, not a lift. */
+            if (raw_sat[i] < press_lift)
+            {
+                raw_sat[i] = press_lift;
+            }
         }
 
         /* Anger's hard lift, the other half of the overlay and the reason a
@@ -2109,28 +2243,6 @@ static uint8_t CirnoAckCeiling(void)
  * every CIRNO_DECAY_STEPS frames) so a press fades like a flare rather than
  * vanishing after 60 ms. */
 
-static uint8_t pulse_level;   /* current lift, 0..255                        */
-static uint8_t pulse_phase;   /* decay phase, shared by every pulse          */
-static uint8_t hold_charge;   /* 0..CIRNO_CHARGE_PEAK, pushed in while held  */
-
-/* Ceiling for the lift: 255, and nothing style-specific.
- *
- * This used to return the running pattern's own brightest table entry (icy's
- * flare table, rainbow's twinkle table) on the theory that a confirmation should
- * not exceed what the pattern itself would draw. That was wrong, and it produced
- * the worst bug in this file: the ceiling is an absolute VALUE, but the menu's
- * values are not in the pattern's space. With the pattern still icy at level 1
- * the ceiling was 65, while the menu's cursor sits at 160 -- so every lift
- * CLAMPED DOWN, and holding the key or pressing it squashed the menu to a flat
- * 65. That is why the cursor was indistinguishable, why the charge was invisible
- * inside the menu and why the threshold pulse could not be seen: all three were
- * being darkened by the thing meant to brighten them.
- *
- * 255 is the only real constraint. The sum is computed in uint16 and clamped
- * here, so it cannot wrap, and because lift is never negative the result can
- * never be below what the layer underneath drew -- a confirmation that darkens
- * something is not a confirmation. */
-#define CIRNO_PULSE_CEILING 255U
 
 /* Raise the pulse to `level`, never lowering one already running.
  *
@@ -2189,71 +2301,6 @@ static void PulseDecay(void)
     }
 }
 
-/* Draw the pulse and the charge over the frame the layer underneath produced.
- *
- * Both are lifts and both obey the same rule: dark stays dark. The menu's two
- * spare LEDs, a star pattern's unstruck points and a boot ramp's not-yet-lit
- * positions are all cmd_val == 0, and a confirmation must not invent content --
- * this is the defect that had the menu claiming six items.
- *
- * The charge and the pulse are max()ed rather than added: they mean the same
- * thing (this press is being heard) at different intensities, and adding them
- * would make the release of a fully charged press twice as bright as any other
- * confirmation. */
-static void ApplyPulse(void)
-{
-    uint8_t i;
-    uint8_t lift = (pulse_level > hold_charge) ? pulse_level : hold_charge;
-
-    if (lift == 0U)
-    {
-        return;
-    }
-
-    for (i = 0U; i < WS2812_LED_COUNT; ++i)
-    {
-        uint16_t sum;
-
-        if (cmd_val[i] == 0U)
-        {
-            continue;
-        }
-
-        /* Inside the menu the hold lifts the CURSOR only.
-         *
-         * Everywhere else the lift means "the press is being heard", and it
-         * applies to the whole lit strip. In the menu the question the finger is
-         * asking is different -- which item will I act on -- and lifting all
-         * four together flattened the only thing that answers it: at a full
-         * charge the idle items reached 184 while the cursor was clamped at 255,
-         * so the cursor's lead shrank from 136 to 71 exactly when the user was
-         * deciding where to let go.
-         *
-         * The lift is a confirmation of the press, not a change of what is
-         * selected, so the cursor is the right and only place for it. */
-        if ((menu_active != 0U) && (i != menu_cursor))
-        {
-            continue;
-        }
-
-        sum = (uint16_t)cmd_val[i] + (uint16_t)lift;
-        if (sum > (uint16_t)CIRNO_PULSE_CEILING)
-        {
-            sum = (uint16_t)CIRNO_PULSE_CEILING;
-        }
-        cmd_val[i] = (uint8_t)sum;
-
-        /* Saturation is raised only as far as the lift goes: a fully charged
-         * press renders its hue at full vividness, a half charge half so. The
-         * patterns are mostly pastels, and pinning saturation to the top on a
-         * small lift would read as a colour change rather than as a lift. */
-        if (cmd_sat[i] < lift)
-        {
-            cmd_sat[i] = lift;
-        }
-    }
-}
-
 /* Breathe the menu's cursor.
  *
  * The cursor is the one thing in the menu that can change while the finger is
@@ -2281,6 +2328,7 @@ static void RenderMenuCursorBreath(void)
 
     if (menu_active == 0U || cursor >= WS2812_LED_COUNT)
     {
+        menu_breath = 0U;
         return;
     }
 
@@ -2291,6 +2339,9 @@ static void RenderMenuCursorBreath(void)
      * so the breath resumes mid-cycle instead of restarting. */
     if (hold_charge != 0U)
     {
+        /* Frozen while held: the charge is the only thing allowed to move, so
+         * the user can attribute every change to the finger. */
+        menu_breath = 0U;
         return;
     }
 
@@ -2305,7 +2356,15 @@ static void RenderMenuCursorBreath(void)
     offset = (uint8_t)((phase * (uint32_t)CIRNO_MENU_BREATH_DEPTH) /
                        (period / 2U));
 
-    cmd_val[cursor] = (uint8_t)(CIRNO_MENU_CURSOR_VALUE + offset);
+    /* Remembered rather than written to cmd_val[]: the breath goes on the
+     * ACTUAL layer in LedUpdate(), beside the press lift.
+     *
+     * Writing cmd_val made the breath chase-dependent and visibly wrong: the
+     * chase attenuates an oscillation (it can only move delta/30 per frame) and
+     * lags it, so the measured swing was 133..198 instead of 160..200, and the
+     * cursor sat below its own level. Anything that has to be seen moving at a
+     * known amplitude belongs on the layer that is not smoothed. */
+    menu_breath = offset;
 }
 
 static void RenderMenu(void)
@@ -2368,9 +2427,8 @@ static void RenderFrame(void)
      * from "angry or locked" and never from fury_active alone keeps the
      * steady light from being interrupted by confirmations that pass through.
      *
-     * A confirmation no longer takes the strip over (see ApplyPulse()), so
-     * this is now the only thing that ever decides the backlight -- the old
-     * "acknowledge owns it" branch is gone with the renderer it belonged to. */
+     * A confirmation never takes the strip over -- see press_lift in
+     * LedUpdate() -- so this is the only thing that decides the backlight. */
     Backlight_Set(((fury_active != 0U) || (lock_indicator != 0U)) ? 1U : 0U);
 
     {
@@ -2406,7 +2464,6 @@ static void RenderFrame(void)
     /* Last, so it lifts whatever was just drawn -- pattern, menu or activity --
      * by one rule, and so the confirmation can never be dimmed by the layer
      * underneath finishing its own transition afterwards. */
-    ApplyPulse();
 
     LedUpdate();
 }
@@ -2502,6 +2559,8 @@ void LED_Animation_Init(void)
     rainbow_cnt_q8 = 0U;
     gaming_cnt = 0U;
     general_cnt = 0U;
+    press_lift = 0U;
+    menu_breath = 0U;
     activity_gauge = 0U;
     event_wait = 4U; /* first sparkle lands almost immediately */
     ripple_head = 0U;
@@ -2732,7 +2791,7 @@ void LED_Animation_Acknowledge(void)
      *
      * The reference blocks for 60 ms and blanks the strip; this raises a lift
      * that the next frames walk back down on the twinkle's schedule. See
-     * ApplyPulse() for why it is an overlay and not a renderer.
+     * press_lift in LedUpdate() for why it is a lift on the actual layer.
      *
      * Raising, never assigning: a second confirmation arriving mid-fade must
      * not shorten the first one's tail, and the phase is left alone for the

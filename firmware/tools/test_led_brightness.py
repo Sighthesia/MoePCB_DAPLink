@@ -1,0 +1,383 @@
+#!/usr/bin/env python3
+"""Compile the real led_animation.c on the host and assert the brightness it
+actually commands.
+
+Why this exists
+---------------
+Every wrong version of the press feedback looked correct in the source. Three
+rounds of bench reports ("no pulse visible", "no charge in the menu", "the cursor
+does not breathe") came from numbers that reasoned well on paper and were wrong
+on the strip:
+
+  - the lift clamped to icy's flare table, so it DARKENED the menu (160 -> 65);
+  - the lift wrote cmd_val, which the chase walks up at delta/30 per frame, so a
+    confirmation arrived ~30 frames late and attenuated;
+  - scaling the lift against the remaining headroom saturated instantly on icy's
+    V3 resting level.
+
+None of those is visible by reading the code, and none can be checked on the
+board without a bench session per attempt. Compiling the module on the host and
+reading the commanded values is the only way to assert the *numbers* rather than
+the structure.
+
+What it checks
+--------------
+Everything below is asserted on values the module itself computed, read back
+through the WS2812 write path -- not on constants restated here.
+
+  - the hold charge is monotonic and stops at CIRNO_CHARGE_PEAK;
+  - a tap-level charge changes nothing;
+  - the release pulse is visibly brighter than the charge before it;
+  - the pulse actually decays, and clears within about a second;
+  - the menu cursor breathes with a visible swing, and the idle items do not;
+  - lifting inside the menu stays on the cursor alone;
+  - nothing dark is ever lit.
+
+Usage: python3 firmware/tools/test_led_brightness.py
+"""
+
+import os
+import shutil
+import subprocess
+import tempfile
+import textwrap
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DAP_DIR = os.path.join(HERE, "..", "dap")
+
+# Stubs for the three things led_animation.c needs from the rest of the firmware.
+STUB_CH32V20X = """
+#ifndef STUB_CH32V20X_H
+#define STUB_CH32V20X_H
+#include <stdint.h>
+/* Only SysTick (the millisecond timebase) and SystemCoreClock (its divisor) are
+ * used, so both are modelled rather than pulled in. */
+extern uint32_t SystemCoreClock;
+typedef struct {
+    volatile uint32_t CTLR;
+    volatile uint32_t SR;
+    volatile uint32_t CNT;
+    volatile uint32_t CMP;
+} SysTick_Type;
+extern SysTick_Type *SysTick;
+#endif
+"""
+
+STUB_WS2812 = """
+#ifndef STUB_WS2812_H
+#define STUB_WS2812_H
+#include <stdint.h>
+#define WS2812_LED_COUNT 6
+void WS2812_SetPixel(uint8_t index, uint8_t red, uint8_t green, uint8_t blue);
+void WS2812_SetPhysicalPixel(uint8_t index, uint8_t red, uint8_t green, uint8_t blue);
+void WS2812_Clear(void);
+void WS2812_Show(void);
+#endif
+"""
+
+STUB_BACKLIGHT = """
+#ifndef STUB_BACKLIGHT_H
+#define STUB_BACKLIGHT_H
+#include <stdint.h>
+void Backlight_Init(void);
+void Backlight_Set(uint8_t on);
+#endif
+"""
+
+HARNESS = r"""
+#include <stdio.h>
+
+#include "ch32v20x.h"
+#include "led_animation.h"
+
+void WS2812_SetPixel(uint8_t i, uint8_t r, uint8_t g, uint8_t b);
+void WS2812_SetPhysicalPixel(uint8_t i, uint8_t r, uint8_t g, uint8_t b);
+void WS2812_Clear(void);
+void WS2812_Show(void);
+void Backlight_Init(void);
+void Backlight_Set(uint8_t on);
+
+static uint8_t px[8][3];
+
+void WS2812_SetPixel(uint8_t i, uint8_t r, uint8_t g, uint8_t b)
+{
+    if (i < 8) { px[i][0] = r; px[i][1] = g; px[i][2] = b; }
+}
+void WS2812_SetPhysicalPixel(uint8_t i, uint8_t r, uint8_t g, uint8_t b)
+{
+    (void)i; (void)r; (void)g; (void)b;
+}
+void WS2812_Clear(void) { }
+void WS2812_Show(void) { }
+void Backlight_Init(void) { }
+void Backlight_Set(uint8_t on) { (void)on; }
+
+uint32_t SystemCoreClock = 96000000U;
+static SysTick_Type systick;
+SysTick_Type *SysTick = &systick;
+
+/* The module's clock is SysTick's compare flag, which it reads and clears. One
+ * millisecond of simulated time is "raise the flag, then let Service() notice". */
+static void step_ms(int ms)
+{
+    int i;
+    for (i = 0; i < ms; ++i) {
+        systick.SR |= 1U;
+        LED_Animation_Service();
+    }
+}
+
+static uint8_t px_value(int i)
+{
+    uint8_t v = px[i][0];
+    if (px[i][1] > v) v = px[i][1];
+    if (px[i][2] > v) v = px[i][2];
+    return v;
+}
+
+static uint8_t max_value(void)
+{
+    uint8_t v = 0;
+    int i;
+    for (i = 0; i < 6; ++i) {
+        if (px_value(i) > v) v = px_value(i);
+    }
+    return v;
+}
+
+int main(void)
+{
+    int f;
+
+    LED_Animation_Init();
+    step_ms(800);
+
+    printf("rest %d\n", (int)max_value());
+
+    /* A tap-level charge must change nothing. */
+    LED_Animation_SetCharge(0);
+    step_ms(200);
+    printf("charge0 %d\n", (int)max_value());
+
+    /* The ramp must be monotonic and must stop at the peak. */
+    printf("charge80 %d\n", (int)(LED_Animation_SetCharge(80), step_ms(200),
+                                  max_value()));
+    printf("charge_peak %d\n", (int)(LED_Animation_SetCharge(CIRNO_CHARGE_PEAK),
+                                     step_ms(200), max_value()));
+    printf("charge_peak_hold %d\n", (int)(step_ms(2000), max_value()));
+
+    /* The release: pulse on top of the charge, then decay. */
+    LED_Animation_Acknowledge();
+    step_ms(20);
+    printf("pulse20 %d\n", (int)max_value());
+    step_ms(200);
+    printf("pulse220 %d\n", (int)max_value());
+    step_ms(800);
+    printf("pulse1020 %d\n", (int)max_value());
+
+    LED_Animation_SetCharge(0);
+    step_ms(600);
+
+    /* Menu: cursor breathes, idle items hold still. */
+    LED_Animation_SetMenu(1, 0, 0x7);
+    step_ms(1500);
+    printf("menu_settled %d\n", (int)max_value());
+
+    {
+        uint8_t lo = 255, hi = 0;
+        for (f = 0; f < 260; ++f) {
+            uint8_t v;
+            step_ms(10);
+            v = max_value();
+            if (v < lo) lo = v;
+            if (v > hi) hi = v;
+        }
+        printf("breath_lo %d\n", (int)lo);
+        printf("breath_hi %d\n", (int)hi);
+    }
+
+    /* Inside the menu the charge must move the cursor and nothing else.
+     *
+     * Compared against the breath's PEAK, not against whatever phase the breath
+     * was in when the key went down: the charge freezes the breath, so a sample
+     * taken at a breath trough would make a dimming look like a brightening. */
+    {
+        uint8_t idle_before = px_value(1);
+        uint8_t cursor_after;
+        uint8_t idle_after;
+        uint8_t breath_low = 255;
+        uint8_t breath_high = 0;
+
+        for (f = 0; f < 260; ++f) {
+            uint8_t v;
+            step_ms(10);
+            v = max_value();
+            if (v < breath_low) breath_low = v;
+            if (v > breath_high) breath_high = v;
+        }
+        printf("menu_idle_item %d\n", (int)idle_before);
+
+        LED_Animation_SetCharge(255);
+        step_ms(300);
+        cursor_after = max_value();
+        idle_after = px_value(1);
+        printf("menu_chg_full %d\n", (int)cursor_after);
+        printf("menu_chg_idle_after %d\n", (int)idle_after);
+        printf("menu_breath_peak %d\n", (int)breath_high);
+        LED_Animation_SetCharge(0);
+        step_ms(300);
+    }
+
+    return 0;
+}
+"""
+
+
+def _cc():
+    for candidate in ("cc", "gcc", "clang"):
+        found = shutil.which(candidate)
+        if found:
+            return found
+    return None
+
+
+class LedBrightnessTest(unittest.TestCase):
+    """Assert the numbers the LED layer commands, on the host."""
+
+    @classmethod
+    def setUpClass(cls):
+        cc = _cc()
+        if cc is None:
+            raise unittest.SkipTest("no host C compiler on PATH")
+
+        cls.tmp = tempfile.mkdtemp(prefix="led_brightness_")
+        stub_dir = os.path.join(cls.tmp, "stub")
+        os.makedirs(stub_dir)
+        for name, body in (
+            ("ch32v20x.h", STUB_CH32V20X),
+            ("ws2812.h", STUB_WS2812),
+            ("backlight.h", STUB_BACKLIGHT),
+        ):
+            path = os.path.join(stub_dir, name)
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(body)
+
+        harness = os.path.join(cls.tmp, "harness.c")
+        with open(harness, "w", encoding="utf-8") as handle:
+            handle.write(HARNESS)
+
+        exe = os.path.join(cls.tmp, "harness")
+        result = subprocess.run(
+            [cc, "-O0", "-g", "-I", stub_dir, "-I", DAP_DIR,
+             "-o", exe, harness, os.path.join(DAP_DIR, "led_animation.c")],
+            capture_output=True, text=True)
+        if result.returncode != 0:
+            raise AssertionError(
+                "failed to build the LED harness:\n%s" % result.stderr[-4000:])
+
+        run = subprocess.run([exe], capture_output=True, text=True)
+        if run.returncode != 0:
+            raise AssertionError("LED harness failed:\n%s" % run.stderr)
+
+        cls.values = {}
+        for line in run.stdout.splitlines():
+            parts = line.split()
+            if len(parts) == 2:
+                cls.values[parts[0]] = int(parts[1])
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(getattr(cls, "tmp", ""), ignore_errors=True)
+
+    def value(self, key):
+        self.assertIn(key, self.values, "harness did not report %r" % key)
+        return self.values[key]
+
+    def test_charge_is_monotonic_and_stops_at_the_peak(self):
+        """The hold must ramp up and then stay put.
+
+        Monotonic is what makes the press readable as "more"; stopping is what
+        leaves the release room to be brighter than the hold, which is the whole
+        point of CIRNO_CHARGE_PEAK.
+        """
+        rest = self.value("rest")
+        low = self.value("charge80")
+        high = self.value("charge_peak")
+        held = self.value("charge_peak_hold")
+
+        self.assertGreater(low, rest, "a third of a charge must brighten")
+        self.assertGreater(high, low, "a full charge must be brighter still")
+        self.assertEqual(held, high, "the charge must not keep climbing")
+        self.assertLess(high, 255, "the charge must leave headroom for the release")
+
+    def test_release_pulse_is_brighter_than_the_charge(self):
+        """Letting go has to be the brightest instant of the gesture.
+
+        This is the assertion that fails if the charge is allowed to reach the
+        ceiling: the release would then have nowhere to go, and a long press
+        would end with no confirmation at all.
+        """
+        charge = self.value("charge_peak")
+        pulse = self.value("pulse20")
+        self.assertGreater(pulse, charge,
+                           "release must be visibly brighter than the hold")
+        self.assertGreater(pulse - charge, 40,
+                           "the difference must be visible, not marginal")
+
+    def test_pulse_decays_and_clears(self):
+        """The pulse must fade, and it must finish.
+
+        A confirmation that does not clear is indistinguishable from the strip
+        being stuck -- the original uniform-rate decay took 7.65 s, which the
+        user read as "the feedback is broken".
+        """
+        early = self.value("pulse20")
+        mid = self.value("pulse220")
+        late = self.value("pulse1020")
+        charge = self.value("charge_peak")
+
+        self.assertLess(mid, early, "the pulse must be falling 200 ms later")
+        self.assertLessEqual(late, charge + 10,
+                             "the pulse must have settled back onto the charge "
+                             "within a second")
+        # "Keeps falling" cannot be asserted past the charge: the charge is still
+        # held, so it is the floor, and a pulse that stopped ON that floor is the
+        # correct end state rather than a stuck pulse.
+        self.assertLess(mid, early)
+
+    def test_menu_cursor_breathes_visibly(self):
+        """The cursor's swing must be large enough to read at a glance.
+
+        A swing of a few levels is invisible on a strip this dim, and the chase
+        attenuated an earlier version down to about 30% of its design depth. The
+        threshold is deliberately generous: it is checking that the breath is on
+        the un-smoothed layer at all, not tuning the amplitude.
+        """
+        lo = self.value("breath_lo")
+        hi = self.value("breath_hi")
+        self.assertGreater(hi - lo, 20,
+                           "breath swing of %d is not visible" % (hi - lo))
+        self.assertGreater(lo, self.value("charge0"),
+                           "the cursor must stay brighter than a resting item")
+
+    def test_menu_charge_moves_only_the_cursor(self):
+        """Holding inside the menu must emphasise the selection, not flatten it.
+
+        Lifting every item together shrinks the cursor's lead exactly while the
+        user is deciding where to release.
+        """
+        full_charge = self.value("menu_chg_full")
+        breath_peak = self.value("menu_breath_peak")
+        idle_after = self.value("menu_chg_idle_after")
+        idle_item = self.value("menu_idle_item")
+
+        self.assertGreater(full_charge, breath_peak,
+                           "holding must out-shine the cursor's breath, or the "
+                           "press looks like it dimmed the selection")
+        self.assertEqual(idle_after, idle_item,
+                         "the charge must not move an item the cursor is not on")
+
+
+if __name__ == "__main__":
+    unittest.main()

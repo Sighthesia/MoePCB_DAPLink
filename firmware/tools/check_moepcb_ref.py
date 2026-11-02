@@ -148,15 +148,19 @@ PORT_CHECKS = [
      "BENCH_LOG 2026-10-30 断电记忆未生效"),
     # acknowledge() must not invent content: only LEDs that are already lit are
     # pulsed, or a menu with four items lights its two spare LEDs on every press.
-    # The confirmation must be an overlay, not a renderer: as a renderer it owned
-    # the strip for N frames, which is what let it light dark LEDs, froze the
-    # menu cursor, and made each press land at a different brightness.
-    ("确认改为叠加层", LED,
-     r"static void ApplyPulse\(void\)", True,
+    # The lift must act on the ACTUAL layer, after the chase. Written against
+    # cmd_val it arrives ~30 frames late and attenuated, which is why the bench
+    # saw no pulse at all.
+    ("确认写在实际层", LED,
+     # The span is long because the block explains three rejected designs; anchor on
+# the statement rather than keeping the window tight.
+     r"if \(press_lift != 0U\)[\s\S]{0,4000}?raw_val_half\[i\] = floor_half;", True,
      "BENCH_LOG 2026-11-01 灯效反馈"),
-    ("叠加层只抬已亮的灯", LED,
-     r"static void ApplyPulse\(void\)\s*\n\{[\s\S]{0,1800}?"
-     r"if \(cmd_val\[i\] == 0U\)\s*\n\s*\{\s*\n\s*continue;", True,
+    ("确认不再走 cmd_val", LED,
+     r"static void ApplyPulse\(void\)", False,
+     "BENCH_LOG 2026-11-01 灯效反馈"),
+    ("暗处不被点亮", LED,
+     r"if \(raw_val_half\[i\] == 0U\)\s*\n\s*\{\s*\n\s*continue;", True,
      "BENCH_LOG 2026-11-01 灯效反馈"),
     ("不再有独占渲染的 ack 分支", LED,
      r"RenderAcknowledge\(\)", False,
@@ -208,8 +212,10 @@ PORT_CHECKS = [
      r"static void RenderMenuCursorBreath\(void\)", True,
      "BENCH_LOG 2026-11-01 灯效反馈"),
     ("按住时停止呼吸", LED,
-     r"RenderMenuCursorBreath\(void\)\s*\n\{[\s\S]{0,1600}?"
-     r"if \(hold_charge != 0U\)\s*\n\s*\{\s*\n\s*return;", True,
+     r"if \(hold_charge != 0U\)[\s\S]{0,400}?menu_breath = 0U;", True,
+     "BENCH_LOG 2026-11-01 灯效反馈"),
+    ("呼吸写在实际层", LED,
+     r"if \(\(menu_breath != 0U\) && \(menu_active != 0U\)", True,
      "BENCH_LOG 2026-11-01 灯效反馈"),
     # Release-only hue ease.
     ("松手转场色相缓动", LED,
