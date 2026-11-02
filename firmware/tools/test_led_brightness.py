@@ -164,10 +164,14 @@ int main(void)
     printf("charge80 %d\n", (int)(LED_Animation_SetCharge(80), step_ms(200),
                                   max_value()));
     printf("charge_peak %d\n", (int)(LED_Animation_SetCharge(CIRNO_CHARGE_PEAK),
-                                     step_ms(200), max_value()));
+                                     step_ms(1000), max_value()));
     printf("charge_peak_hold %d\n", (int)(step_ms(2000), max_value()));
 
-    /* The release: pulse on top of the charge, then decay. */
+    /* The release: the finger leaves and the one-shot flash fires. Both happen
+     * together in the firmware (panel_key.c clears the charge and calls
+     * Acknowledge on the same release edge), so the harness does the same -- with
+     * the gauge still held the flash would be hidden under the gauge's floor. */
+    LED_Animation_SetCharge(0);
     LED_Animation_Acknowledge();
     step_ms(20);
     printf("pulse20 %d\n", (int)max_value());
@@ -175,9 +179,7 @@ int main(void)
     printf("pulse220 %d\n", (int)max_value());
     step_ms(800);
     printf("pulse1020 %d\n", (int)max_value());
-
-    LED_Animation_SetCharge(0);
-    step_ms(600);
+    step_ms(400);
 
     /* Menu: cursor breathes, idle items hold still. */
     LED_Animation_SetMenu(1, 0, 0x7);
@@ -219,7 +221,7 @@ int main(void)
         printf("menu_idle_item %d\n", (int)idle_before);
 
         LED_Animation_SetCharge(255);
-        step_ms(300);
+        step_ms(1200);              /* the gauge needs ~850 ms to arrive */
         cursor_after = max_value();
         idle_after = px_value(1);
         printf("menu_chg_full %d\n", (int)cursor_after);
@@ -227,6 +229,82 @@ int main(void)
         printf("menu_breath_peak %d\n", (int)breath_high);
         LED_Animation_SetCharge(0);
         step_ms(300);
+    }
+
+    /* --- hold inside the menu: breath must keep running, gauge must rise --- */
+    LED_Animation_SetMenu(1, 0, 0x7);
+    step_ms(1200);
+    {
+        uint8_t held_lo = 255, held_hi = 0;
+        int saw_breath_motion = 0;
+        uint8_t prev = 0;
+
+        /* Hold at a PARTIAL charge, and let the gauge SETTLE on it first.
+         *
+         * "Did the value change" cannot tell a breathing cursor from a gauge that
+         * is still climbing -- both change every frame, so the assertion passed
+         * even with the breath suppressed. Once the gauge has arrived at a fixed
+         * target, the only thing left that can move is the breath. */
+        LED_Animation_SetCharge(40);
+        step_ms(1500);              /* gauge settles on 40 and stops */
+
+        for (f = 0; f < 60; ++f) {
+            uint8_t v;
+            step_ms(10);
+            v = max_value();
+            if (prev != 0 && v != prev) saw_breath_motion = 1;
+            prev = v;
+            if (v < held_lo) held_lo = v;
+            if (v > held_hi) held_hi = v;
+        }
+        printf("held_breath_moves %d\n", saw_breath_motion);
+        printf("held_breath_lo %d\n", (int)held_lo);
+        printf("held_breath_hi %d\n", (int)held_hi);
+        printf("held_breath_swing %d\n", (int)(held_hi - held_lo));
+    }
+
+    /* A full charge inside the menu must reach the ceiling and then tremble:
+     * the tremor means the value is not constant once it has arrived. */
+    {
+        uint8_t settled_lo = 255, settled_hi = 0;
+        int saw_tremor = 0;
+        uint8_t prev = 0;
+        int changes = 0;
+
+        LED_Animation_SetCharge(255);
+        step_ms(2000);              /* let the gauge arrive and the tremor arm */
+        prev = max_value();
+        for (f = 0; f < 120; ++f) {
+            uint8_t v;
+            step_ms(10);
+            v = max_value();
+            if (v != prev) { ++changes; if (v < prev) saw_tremor = 1; }
+            prev = v;
+            if (v < settled_lo) settled_lo = v;
+            if (v > settled_hi) settled_hi = v;
+        }
+        printf("hold_settled_lo %d\n", (int)settled_lo);
+        printf("hold_settled_hi %d\n", (int)settled_hi);
+        printf("hold_tremor_seen %d\n", saw_tremor);
+        printf("hold_changes %d\n", changes);
+        LED_Animation_SetCharge(0);
+        step_ms(400);
+    }
+
+    /* --- moving the cursor must drop the old highlight at once --- */
+    {
+        uint8_t before_old;
+        uint8_t after_old;
+
+        LED_Animation_SetMenu(1, 0, 0x7);
+        step_ms(400);
+        before_old = px_value(0);
+        LED_Animation_SetMenu(1, 1, 0x7);   /* cursor moves 0 -> 1 */
+        step_ms(10);                         /* one frame */
+        after_old = px_value(0);
+        printf("cursor_old_before %d\n", (int)before_old);
+        printf("cursor_old_after %d\n", (int)after_old);
+        step_ms(400);
     }
 
     return 0;
@@ -377,6 +455,55 @@ class LedBrightnessTest(unittest.TestCase):
                            "press looks like it dimmed the selection")
         self.assertEqual(idle_after, idle_item,
                          "the charge must not move an item the cursor is not on")
+
+    def test_hold_is_a_sustained_effect_not_one_flash(self):
+        """A hold must keep moving after the gauge arrives.
+
+        This is the assertion for the original complaint: the old one-shot pulse
+        showed a single flash at the threshold and then sat perfectly still for
+        the rest of the press. The chest pad's anger has always risen and then
+        trembled, and the user asked for the same shape.
+        """
+        low = self.value("hold_settled_lo")
+        high = self.value("hold_settled_hi")
+        tremor = self.value("hold_tremor_seen")
+        changes = self.value("hold_changes")
+
+        self.assertEqual(tremor, 1, "the held gauge must tremble, not sit still")
+        self.assertGreater(changes, 10,
+                           "the held gauge must keep changing, not settle")
+        self.assertGreater(high - low, 10,
+                           "the tremor must be visible (swing %d)" % (high - low))
+        # But it must stay a tremor: a swing that reaches back down the whole
+        # range reads as a strobe and fights the cursor highlight.
+        self.assertGreater(low, 150,
+                           "the tremor must stay near the ceiling (dipped to %d)"
+                           % low)
+
+    def test_breath_survives_a_hold(self):
+        """Holding must not silence the cursor's breath.
+
+        Suppressing it was the direct cause of "the menu does nothing when I
+        hold" and "the cursor does not breathe": the hold removed the only motion
+        the menu had.
+        """
+        swing = self.value("held_breath_swing")
+        self.assertGreater(swing, 15,
+                           "the cursor must keep breathing while the key is down "
+                           "(swing measured %d, gauge settled)" % swing)
+
+    def test_cursor_move_drops_the_old_highlight_at_once(self):
+        """Leaving an item must darken it in one frame, not over the chase.
+
+        cmd_val is a chase target, so a departing highlight used to fade over
+        about fifteen frames -- long enough that two items looked selected at
+        once, and long enough to read as lag.
+        """
+        before = self.value("cursor_old_before")
+        after = self.value("cursor_old_after")
+        self.assertGreater(before, 100, "the old item must have been lit to begin")
+        self.assertEqual(after, 0,
+                         "the old highlight must be gone after a single frame")
 
 
 if __name__ == "__main__":

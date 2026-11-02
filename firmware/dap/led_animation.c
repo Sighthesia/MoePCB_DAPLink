@@ -255,6 +255,33 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
 #define CIRNO_PULSATION_STEP      4U
 #define CIRNO_PULSATION_MAX       160U
 
+/* The press gauge's rates.
+ *
+ * Rise: 3/frame, arriving from empty in 85 frames (0.85 s). The anger uses the
+ * same number; the press has to be at the ceiling well before
+ * PANEL_KEY_MENU_HOLD_MS (1.5 s), because the whole point is that the user can
+ * watch it fill and learn where the threshold is without counting.
+ *
+ * Fall: 10/frame, so a release is felt as a release. The anger falls at 7/frame
+ * because a mood lingers; a key press does not.
+ *
+ * Tremor: step 4 and arm at 250, the same shape as the anger's, because it is the
+ * same visual language -- but the DEPTH is deliberately much smaller.
+ *
+ * The anger's tremor subtracts up to CIRNO_PULSATION_MAX (160) from a full 255,
+ * i.e. it swings the whole strip down to about V95. That is right for the chest:
+ * it is a big deliberate gesture and the strip is held magenta throughout, so the
+ * swing reads as trembling. Reused at full depth here it measured V255 -> V95,
+ * which on a menu is not a tremor, it is a flicker -- and it would fight the
+ * cursor highlight it is supposed to be emphasising. 48 keeps the top of the
+ * swing at the ceiling and the bottom near V207, which reads as a live, breathing
+ * level rather than as a strobe. */
+#define CIRNO_PRESS_RISE_STEP       3U
+#define CIRNO_PRESS_FALL_STEP       10U
+#define CIRNO_PRESS_PULSATION_ARM   250U
+#define CIRNO_PRESS_PULSATION_STEP  2U
+#define CIRNO_PRESS_PULSATION_MAX   48U
+
 /* ---- acknowledge() ---------------------------------------------------------- */
 
 /* MoePCB::acknowledge() is a blocking call: backlight on, strip cleared, spin
@@ -439,6 +466,12 @@ static uint16_t raw_val_half[WS2812_LED_COUNT];
  * second and read as a swell rather than a sparkle. */
 static uint8_t snap_pending[WS2812_LED_COUNT];
 
+/* Set alongside snap_pending when the snap must land on ZERO rather than on the
+ * commanded value. LedSnap() jumps to cmd_val; the menu's departing cursor needs
+ * to go dark immediately even though cmd_val for that item is still 24 (it is an
+ * idle item, not an off one). */
+static uint8_t snap_to_zero[WS2812_LED_COUNT];
+
 /* Per-style state. */
 static uint8_t flash[WS2812_LED_COUNT];
 static uint16_t flash_hue[WS2812_LED_COUNT];
@@ -520,10 +553,24 @@ static uint8_t breath_cnt;
  * not to cmd_val[]. cmd_val is a target the chase walks toward over ~30 frames,
  * so a confirmation written there arrives far too late to read as a response.
  * See the comment at the point of use. */
-static uint8_t pulse_level;   /* decaying confirmation, 0..255               */
-static uint8_t pulse_phase;   /* decay phase, shared by every pulse          */
-static uint8_t hold_charge;   /* 0..CIRNO_CHARGE_PEAK, pushed in while held  */
-static uint8_t press_lift;    /* max(pulse, charge) for the current frame    */
+/* The press gauge, the chest pad's anger applied to the panel key.
+ *
+ * press_target is pushed in by panel_key.c (0 while the key is up, climbing to
+ * 255 while it is held); press_gauge chases it at CIRNO_PRESS_RISE_STEP per
+ * frame and press_pulsation sawtooths once the gauge arrives, exactly as
+ * fury_gauge/pulsation do for the chest. Splitting target from gauge is what
+ * lets the release fall smoothly instead of snapping to zero, and it is the same
+ * split the anger uses.
+ *
+ * pulse_level survives only for the one-shot release flash: a release is an
+ * event, not a held state, so it decays on its own clock the way it always did.
+ * press_lift is the max of the two for the current frame. */
+static uint8_t press_target;     /* 0..255, pushed in by panel_key.c          */
+static uint8_t press_gauge;      /* 0..255, chased toward press_target        */
+static uint8_t press_pulsation;  /* tremor at the ceiling, 0..PRESS_PULSATION_MAX */
+static uint8_t pulse_level;      /* one-shot release flash, decaying           */
+static uint8_t pulse_phase;      /* decay phase for the release flash          */
+static uint8_t press_lift;       /* max(gauge, pulse) for the current frame    */
 static uint8_t menu_breath;   /* cursor breath offset, 0..CIRNO_MENU_BREATH_DEPTH */
 
 /* Frames remaining of the eased hue transition that follows a key release.
@@ -886,6 +933,12 @@ static void LedSnap(uint8_t index)
     raw_hue[index] = (uint16_t)(cmd_hue[index] % CIRNO_HUE_STEPS);
     raw_sat[index] = cmd_sat[index];
     raw_val_half[index] = (uint16_t)cmd_val[index] * 2U;
+    if (snap_to_zero[index] != 0U)
+    {
+        snap_to_zero[index] = 0U;
+        raw_val_half[index] = 0U;
+        raw_sat[index] = 0U;
+    }
     snap_pending[index] = 0U;
 }
 
@@ -960,7 +1013,7 @@ static void LedUpdate(void)
      * the pulse and the charge are the same signal at different intensities, and
      * adding them would make releasing a fully charged press twice as bright as
      * any other confirmation. */
-    press_lift = (pulse_level > hold_charge) ? pulse_level : hold_charge;
+    press_lift = (pulse_level > press_gauge) ? pulse_level : press_gauge;
 
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
@@ -1072,8 +1125,7 @@ static void LedUpdate(void)
         /* The menu cursor's breath, on the ACTUAL layer for the same reason as
          * the lift below. Only the cursor: the other items must hold still so
          * the eye has something steady to compare the moving one against. */
-        if ((menu_breath != 0U) && (menu_active != 0U) &&
-            (i == menu_cursor) && (hold_charge == 0U))
+        if ((menu_breath != 0U) && (menu_active != 0U) && (i == menu_cursor))
         {
             uint16_t breath_half = (uint16_t)((CIRNO_MENU_CURSOR_VALUE +
                                                menu_breath) * 2U);
@@ -1096,11 +1148,33 @@ static void LedUpdate(void)
          *
          * Writing raw here makes the confirmation instant, like the chest pad's
          * anger, which is the only other held input on this board. */
+        /* The press gauge, built the same way the chest pad's anger is.
+         *
+         * The user asked for this explicitly: holding the key should look like
+         * holding the chest -- a sustained lift that settles into a tremor --
+         * rather than the single flash it used to be. Both are held inputs, so
+         * both get the same shape, and only the colour differs (the press keeps
+         * whatever the layer underneath is drawing; the chest forces magenta).
+         *
+         * The anger pattern, for reference (MoePCB::update()):
+         *     S_raw = max(S_raw, FuryGauge);
+         *     V_raw = max(V_raw, FuryGauge) - pulsation;
+         * with the gauge rising to 255 and pulsation sawtoothing once it arrives.
+         * This is the same arithmetic with press_gauge in place of fury_gauge.
+         *
+         * Why a gauge and not the decaying pulse that was here
+         * ---------------------------------------------------
+         * pulse_level decays on its own clock and knows nothing about whether the
+         * finger is still down, so a hold showed exactly one flash at the
+         * threshold and then sat still. A gauge is driven by the hold: it climbs
+         * while the key is down, tremors at the ceiling, and falls on release.
+         * That is the whole difference between "the board beeped" and "the board
+         * is listening". */
         if (press_lift != 0U)
         {
-            uint16_t floor_half;
+            uint16_t gauge_half;
 
-            /* Inside the menu the lift belongs to the cursor alone: lifting all
+            /* Inside the menu the press belongs to the cursor alone: lifting all
              * four items together shrinks the cursor's lead exactly while the
              * user is deciding where to let go. */
             if ((menu_active != 0U) && (i != menu_cursor))
@@ -1115,60 +1189,62 @@ static void LedUpdate(void)
                 continue;
             }
 
-            /* The lift is a FLOOR, not an increment.
+            /* The gauge lifts as a FLOOR rather than as an increment.
              *
-             * Both of the other rules were wrong, and in opposite directions:
+             * Both increment shapes were tried and both were wrong. A fixed
+             * amount saturated instantly, because icy rests at V3 and any charge
+             * is a large fraction of 3. Scaling the remaining headroom was worse:
+             * a third of a charge took V3 to V228, so the strip had two visible
+             * states and no ramp between them.
              *
-             * Adding a fixed amount saturated instantly, because icy rests at V3
-             * and any charge at all is a huge fraction of 3.
+             * A floor says what the gesture means -- "at least this bright while
+             * the press is being heard" -- gives a monotonic ramp across the whole
+             * hold (V3 -> V80 -> V160 -> V255), and cannot dim anything, because a
+             * floor never lowers a value already above it. Pixels the pattern
+             * already draws brighter than the gauge simply stay where they are,
+             * which is right: the press must not pull a bright pattern down.
              *
-             * Scaling the remaining headroom was worse: it made a one-third
-             * charge (80) jump V3 to 228, so the strip had two visible states --
-             * resting and full -- and no ramp in between. The headroom near V3 is
-             * almost the whole range, so a fraction of it is almost all of it.
-             *
-             * A floor gives what the gesture actually means: "the strip is at
-             * least this bright while the press is being heard". At V3 a third
-             * of a charge shows V48, a full charge shows V160 (the peak), and a
-             * release shows V255 -- a real, monotonic ramp with no saturation
-             * anywhere along it. It also cannot dim anything, because a floor
-             * never lowers a value already above it.
-             *
-             * Saturated pixels simply stay put, which is correct: a pattern that
-             * already draws brighter than the press level should not be pulled
-             * down to it. */
-            /* Inside the menu the floor is measured from the cursor's own
-             * level, not from zero.
-             *
-             * A fixed floor of press_lift is wrong here: the cursor already
-             * rests at CIRNO_MENU_CURSOR_VALUE and breathes above it, so a
-             * charge that reached only the cursor's resting level would be
-             * DARKER than the breath it replaced -- holding the key would dim
-             * the selection. The floor is therefore the cursor's level plus the
-             * charge's headroom, so holding always reads as brighter than idle
-             * and the charge is still what the finger is moving. */
+             * Inside the menu the floor starts from the cursor's own level, so a
+             * partial charge is never darker than the idle cursor it replaced. */
             if ((menu_active != 0U) && (i == menu_cursor))
             {
                 uint16_t span = (uint16_t)CIRNO_PULSE_CEILING -
                                 (uint16_t)CIRNO_MENU_CURSOR_VALUE;
-                floor_half = (uint16_t)(CIRNO_MENU_CURSOR_VALUE +
+                gauge_half = (uint16_t)(CIRNO_MENU_CURSOR_VALUE +
                                         (uint16_t)(((uint32_t)span *
                                                     (uint32_t)press_lift) /
                                                    255U));
-                floor_half *= 2U;
             }
             else
             {
-                floor_half = (uint16_t)press_lift * 2U;
+                gauge_half = (uint16_t)press_lift;
             }
-            if (raw_val_half[i] < floor_half)
+            gauge_half *= 2U;
+
+            if (raw_val_half[i] < gauge_half)
             {
-                raw_val_half[i] = floor_half;
+                raw_val_half[i] = gauge_half;
             }
 
-            /* Saturation only as far as the lift goes: a full charge renders the
-             * hue at full vividness, a half charge half so. Pinning it to the
-             * top on a small lift would read as a colour change, not a lift. */
+            /* The tremor, exactly as the chest does it: subtract from the max,
+             * in that order, so a pixel already at 255 trembles too. Taking the
+             * max only would leave the brightest pixels still and make the strip
+             * tremble unevenly. */
+            if (press_pulsation != 0U)
+            {
+                uint16_t cut = (uint16_t)press_pulsation * 2U;
+                if (raw_val_half[i] > cut)
+                {
+                    raw_val_half[i] = (uint16_t)(raw_val_half[i] - cut);
+                }
+                else
+                {
+                    raw_val_half[i] = 0U;
+                }
+            }
+
+            /* Saturation follows the gauge, so the colour reads as the same hue
+             * at increasing vividness rather than as a wash to white. */
             if (raw_sat[i] < press_lift)
             {
                 raw_sat[i] = press_lift;
@@ -1215,6 +1291,54 @@ static void LedUpdate(void)
         ColorFromHue(raw_hue[i], raw_sat[i],
                      (uint8_t)(raw_val_half[i] / 2U), &red, &green, &blue);
         WS2812_SetPixel(i, red, green, blue);
+    }
+
+    /* The press gauge walks here too, at the same place and for the same
+     * reason as the anger gauge below: after the pixels, so the ramp is tied to
+     * the frame clock rather than to how often the key is polled. */
+    if (press_gauge < press_target)
+    {
+        if (press_gauge > (uint8_t)(255U - CIRNO_PRESS_RISE_STEP))
+        {
+            press_gauge = 255U;
+        }
+        else
+        {
+            press_gauge = (uint8_t)(press_gauge + CIRNO_PRESS_RISE_STEP);
+        }
+    }
+    else if (press_gauge > press_target)
+    {
+        /* Falls at its own rate, not the rise rate. A release should be felt as a
+         * release -- slower than the catch, faster than the anger's lazy decay,
+         * because a key press is a deliberate act and the finger wants to see it
+         * land. */
+        if (press_gauge > CIRNO_PRESS_FALL_STEP)
+        {
+            press_gauge = (uint8_t)(press_gauge - CIRNO_PRESS_FALL_STEP);
+        }
+        else
+        {
+            press_gauge = 0U;
+        }
+    }
+
+    /* Tremor, armed only at the ceiling -- the same guard the anger uses
+     * ("if (250 < FuryGauge)"). Below the ceiling the gauge is still rising, and
+     * a strip that trembled during the ramp would make the ramp unreadable. */
+    if (press_gauge > CIRNO_PRESS_PULSATION_ARM)
+    {
+        press_pulsation = (uint8_t)(press_pulsation + CIRNO_PRESS_PULSATION_STEP);
+        if (press_pulsation > CIRNO_PRESS_PULSATION_MAX)
+        {
+            press_pulsation = 0U;
+        }
+    }
+    else
+    {
+        /* Disarmed on the way down, so the release starts from a steady level
+         * rather than from wherever the sawtooth happened to be. */
+        press_pulsation = 0U;
     }
 
     /* The anger gauge walks at the bottom of update(), where the reference has
@@ -2332,19 +2456,23 @@ static void RenderMenuCursorBreath(void)
         return;
     }
 
-    /* Frozen while the key is down. The breath and the charge both move
-     * brightness, and together they read as a flicker rather than as two
-     * separate answers -- the user must be able to attribute every change to the
-     * finger. The clock keeps running (it is stepped with the other timebases),
-     * so the breath resumes mid-cycle instead of restarting. */
-    if (hold_charge != 0U)
-    {
-        /* Frozen while held: the charge is the only thing allowed to move, so
-         * the user can attribute every change to the finger. */
-        menu_breath = 0U;
-        return;
-    }
-
+    /* The breath keeps running while the key is down.
+     *
+     * It used to be suppressed, on the reasoning that two things moving
+     * brightness at once read as a flicker. On the bench that was simply wrong,
+     * and it removed the only motion the menu had: holding a key inside the menu
+     * produced a static level with nothing happening, which is why "the menu does
+     * nothing when I hold" and "the cursor does not breathe" arrived together.
+     *
+     * The two motions are at different rates and different scales -- the breath
+     * is a 2.4 s triangle over 40 levels, the press gauge rises within 1.5 s and
+     * tremors -- so they do not read as one confused signal, they read as "this
+     * is selected" plus "your press is being heard". The chest pad has always run
+     * its own tremor under a rising gauge for the same reason.
+     *
+     * The breath is applied first and the gauge after, and the gauge is a floor,
+     * so the press always wins where the two overlap: a charge in progress is
+     * never pulled back down to the breath. */
     /* 2.4 s round trip: slow enough to be a breath rather than a blink, and
      * slower than the chase so the breath is not smoothed away by it. */
     period = (uint32_t)CIRNO_MENU_BREATH_FRAMES;
@@ -2545,7 +2673,9 @@ void LED_Animation_Init(void)
     pulsation = 0U;
     pulse_level = 0U;
     pulse_phase = 0U;
-    hold_charge = 0U;
+    press_target = 0U;
+    press_gauge = 0U;
+    press_pulsation = 0U;
     breath_cnt = 0U;
     hue_ease_frames = 0U;
     boot_frames = 0U;
@@ -2560,7 +2690,14 @@ void LED_Animation_Init(void)
     gaming_cnt = 0U;
     general_cnt = 0U;
     press_lift = 0U;
+    press_target = 0U;
+    press_gauge = 0U;
+    press_pulsation = 0U;
     menu_breath = 0U;
+    for (i = 0U; i < WS2812_LED_COUNT; ++i)
+    {
+        snap_to_zero[i] = 0U;
+    }
     activity_gauge = 0U;
     event_wait = 4U; /* first sparkle lands almost immediately */
     ripple_head = 0U;
@@ -2765,6 +2902,26 @@ void LED_Animation_SetMenu(uint8_t active, uint8_t cursor, uint8_t enabled_mask)
      * resting picture, and the usual chase carries it from wherever the menu
      * left the pixels. Snapping on the way out would make closing the menu a
      * flash, which reads as a confirmation rather than as a return. */
+    /* The cursor moving must drop the old cursor's highlight at once.
+     *
+     * RenderMenu() writes cmd_val, and cmd_val is a chase target: when the cursor
+     * leaves an item its value falls 160 -> 24 at delta/30 per frame, i.e. about
+     * fifteen frames. On the bench that is visible as the previous item staying
+     * lit for a beat after the selection has moved -- the highlight appears to
+     * lag the cursor, and with two bright LEDs it is briefly ambiguous which one
+     * is selected.
+     *
+     * Only the item losing the cursor is snapped. Snapping all four would make
+     * the newly selected item jump too, and the menu's whole read is "the bright
+     * one moves", which needs the move to be a transition on the arrival and an
+     * instant on the departure. */
+    if ((menu_active != 0U) && (active != 0U) && (cursor != menu_cursor) &&
+        (menu_cursor < CIRNO_MENU_ITEMS) && (menu_cursor < WS2812_LED_COUNT))
+    {
+        snap_pending[menu_cursor] = 1U;
+        snap_to_zero[menu_cursor] = 1U;
+    }
+
     menu_active = (active != 0U) ? 1U : 0U;
     menu_cursor = cursor;
     menu_enabled_mask = enabled_mask;
@@ -2777,12 +2934,15 @@ uint8_t LED_Animation_MenuActive(void)
 
 void LED_Animation_SetCharge(uint8_t progress)
 {
-    /* Level, not event: panel_key.c pushes the current fraction of the hold on
-     * every service pass, and zero when the key is up. Nothing is remembered
-     * here, so a caller that stops calling this releases the strip -- which is
-     * the right failure direction for a signal whose whole meaning is "the
-     * finger is still down". */
-    hold_charge = progress;
+    /* A target, not an event: panel_key.c pushes the current fraction of the
+     * hold on every service pass, and zero when the key is up.
+     *
+     * The gauge chases this rather than adopting it, so the release falls over a
+     * few frames instead of cutting, and so the tremor has something to be armed
+     * against. Setting it to zero is how the caller releases the strip, which is
+     * the right failure direction for a signal whose whole meaning is "the finger
+     * is still down". */
+    press_target = progress;
 }
 
 void LED_Animation_Acknowledge(void)

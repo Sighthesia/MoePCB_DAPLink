@@ -152,9 +152,7 @@ PORT_CHECKS = [
     # cmd_val it arrives ~30 frames late and attenuated, which is why the bench
     # saw no pulse at all.
     ("确认写在实际层", LED,
-     # The span is long because the block explains three rejected designs; anchor on
-# the statement rather than keeping the window tight.
-     r"if \(press_lift != 0U\)[\s\S]{0,4000}?raw_val_half\[i\] = floor_half;", True,
+     r"if \(press_lift != 0U\)[\s\S]{0,4000}?raw_val_half\[i\] = gauge_half;", True,
      "BENCH_LOG 2026-11-01 灯效反馈"),
     ("确认不再走 cmd_val", LED,
      r"static void ApplyPulse\(void\)", False,
@@ -211,8 +209,25 @@ PORT_CHECKS = [
     ("菜单光标呼吸", LED,
      r"static void RenderMenuCursorBreath\(void\)", True,
      "BENCH_LOG 2026-11-01 灯效反馈"),
-    ("按住时停止呼吸", LED,
-     r"if \(hold_charge != 0U\)[\s\S]{0,400}?menu_breath = 0U;", True,
+    # Negative form: the breath must NOT be suppressed by a hold any more. The
+    # suppression was the direct cause of "no breathing" and "nothing happens when
+    # I hold in the menu".
+    ("按住不再冻结呼吸", LED,
+     r"hold_charge != 0U", False,
+     "BENCH_LOG 2026-11-01 灯效反馈"),
+    # The press is a gauge with a tremor, the same shape as the chest pad's anger.
+    ("长按是仪表而非一次性脉冲", LED,
+     r"static uint8_t press_gauge;", True,
+     "BENCH_LOG 2026-11-01 灯效反馈"),
+    ("到顶后震颤", LED,
+     r"if \(press_pulsation != 0U\)", True,
+     "BENCH_LOG 2026-11-01 灯效反馈"),
+    ("震颤深度小于怒气", LED,
+     r"#define CIRNO_PRESS_PULSATION_MAX   48U", True,
+     "BENCH_LOG 2026-11-01 灯效反馈"),
+    # Moving the cursor must darken the old item in one frame.
+    ("光标移动立即熄灭旧项", LED,
+     r"snap_to_zero\[menu_cursor\] = 1U;", True,
      "BENCH_LOG 2026-11-01 灯效反馈"),
     ("呼吸写在实际层", LED,
      r"if \(\(menu_breath != 0U\) && \(menu_active != 0U\)", True,
