@@ -161,6 +161,27 @@ PORT_CHECKS = [
     ("不再有独占渲染的 ack 分支", LED,
      r"RenderAcknowledge\(\)", False,
      "BENCH_LOG 2026-11-01 灯效反馈"),
+    # The lift must be a lift: a style-specific ceiling clamped the menu's 160 to
+    # icy's 65 and made every confirmation darken the strip.
+    ("抬升上限固定 255", LED,
+     r"#define CIRNO_PULSE_CEILING 255U", True,
+     "BENCH_LOG 2026-11-01 灯效反馈"),
+    ("不再按图案钳制抬升", LED,
+     r"static uint8_t PulseCeiling\(void\)", False,
+     "BENCH_LOG 2026-11-01 灯效反馈"),
+    # The menu-threshold cue must exist in every image, not only the radio ones.
+    # Negative form, and anchored on the statement rather than the bare name:
+    # the function's own comment explains the guard it removed and mentions
+    # PANEL_KEY_HAS_RADIO, so a bare-name search matched the explanation and
+    # reported the fix as missing.
+    ("触顶提示不受 radio 门控", PANEL,
+     r"if \(PANEL_KEY_HAS_RADIO == 0U\)\s*\n\s*\{\s*\n\s*return;\s*\n\s*\}"
+     r"\s*\n\s*if \(\(tier_flashed", False,
+     "BENCH_LOG 2026-11-01 灯效反馈"),
+    # In the menu the hold must emphasise the cursor, not flatten all four.
+    ("菜单蓄力只抬光标", LED,
+     r"if \(\(menu_active != 0U\) && \(i != menu_cursor\)\)\s*\n\s*\{\s*\n\s*continue;",
+     True, "BENCH_LOG 2026-11-01 灯效反馈"),
     # The pulse needs its own decayer: only ripple calls DecayFlash().
     ("脉冲有自己的衰减器", LED,
      r"static void PulseDecay\(void\)", True,

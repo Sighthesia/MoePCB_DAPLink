@@ -479,15 +479,20 @@ static void AnnounceTier(uint8_t bit, uint32_t hold_ms)
 {
     uint32_t threshold;
 
-    if (PANEL_KEY_HAS_RADIO == 0U)
-    {
-        return;
-    }
     if ((tier_flashed & (uint8_t)(1U << bit)) != 0U)
     {
         return;
     }
 
+    /* The menu threshold exists in every image -- the menu itself does -- so its
+     * confirmation must too.
+     *
+     * This used to return early under PANEL_KEY_HAS_RADIO, back when the tier it
+     * announced was "the radio toggle" and an image with no radio had no business
+     * acknowledging it. The tier is now "the menu opens if you let go", which is
+     * true everywhere, so the guard was silently removing the only cue that a
+     * hold had reached the threshold -- in the two images that have the fewest
+     * other ways to report anything. */
     threshold = (uint32_t)PANEL_KEY_MENU_HOLD_MS;
     if (hold_ms < threshold)
     {

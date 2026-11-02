@@ -2113,26 +2113,24 @@ static uint8_t pulse_level;   /* current lift, 0..255                        */
 static uint8_t pulse_phase;   /* decay phase, shared by every pulse          */
 static uint8_t hold_charge;   /* 0..CIRNO_CHARGE_PEAK, pushed in while held  */
 
-/* Highest value the pattern underneath would ever command for one LED.
+/* Ceiling for the lift: 255, and nothing style-specific.
  *
- * The overlay adds to cmd_val[], so it has to stop short of the point where the
- * sum would wrap. Each style has its own ceiling -- icy tops out at its flare
- * table, rainbow at its twinkle table, the rest at 255 -- and clamping to the
- * running style's number is what keeps the pulse exactly as bright as that
- * style's own flare instead of brighter than anything it would draw. */
-static uint8_t PulseCeiling(void)
-{
-    switch (pattern_mode)
-    {
-        case LED_PATTERNICY_STEPPED:
-        case LED_PATTERNICY:
-            return icy_flare_table[brightness];
-        case LED_PATTERN_RAINBOW:
-            return rainbow_twinkle_table[brightness];
-        default:
-            return 255U;
-    }
-}
+ * This used to return the running pattern's own brightest table entry (icy's
+ * flare table, rainbow's twinkle table) on the theory that a confirmation should
+ * not exceed what the pattern itself would draw. That was wrong, and it produced
+ * the worst bug in this file: the ceiling is an absolute VALUE, but the menu's
+ * values are not in the pattern's space. With the pattern still icy at level 1
+ * the ceiling was 65, while the menu's cursor sits at 160 -- so every lift
+ * CLAMPED DOWN, and holding the key or pressing it squashed the menu to a flat
+ * 65. That is why the cursor was indistinguishable, why the charge was invisible
+ * inside the menu and why the threshold pulse could not be seen: all three were
+ * being darkened by the thing meant to brighten them.
+ *
+ * 255 is the only real constraint. The sum is computed in uint16 and clamped
+ * here, so it cannot wrap, and because lift is never negative the result can
+ * never be below what the layer underneath drew -- a confirmation that darkens
+ * something is not a confirmation. */
+#define CIRNO_PULSE_CEILING 255U
 
 /* Raise the pulse to `level`, never lowering one already running.
  *
@@ -2162,11 +2160,33 @@ static void PulseDecay(void)
         return;
     }
 
-    if (pulse_phase == 0U)
+    /* Fast at the top, slow at the tail.
+     *
+     * Steps were uniform (one level every CIRNO_DECAY_STEPS frames), which is
+     * the twinkle's rate -- correct for a flare that has to sit on the strip a
+     * while, wrong for a confirmation. At 255 it took 7.65 s to fall silent,
+     * which is so far past the press that the strip reads as stuck rather than
+     * as answering. The user's "feedback feels bad" was mostly this.
+     *
+     * The step now scales with the level: 8 levels per frame while the pulse is
+     * bright (the drop is unmistakable and fast), 1 per frame in the tail (the
+     * last part fades rather than switching off). Full range settles in about
+     * 180 ms, the same order as a person's sense of "that was a response".
+     *
+     * Not shared with DecayFlash()/decay_phase: those belong to the patterns and
+     * are timed for drifting flare brightness, not for acknowledging a press. */
+    if (pulse_level > 96U)
+    {
+        pulse_level = (uint8_t)(pulse_level - 12U);
+    }
+    else if (pulse_level > 24U)
+    {
+        pulse_level = (uint8_t)(pulse_level - 4U);
+    }
+    else
     {
         --pulse_level;
     }
-    pulse_phase = (uint8_t)((pulse_phase + 1U) % CIRNO_DECAY_STEPS);
 }
 
 /* Draw the pulse and the charge over the frame the layer underneath produced.
@@ -2183,7 +2203,6 @@ static void PulseDecay(void)
 static void ApplyPulse(void)
 {
     uint8_t i;
-    uint8_t ceiling = PulseCeiling();
     uint8_t lift = (pulse_level > hold_charge) ? pulse_level : hold_charge;
 
     if (lift == 0U)
@@ -2200,10 +2219,27 @@ static void ApplyPulse(void)
             continue;
         }
 
-        sum = (uint16_t)cmd_val[i] + (uint16_t)lift;
-        if (sum > (uint16_t)ceiling)
+        /* Inside the menu the hold lifts the CURSOR only.
+         *
+         * Everywhere else the lift means "the press is being heard", and it
+         * applies to the whole lit strip. In the menu the question the finger is
+         * asking is different -- which item will I act on -- and lifting all
+         * four together flattened the only thing that answers it: at a full
+         * charge the idle items reached 184 while the cursor was clamped at 255,
+         * so the cursor's lead shrank from 136 to 71 exactly when the user was
+         * deciding where to let go.
+         *
+         * The lift is a confirmation of the press, not a change of what is
+         * selected, so the cursor is the right and only place for it. */
+        if ((menu_active != 0U) && (i != menu_cursor))
         {
-            sum = (uint16_t)ceiling;
+            continue;
+        }
+
+        sum = (uint16_t)cmd_val[i] + (uint16_t)lift;
+        if (sum > (uint16_t)CIRNO_PULSE_CEILING)
+        {
+            sum = (uint16_t)CIRNO_PULSE_CEILING;
         }
         cmd_val[i] = (uint8_t)sum;
 
