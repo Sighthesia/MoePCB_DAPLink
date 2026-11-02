@@ -43,6 +43,7 @@ CONFIG = os.path.join(FIRMWARE, "config_store.h")
 PANEL = os.path.join(FIRMWARE, "panel_key.c")
 LIGHTS = os.path.join(FIRMWARE, "lights_touch_main.c")
 LED_HDR = os.path.join(FIRMWARE, "led_animation.h")
+PANEL_HDR = os.path.join(FIRMWARE, "panel_key.h")
 
 # (description, relative path, regex, expect_present, doc anchor)
 PORT_CHECKS = [
@@ -147,44 +148,57 @@ PORT_CHECKS = [
      "BENCH_LOG 2026-10-30 断电记忆未生效"),
     # acknowledge() must not invent content: only LEDs that are already lit are
     # pulsed, or a menu with four items lights its two spare LEDs on every press.
-    # Anchored inside RenderAcknowledge(), not just anywhere: ApplyCharge() uses
-    # the same "dark stays dark" test, so an unanchored pattern would still pass
-    # with the ack rule deleted.
-    #
-    # The test is cmd_val alone. Including flash again would reintroduce the bug
-    # this check was written for: the menu darkens its spare LEDs by writing
-    # cmd_val = 0 but leaves flash[] holding a flare that was in flight, so an
-    # AND with flash lit them and the menu briefly showed six items.
-    ("ack 只脉冲已亮的灯（只看 cmd_val）", LED,
-     r"static void RenderAcknowledge\(void\)\s*\n\{[\s\S]{0,3000}?"
-     r"if \(cmd_val\[i\] == 0U\)", True,
+    # The confirmation must be an overlay, not a renderer: as a renderer it owned
+    # the strip for N frames, which is what let it light dark LEDs, froze the
+    # menu cursor, and made each press land at a different brightness.
+    ("确认改为叠加层", LED,
+     r"static void ApplyPulse\(void\)", True,
      "BENCH_LOG 2026-11-01 灯效反馈"),
-    ("ack 跳过条件不再带 flash", LED,
-     r"cmd_val\[i\] == 0U\) && \(flash\[i\] == 0U\)", False,
+    ("叠加层只抬已亮的灯", LED,
+     r"static void ApplyPulse\(void\)\s*\n\{[\s\S]{0,1800}?"
+     r"if \(cmd_val\[i\] == 0U\)\s*\n\s*\{\s*\n\s*continue;", True,
      "BENCH_LOG 2026-11-01 灯效反馈"),
-    # The menu must not snap: opening it should ease in like every other
-    # transition on this board, not cut.
-    ("菜单渲染不再 snap", LED,
-     r"static void RenderMenu\(void\)\s*\n\{[\s\S]{0,3000}?snap_pending\[i\] = 1U;", False,
+    ("不再有独占渲染的 ack 分支", LED,
+     r"RenderAcknowledge\(\)", False,
      "BENCH_LOG 2026-11-01 灯效反馈"),
-    # The pulse has to fade on the twinkle's schedule, which means its own
-    # decayer -- only ripple calls DecayFlash(), so an injected pulse would sit
-    # at full brightness forever in the other styles.
-    ("ack 脉冲有自己的衰减器", LED,
-     r"static void DecayAckPulse\(void\)", True,
+    # The pulse needs its own decayer: only ripple calls DecayFlash().
+    ("脉冲有自己的衰减器", LED,
+     r"static void PulseDecay\(void\)", True,
      "BENCH_LOG 2026-11-01 灯效反馈"),
-    ("ack 衰减由 AdvanceFrame 驱动", LED,
-     r"AdvancePattern\(\);\s*\n\s*/\*[\s\S]{0,400}?DecayAckPulse\(\);", True,
+    ("脉冲衰减每帧驱动", LED,
+     r"static void AdvanceFrame\(void\)\s*\n\{[\s\S]{0,900}?PulseDecay\(\);", True,
      "BENCH_LOG 2026-11-01 灯效反馈"),
-    # Hold charging is a level pushed in while the key is down.
+    # Hold charging: delayed start, and a peak below the ceiling so the release
+    # is the brightest instant.
     ("长按蓄力接口存在", LED_HDR,
      r"void LED_Animation_SetCharge\(uint8_t progress\);", True,
      "BENCH_LOG 2026-11-01 灯效反馈"),
-    ("蓄力只抬已亮的灯", LED,
-     r"static void ApplyCharge\(void\)", True,
+    ("蓄力有起步延迟", LED_HDR,
+     r"#define CIRNO_CHARGE_DELAY_MS 250U", True,
      "BENCH_LOG 2026-11-01 灯效反馈"),
-    ("panel_key 按按住时长驱动蓄力", PANEL,
-     r"LED_Animation_SetCharge\(\(uint8_t\)\(\(hold_ms \* 255U\)", True,
+    ("蓄力封顶低于满亮", LED_HDR,
+     r"#define CIRNO_CHARGE_PEAK 160U", True,
+     "BENCH_LOG 2026-11-01 灯效反馈"),
+    ("panel_key 按延迟起步", PANEL,
+     r"if \(hold_ms < \(uint32_t\)CIRNO_CHARGE_DELAY_MS\)", True,
+     "BENCH_LOG 2026-11-01 灯效反馈"),
+    # Menu cursor breathing, and its suppression while the key is down.
+    ("菜单光标呼吸", LED,
+     r"static void RenderMenuCursorBreath\(void\)", True,
+     "BENCH_LOG 2026-11-01 灯效反馈"),
+    ("按住时停止呼吸", LED,
+     r"RenderMenuCursorBreath\(void\)\s*\n\{[\s\S]{0,1600}?"
+     r"if \(hold_charge != 0U\)\s*\n\s*\{\s*\n\s*return;", True,
+     "BENCH_LOG 2026-11-01 灯效反馈"),
+    # Release-only hue ease.
+    ("松手转场色相缓动", LED,
+     r"static uint8_t hue_ease_frames;", True,
+     "BENCH_LOG 2026-11-01 灯效反馈"),
+    ("菜单不再 snap", LED,
+     r"static void RenderMenu\(void\)\s*\n\{[\s\S]{0,3000}?snap_pending\[i\] = 1U;", False,
+     "BENCH_LOG 2026-11-01 灯效反馈"),
+    ("双击窗口收紧到 300ms", PANEL_HDR,
+     r"#define PANEL_KEY_DOUBLE_MS 300U", True,
      "BENCH_LOG 2026-11-01 灯效反馈"),
     # The shipped runtime image carries both personalities now.
     ("出货镜像合并 dual 传输", RT_MAIN,

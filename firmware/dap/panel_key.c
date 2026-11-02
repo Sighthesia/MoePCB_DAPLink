@@ -498,6 +498,47 @@ static void AnnounceTier(uint8_t bit, uint32_t hold_ms)
     LED_Animation_Acknowledge();
 }
 
+/* Walk the strip's charge up with the finger.
+ *
+ * Three things this has to get right, each one a complaint from the bench:
+ *
+ * No charge under a tap. A short press must not start the ramp at all, or the
+ * strip reports a gesture the user did not make. CIRNO_CHARGE_DELAY_MS is the
+ * interval below which the press is still unambiguously a tap.
+ *
+ * Top out below the ceiling. If the hold ramps to full, the release cannot be
+ * the brightest moment of the gesture, and holding gives no "this is it".
+ * CIRNO_CHARGE_PEAK is level with the menu cursor: clearly charged, visibly not
+ * finished.
+ *
+ * Clamp once the threshold is reached, rather than continuing. Past
+ * PANEL_KEY_MENU_HOLD_MS the gesture is decided, and a strip still getting
+ * brighter would imply another level exists to reach.
+ *
+ * The value is a level, not an event: it is pushed on every service pass and
+ * cleared on release, so a caller that stops calling releases the strip. */
+static void ChargeFromHold(uint32_t hold_ms)
+{
+    uint32_t span;
+
+    if (hold_ms < (uint32_t)CIRNO_CHARGE_DELAY_MS)
+    {
+        LED_Animation_SetCharge(0U);
+        return;
+    }
+
+    span = (uint32_t)PANEL_KEY_MENU_HOLD_MS - (uint32_t)CIRNO_CHARGE_DELAY_MS;
+    hold_ms -= (uint32_t)CIRNO_CHARGE_DELAY_MS;
+    if (hold_ms >= span)
+    {
+        LED_Animation_SetCharge((uint8_t)CIRNO_CHARGE_PEAK);
+        return;
+    }
+
+    LED_Animation_SetCharge((uint8_t)((hold_ms * (uint32_t)CIRNO_CHARGE_PEAK) /
+                                      span));
+}
+
 /* ---- public --------------------------------------------------------------- */
 
 void Panel_Key_Init(void)
@@ -569,32 +610,13 @@ void Panel_Key_Service(void)
         uint32_t hold_ms = Key_Input_HoldMillis();
 
         AnnounceTier(0U, hold_ms);
-
-        /* Charge the strip with the finger: brightness walks up over the same
-         * interval the menu threshold lives on, so "how much longer do I hold"
-         * is a thing the strip answers without the user knowing the number.
-         *
-         * Clamped at the threshold rather than continuing past it: once the
-         * menu is armed the gesture is decided, and a strip that kept getting
-         * brighter would imply another level exists.
-         *
-         * The value is a fraction, not a level: led_animation.c scales it against
-         * its own ceiling so the units stay in one place. */
-        if (hold_ms >= (uint32_t)PANEL_KEY_MENU_HOLD_MS)
-        {
-            LED_Animation_SetCharge(255U);
-        }
-        else
-        {
-            LED_Animation_SetCharge((uint8_t)((hold_ms * 255U) /
-                                              (uint32_t)PANEL_KEY_MENU_HOLD_MS));
-        }
+        ChargeFromHold(hold_ms);
     }
     else
     {
-        /* Released (or never pressed): let the strip fall back to its pattern.
-         * The acknowledge pulse from the completed gesture carries the rest of
-         * the confirmation and fades on its own. */
+        /* Released (or never pressed): drop the charge. The release itself is
+         * what reaches the ceiling -- see the release branch below -- so
+         * clearing here is what makes "finger up" the brightest instant. */
         LED_Animation_SetCharge(0U);
     }
 
@@ -619,6 +641,11 @@ void Panel_Key_Service(void)
             {
                 OpenMenu();
             }
+            /* The release is the gesture's brightest instant, whether the press
+             * was long or short: the charge has already been dropped by the
+             * branch above, and this raises the pulse to the ceiling on top of
+             * whatever the new mode is drawing. That is what makes "let go" feel
+             * like a confirmation rather than like the charge being taken away. */
             LED_Animation_Acknowledge();
         }
         else if (menu_open == 0U)
@@ -628,6 +655,10 @@ void Panel_Key_Service(void)
              * meaning, because muting the pads is what the button was for. */
             last_action = PANEL_KEY_ACTION_LOCK;
             have_pending_short = 0U;
+            /* Confirmed here rather than after the double-press window: with the
+             * menu closed there is no second press to wait for, so the pulse
+             * lands on the release. */
+            LED_Animation_Acknowledge();
             Touch_Input_ToggleLock();
             LED_Animation_SetLocked(Touch_Input_Locked());
             /* Reflect it in the stored state when memory is on, without going
@@ -658,6 +689,11 @@ void Panel_Key_Service(void)
             last_action = PANEL_KEY_ACTION_MENU_MOVE;
             have_pending_short = 1U;
             last_short_ms = now;
+            /* A single press inside the menu gets its confirmation on release,
+             * like every other gesture. It used to arrive with the cursor move
+             * 600 ms later, which meant the strip stayed silent through the
+             * press and then flashed with no finger on the key. */
+            LED_Animation_Acknowledge();
         }
     }
 

@@ -183,6 +183,26 @@ void LED_Animation_Acknowledge(void);
  * interrupt. */
 void LED_Animation_ReplayBootRamp(void);
 
+/* Peak of the charge while the key is held, before the release takes it to the
+ * full confirmation pulse.
+ *
+ * If the hold ramped all the way to full, the release could not be the brightest
+ * moment of the gesture and holding would give no "this is it". Topping out here
+ * -- level with the menu cursor: clearly charged, visibly not finished -- makes
+ * "finger up" the brightest instant, identical to a short press. */
+#ifndef CIRNO_CHARGE_PEAK
+#define CIRNO_CHARGE_PEAK 160U
+#endif
+
+/* How long the key must be held before charging starts, in milliseconds.
+ *
+ * A short press must show no charge at all: a ramp appearing under a tap reports
+ * a gesture the user did not make. 250 ms is past the point where a tap could
+ * still be a tap, and leaves most of the menu threshold for the ramp to climb. */
+#ifndef CIRNO_CHARGE_DELAY_MS
+#define CIRNO_CHARGE_DELAY_MS 250U
+#endif
+
 /* Hold charging: while the panel key is down, a ramp that raises the strip's
  * brightness from where it is to full, ending the moment the key has been held
  * for the menu threshold.

@@ -269,18 +269,21 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
  * draws, so counting N down to zero would only ever blank N-1 frames. */
 #define CIRNO_ACK_FRAMES 6U
 
-/* What acknowledge() draws instead of a blackout, and why it is not "just turn
- * everything up".
+/* Peak of a confirmation pulse.
  *
- * Value is 255 so the pulse is unmistakably brighter than whatever pattern was
- * on screen, including gaming at level 3 (whose base is 250). Saturation is held
- * at 255 rather than lifted with it: the patterns' own colours are mostly
- * pastels (icy rests at sat 60), and a full-value pastel reads as a washed-out
- * white pulse rather than as "the board answered". Pinning saturation to the
- * top keeps the hue the pattern commanded but renders it at its most vivid, so
- * the pulse is recognisably the current picture at maximum. */
-#define CIRNO_ACK_VALUE          255U
-#define CIRNO_ACK_SAT            255U
+ * 255 so the pulse is unmistakably brighter than whatever was on screen,
+ * including gaming at level 3 (whose base is 250). The per-style ceiling in
+ * PulseCeiling() keeps the sum from wrapping; this is the lift, not the value. */
+#define CIRNO_PULSE_MAX          255U
+
+/* Menu cursor breath: a 2.4 s triangle, CIRNO_MENU_BREATH_DEPTH above the cursor
+ * level at the peak. Slow enough to be a breath, and deeper than the chase step
+ * so it survives being smoothed. */
+#define CIRNO_MENU_BREATH_FRAMES 240U
+#define CIRNO_MENU_BREATH_DEPTH  40U
+
+/* Frames of eased hue after a key release. See hue_ease_frames. */
+#define CIRNO_HUE_EASE_FRAMES    24U
 
 /* Menu overlay appearance.
  *
@@ -306,6 +309,7 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
 #define CIRNO_MENU_IDLE_VALUE    24U   /* non-cursor item, lit */
 #define CIRNO_MENU_CURSOR_VALUE  160U  /* the one the cursor is on */
 #define CIRNO_MENU_SAT           255U
+#define CIRNO_MENU_ITEMS         4U    /* one LED per item, see panel_key.h   */
 
 /* Boot ramp, two passes along the chain. The strip comes up dark; the first
  * pass lights each LED to a neutral highlight, one after another, until the
@@ -496,17 +500,22 @@ static uint8_t pulsation;
 
 /* Frames of the acknowledge() sequence still to be drawn, 0 when idle. See
  * CIRNO_ACK_FRAMES for why the initial load is one more than that. */
-static uint8_t ack_frames_left;
+/* Breath clock for the menu cursor, stepped in LedUpdate() like the other
+ * shared timebases. */
+static uint8_t breath_cnt;
 
-/* Set by RenderAcknowledge(), cleared by DecayAckPulse() when the pulse has
- * faded back to whatever the pattern is commanding. See DecayAckPulse(). */
-static uint8_t ack_fade_active;
-static uint8_t ack_decay_phase;
-
-/* Hold-charge level, 0..255, pushed in by panel_key.c while the key is down.
- * Applied in RenderFrame() as a floor on every lit LED's commanded value, which
- * is the same "lift, never invent" rule acknowledge() follows. */
-static uint8_t hold_charge;
+/* Frames remaining of the eased hue transition that follows a key release.
+ *
+ * Hue is cut, not eased, everywhere else in this file -- the reference does the
+ * same, and the colour band of the icy pattern depends on it. The release is the
+ * one place where a cut looks wrong: the strip has just been lifted to the
+ * pulse's saturation at the pattern's hue, and dropping the hue in the same
+ * frame the brightness starts falling reads as two separate events. Easing the
+ * hue over the first part of the fade makes it one event.
+ *
+ * Armed only by LED_Animation_Acknowledge(), i.e. only by a panel gesture, so
+ * pattern changes keep their cut. */
+static uint8_t hue_ease_frames;
 
 /* Shared timebase counters, stepped inside LedUpdate() exactly as the library
  * does it in its own update().
@@ -918,6 +927,10 @@ static void LedUpdate(void)
      * uses it subtracts a phase from it expecting that wrap. */
     ++general_cnt;
 
+    /* The menu cursor's breath clock. Stepped here with the others so it keeps
+     * running across a pattern change and resumes where it was. */
+    ++breath_cnt;
+
     /* Mood overlay: the block MoePCB::update() puts at the top of its per-LED
      * loop, applied to cmd_* at the head of the loop below. See there. */
 
@@ -949,14 +962,54 @@ static void LedUpdate(void)
          * moment the chest was held across a skirt touch. The reference never
          * has that conflict: its acknowledge() masks the timer interrupt, so
          * update() does not run at all while the strip is blank. */
-        if ((fury_gauge != 0U) && (ack_frames_left == 0U))
+        if (fury_gauge != 0U)
         {
             cmd_hue[i] = MorphHue(cmd_hue[i], CIRNO_ANGRY_TARGET_DEG,
                                   fury_gauge);
         }
 
-        /* Hue is the one channel the reference cuts rather than eases. */
-        raw_hue[i] = (uint16_t)(cmd_hue[i] % CIRNO_HUE_STEPS);
+        /* Hue is the one channel the reference cuts rather than eases. The one
+         * exception is the frames just after a key release, where a cut would
+         * land on the same frame the pulse starts falling -- see
+         * hue_ease_frames. Shortest-arc either way, so the ease never takes the
+         * long way round the wheel. */
+        {
+            uint16_t target_hue = (uint16_t)(cmd_hue[i] % CIRNO_HUE_STEPS);
+
+            if (hue_ease_frames != 0U)
+            {
+                int32_t diff = (int32_t)target_hue - (int32_t)raw_hue[i];
+                int32_t half = (int32_t)CIRNO_HUE_STEPS / 2;
+
+                if (diff > half)
+                {
+                    diff -= (int32_t)CIRNO_HUE_STEPS;
+                }
+                else if (diff < -half)
+                {
+                    diff += (int32_t)CIRNO_HUE_STEPS;
+                }
+
+                /* One eighth of the remaining distance per frame, at least one
+                 * step: fast enough to finish inside the ease window, slow
+                 * enough to read as a transition rather than a cut. */
+                if (diff != 0)
+                {
+                    int32_t step = diff / 8;
+                    if (step == 0)
+                    {
+                        step = (diff > 0) ? 1 : -1;
+                    }
+                    raw_hue[i] = (uint16_t)(((int32_t)raw_hue[i] + step +
+                                             (int32_t)CIRNO_HUE_STEPS) %
+                                            (int32_t)CIRNO_HUE_STEPS);
+                }
+            }
+            else
+            {
+                raw_hue[i] = target_hue;
+            }
+        }
 
         delta = (int16_t)cmd_sat[i] - (int16_t)raw_sat[i];
         step_q = (int16_t)(delta / 10);
@@ -999,7 +1052,7 @@ static void LedUpdate(void)
          *
          * pulsation only moves once the gauge is at its ceiling, so the strip
          * holds full magenta first and starts trembling after it gets there. */
-        if ((fury_gauge != 0U) && (ack_frames_left == 0U))
+        if (fury_gauge != 0U)
         {
             if (raw_sat[i] < fury_gauge)
             {
@@ -1936,7 +1989,7 @@ static const uint8_t midi_twinkle_table[4] = { 65U, 155U, 255U, 255U };
  * therefore writes the strike fields directly, with the pattern's own hue and
  * saturation, and reads exactly like one of its struck points.
  *
- * Nothing here touches ack_frames_left or the backlight: those belong to the
+ * Nothing here touches the pulse or the backlight: those belong to the
  * panel gestures, and a MIDI stream that blanked the strip for 60 ms per note
  * would turn a chord into a strobe. */
 static const uint8_t note_led_order[WS2812_LED_COUNT] = {
@@ -2029,215 +2082,194 @@ static uint8_t CirnoAckCeiling(void)
     }
 }
 
-static void RenderAcknowledge(void)
+/* ---- the press pulse ------------------------------------------------------
+ *
+ * One mechanism now serves every confirmation the key produces: the flash on a
+ * short press, the one at the menu threshold, and the one on release. It is an
+ * ADDITIVE layer over whatever was drawn this frame, not a renderer of its own.
+ *
+ * Why it had to stop being a renderer
+ * -----------------------------------
+ * As its own branch in RenderFrame() it took the strip for a number of frames
+ * and then gave it back, and that ownership caused three separate defects:
+ *
+ *   - a dark LED could be lit, because "which LEDs are lit" was decided by the
+ *     renderer rather than by the thing underneath it;
+ *   - the menu's cursor could not breathe, because the menu was not drawing
+ *     while the pulse owned the frame;
+ *   - a press inside the menu produced a slightly different brightness on every
+ *     press, because the flash went through the chase on the way in and out and
+ *     so depended on where the chase happened to be.
+ *
+ * As an overlay, all three go away by construction: the layer underneath draws
+ * its frame exactly as it always does, the pulse lifts it, and dark stays dark
+ * because "dark" is a property of the layer underneath.
+ *
+ * `pulse` is the lift, 0..255, decayed on the twinkle's own schedule (one level
+ * every CIRNO_DECAY_STEPS frames) so a press fades like a flare rather than
+ * vanishing after 60 ms. */
+
+static uint8_t pulse_level;   /* current lift, 0..255                        */
+static uint8_t pulse_phase;   /* decay phase, shared by every pulse          */
+static uint8_t hold_charge;   /* 0..CIRNO_CHARGE_PEAK, pushed in while held  */
+
+/* Highest value the pattern underneath would ever command for one LED.
+ *
+ * The overlay adds to cmd_val[], so it has to stop short of the point where the
+ * sum would wrap. Each style has its own ceiling -- icy tops out at its flare
+ * table, rainbow at its twinkle table, the rest at 255 -- and clamping to the
+ * running style's number is what keeps the pulse exactly as bright as that
+ * style's own flare instead of brighter than anything it would draw. */
+static uint8_t PulseCeiling(void)
 {
-    /* One frame of the acknowledgement: the strip at full value on the LEDs that
-     * are already lit, then handed straight back to the pattern.
-     *
-     * What this replaced, and why
-     * ---------------------------
-     * Two earlier versions were wrong in opposite directions.
-     *
-     * The reference blanks the strip (MoePCB::acknowledge() is _pixels.clear();
-     * _pixels.show(); delay(60)), which reads as "the lights went out" rather
-     * than "the board heard me" -- and on a strip this dim it is
-     * indistinguishable from the board resetting.
-     *
-     * The fix for that drove EVERY LED to CIRNO_ACK_VALUE for six frames. That
-     * is wrong wherever some LEDs are meant to be dark: opening the panel menu
-     * and pressing a key lit LEDs 4 and 5, which the menu deliberately leaves
-     * off to show that it has four items. A confirmation must not invent
-     * content.
-     *
-     * What it does now
-     * ----------------
-     * Only LEDs whose commanded value is already above zero are pulsed. That is
-     * the whole rule: "brighten what is on, do not turn anything on". In the
-     * icy/rainbow/ripple patterns every LED is on, so the effect is the whole
-     * strip; in the menu it is the four item LEDs; in star it is whichever
-     * points are currently struck.
-     *
-     * The bright value is written into flash[], which the patterns already read
-     * and which the shared decayers already walk back down on the same schedule
-     * the twinkle effect uses (one level every CIRNO_DECAY_STEPS frames). So the
-     * pulse fades exactly like a flare instead of vanishing after 60 ms -- the
-     * user asked for the twinkle's timing, and this reuses the twinkle's own
-     * mechanism rather than approximating it with a second timer.
-     *
-     * advance() and the boot ramp still prefer this renderer for the single
-     * frame it owns (see RenderFrame()), so the flash is a hard cut to full
-     * brightness and the fade is the decay, which is how the reference's icy
-     * flares look too. */
-    uint8_t i;
-
-    for (i = 0U; i < WS2812_LED_COUNT; ++i)
+    switch (pattern_mode)
     {
-        /* "Already on" is decided from cmd_val[] alone -- what the strip is
-         * actually showing.
-         *
-         * Testing flash[] as well was a bug with a visible symptom: the menu
-         * darkens LEDs 4 and 5 by writing cmd_val = 0, but it does not touch
-         * flash[], so a flare that was in flight when the menu opened left
-         * flash[4] nonzero. The AND then failed, the pulse lit them, and the
-         * menu briefly showed six items instead of four. cmd_val is the
-         * rendered value; flash is one pattern style's internal amount and the
-         * menu overrides it. */
-        if (cmd_val[i] == 0U)
-        {
-            /* Dark on purpose -- the menu's spare LEDs, a star pattern's
-             * unstruck points. Leave it dark: touching cmd_* here would be the
-             * same mistake in the other direction, and the pattern has already
-             * written the values this frame needs. */
-            continue;
-        }
-
-        cmd_sat[i] = CIRNO_ACK_SAT;
-        cmd_val[i] = CIRNO_ACK_VALUE;
-        /* The same field the flare uses, so the pattern's own decayer takes
-         * over on the next frame. Capped at the brightest table entry so a
-         * pulse cannot exceed what the pattern itself would ever ask for. */
-        /* Capped at the pattern's own brightest entry rather than at 255: the
-         * icy renderer uses (flare - base) as the denominator when it maps
-         * flash[] onto its blend, so a value above the table's maximum would
-         * wrap in Fraction8 and turn the pulse into a dimming. Using the same
-         * ceiling the flare uses also means the pulse is exactly as bright as
-         * the pattern's own twinkle, which is what "same as twinkle" asked
-         * for. */
-        flash[i] = CirnoAckCeiling();
-        flash_hue[i] = (uint16_t)(cmd_hue[i] % CIRNO_HUE_STEPS);
-        snap_pending[i] = 1U;
+        case LED_PATTERNICY_STEPPED:
+        case LED_PATTERNICY:
+            return icy_flare_table[brightness];
+        case LED_PATTERN_RAINBOW:
+            return rainbow_twinkle_table[brightness];
+        default:
+            return 255U;
     }
-
-    /* Arm the fade. Not ack_frames_left: that counter is what made this a fixed
-     * 60 ms blink, and the user asked for the twinkle's timing instead. */
-    ack_frames_left = 1U;
-    ack_fade_active = 1U;
 }
 
-/* Walk the acknowledgement pulse back down on the twinkle's own schedule.
+/* Raise the pulse to `level`, never lowering one already running.
  *
- * This cannot be left to the patterns: only the ripple style calls DecayFlash(),
- * the icy style decays inside AdvanceIcyMode() and only up to its base value and
- * only under some sub-modes, and the star style does not use flash[] at all. A
- * pulse injected from here therefore has to be taken back from here, or it would
- * sit at CIRNO_ACK_VALUE forever in most patterns.
- *
- * The rate is deliberately the twinkle's: one level every CIRNO_DECAY_STEPS
- * frames. Sharing decay_phase with the styles would make the pulse fade at
- * whatever phase the style happened to be at, so this keeps its own counter --
- * the two run at the same speed, they just must not disturb each other's
- * bookkeeping. */
-static void DecayAckPulse(void)
+ * Never lowering, because the gestures nest: the threshold flash fires while the
+ * finger is still down and the release flash follows a moment later, and the
+ * second must not restart the fade from a dimmer value than the first reached.
+ * The phase is deliberately not reset either -- restarting the decay would make
+ * a press that lands during another press's fade hold the strip up for the sum
+ * of both. */
+static void PulseRaise(uint8_t level)
 {
-    uint8_t i;
+    if (level > pulse_level)
+    {
+        pulse_level = level;
+    }
+}
 
-    if (ack_fade_active == 0U)
+/* Walk the pulse back down on the twinkle's schedule.
+ *
+ * Its own phase counter, not the styles': only ripple calls DecayFlash(), icy
+ * decays only up to its base and only in some sub-modes, and star does not use
+ * flash[] at all, so an overlay cannot borrow their bookkeeping. */
+static void PulseDecay(void)
+{
+    if (pulse_level == 0U)
     {
         return;
     }
 
-    /* Never decay below what the pattern is currently commanding: in icy that is
-     * the resting V3, and stepping past it would make the pulse dim the strip
-     * before the pattern got a chance to draw. */
-    for (i = 0U; i < WS2812_LED_COUNT; ++i)
+    if (pulse_phase == 0U)
     {
-        if ((flash[i] > cmd_val[i]) && (ack_decay_phase == 0U))
-        {
-            --flash[i];
-        }
+        --pulse_level;
     }
-
-    ack_decay_phase = (uint8_t)((ack_decay_phase + 1U) % CIRNO_DECAY_STEPS);
-
-    /* Done once the pulse has walked all the way back: from then on flash[] is
-     * the pattern's business again. */
-    if (ack_decay_phase == 0U)
-    {
-        uint8_t still_high = 0U;
-
-        for (i = 0U; i < WS2812_LED_COUNT; ++i)
-        {
-            if (flash[i] > cmd_val[i])
-            {
-                still_high = 1U;
-                break;
-            }
-        }
-        if (still_high == 0U)
-        {
-            ack_fade_active = 0U;
-        }
-    }
+    pulse_phase = (uint8_t)((pulse_phase + 1U) % CIRNO_DECAY_STEPS);
 }
 
-/* Force every LED onto the value the current render just commanded, so the
- * strip comes back out of the blackout at full strength. */
-static void SnapAll(void)
+/* Draw the pulse and the charge over the frame the layer underneath produced.
+ *
+ * Both are lifts and both obey the same rule: dark stays dark. The menu's two
+ * spare LEDs, a star pattern's unstruck points and a boot ramp's not-yet-lit
+ * positions are all cmd_val == 0, and a confirmation must not invent content --
+ * this is the defect that had the menu claiming six items.
+ *
+ * The charge and the pulse are max()ed rather than added: they mean the same
+ * thing (this press is being heard) at different intensities, and adding them
+ * would make the release of a fully charged press twice as bright as any other
+ * confirmation. */
+static void ApplyPulse(void)
 {
     uint8_t i;
+    uint8_t ceiling = PulseCeiling();
+    uint8_t lift = (pulse_level > hold_charge) ? pulse_level : hold_charge;
 
-    for (i = 0U; i < WS2812_LED_COUNT; ++i)
-    {
-        snap_pending[i] = 1U;
-    }
-}
-
-/* The panel-key menu, drawn over everything except acknowledge().
- *
- * One LED per item, in wire order 0..items-1; the rest of the strip is driven
- * dark so the menu reads as "this many items" rather than as a pattern that
- * happens to use four LEDs. Values are snapped, not chased: the menu is a state
- * display, and a value that eased in over half a second would make the cursor
- * lag the finger.
- *
- * CIRNO_MENU_ITEMS is a compile-time ceiling; the caller passes how many it
- * actually has, and only that many are lit. Keeping the ceiling here rather
- * than taking it from the caller means an out-of-range count cannot index past
- * the strip. */
-#define CIRNO_MENU_ITEMS 4U
-
-/* Apply the hold charge as a floor on the LEDs that are already lit.
- *
- * Runs after whichever renderer drew this frame, so it covers the pattern, the
- * menu and the activity gauge with one rule. A value that is already brighter
- * than the charge is left alone: charging must never dim anything.
- *
- * The floor is scaled by hold_charge so the strip walks up with the finger
- * rather than snapping, and it tops out at CIRNO_ACK_VALUE -- the same ceiling
- * acknowledge() uses, because both mean "as bright as this LED gets". */
-static void ApplyCharge(void)
-{
-    uint8_t i;
-
-    if (hold_charge == 0U)
+    if (lift == 0U)
     {
         return;
     }
 
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
-        uint8_t floor_value;
+        uint16_t sum;
 
-        /* Dark stays dark: the menu's spare LEDs and a star pattern's unstruck
-         * points must not be lit by holding the key. Same rule, and the same
-         * reason it is cmd_val alone -- see RenderAcknowledge(). */
         if (cmd_val[i] == 0U)
         {
             continue;
         }
 
-        floor_value = (uint8_t)(((uint16_t)hold_charge * CIRNO_ACK_VALUE) /
-                                255U);
-        if (cmd_val[i] < floor_value)
+        sum = (uint16_t)cmd_val[i] + (uint16_t)lift;
+        if (sum > (uint16_t)ceiling)
         {
-            cmd_val[i] = floor_value;
-            cmd_sat[i] = CIRNO_ACK_SAT;
-            /* Snapped, not chased: the ramp is already a ramp (charge_level
-             * moves with the finger), and letting the V chase smear it would
-             * make the top of the ramp lag the release that ends it. */
-            snap_pending[i] = 1U;
+            sum = (uint16_t)ceiling;
+        }
+        cmd_val[i] = (uint8_t)sum;
+
+        /* Saturation is raised only as far as the lift goes: a fully charged
+         * press renders its hue at full vividness, a half charge half so. The
+         * patterns are mostly pastels, and pinning saturation to the top on a
+         * small lift would read as a colour change rather than as a lift. */
+        if (cmd_sat[i] < lift)
+        {
+            cmd_sat[i] = lift;
         }
     }
+}
+
+/* Breathe the menu's cursor.
+ *
+ * The cursor is the one thing in the menu that can change while the finger is
+ * off the key, and a static brightest-LED is a poor answer to "which item will I
+ * toggle": the eye is drawn to motion, not to level, so the cursor is the one
+ * LED that keeps moving.
+ *
+ * A triangle rather than a sine: the strip has no trig to spare and the shape of
+ * the wave is not the point -- what has to read is "this one is alive".
+ *
+ * It rides on cmd_val[] like everything else in the menu, so it goes through the
+ * same chase as the rest of the transition and cannot fight the pulse: the pulse
+ * is applied after this and takes the max.
+ *
+ * Held still while the key is down. The breath and the charge both move
+ * brightness, and together they read as a flicker -- the user should be able to
+ * attribute every change to the finger. */
+static void RenderMenuCursorBreath(void)
+{
+    uint8_t cursor = (menu_cursor < CIRNO_MENU_ITEMS) ? menu_cursor
+                                                      : (CIRNO_MENU_ITEMS - 1U);
+    uint32_t period;
+    uint32_t phase;
+    uint8_t offset;
+
+    if (menu_active == 0U || cursor >= WS2812_LED_COUNT)
+    {
+        return;
+    }
+
+    /* Frozen while the key is down. The breath and the charge both move
+     * brightness, and together they read as a flicker rather than as two
+     * separate answers -- the user must be able to attribute every change to the
+     * finger. The clock keeps running (it is stepped with the other timebases),
+     * so the breath resumes mid-cycle instead of restarting. */
+    if (hold_charge != 0U)
+    {
+        return;
+    }
+
+    /* 2.4 s round trip: slow enough to be a breath rather than a blink, and
+     * slower than the chase so the breath is not smoothed away by it. */
+    period = (uint32_t)CIRNO_MENU_BREATH_FRAMES;
+    phase = (uint32_t)breath_cnt % period;
+    if (phase >= (period / 2U))
+    {
+        phase = period - phase;
+    }
+    offset = (uint8_t)((phase * (uint32_t)CIRNO_MENU_BREATH_DEPTH) /
+                       (period / 2U));
+
+    cmd_val[cursor] = (uint8_t)(CIRNO_MENU_CURSOR_VALUE + offset);
 }
 
 static void RenderMenu(void)
@@ -2288,33 +2320,24 @@ static void RenderMenu(void)
 
 static void RenderFrame(void)
 {
-    if (ack_frames_left != 0U)
-    {
-        /* acknowledge() outranks the boot ramp and the activity override the
-         * same way the reference's blocking call blanks the strip whatever was
-         * on it. Nothing here is "wrong" with the probe state; it is just not
-         * what the user is being shown for the next 60 ms. */
-        RenderAcknowledge();
-        Backlight_Set(1U);
-    }
-    else
-    {
-        /* The reference lights its single-colour LED for as long as the chest
-         * is held: update() ends every frame with digitalWrite(LED0, HIGH)
-         * (off) and then re-asserts LOW (on) inside the angly_flag branch, so
-         * the light is effectively on for the whole hold. Anger therefore stays
-         * visible on the backlight even when the strip happens to be dim.
-         *
-         * The touch lock shares this one LED, and it is the persistent half of
-         * the lock signal: on for as long as the pads are muted, so "the pads do
-         * not answer" is always accompanied by a light that says so. Both the
-         * acknowledge branch above and this one therefore drive the backlight
-         * from "angry or locked", never from fury_active alone -- otherwise the
-         * 60 ms confirmation blink would kill the steady light and the panel
-         * would flicker between two states that mean different things. */
-        Backlight_Set(((fury_active != 0U) || (lock_indicator != 0U)) ? 1U
-                                                                     : 0U);
+    /* The reference lights its single-colour LED for as long as the chest
+     * is held: update() ends every frame with digitalWrite(LED0, HIGH)
+     * (off) and then re-asserts LOW (on) inside the angly_flag branch, so
+     * the light is effectively on for the whole hold. Anger therefore stays
+     * visible on the backlight even when the strip happens to be dim.
+     *
+     * The touch lock shares this one LED, and it is the persistent half of
+     * the lock signal: on for as long as the pads are muted, so "the pads do
+     * not answer" is always accompanied by a light that says so. Driving it
+     * from "angry or locked" and never from fury_active alone keeps the
+     * steady light from being interrupted by confirmations that pass through.
+     *
+     * A confirmation no longer takes the strip over (see ApplyPulse()), so
+     * this is now the only thing that ever decides the backlight -- the old
+     * "acknowledge owns it" branch is gone with the renderer it belonged to. */
+    Backlight_Set(((fury_active != 0U) || (lock_indicator != 0U)) ? 1U : 0U);
 
+    {
         if (boot_frames < CIRNO_BOOT_FRAMES)
         {
             RenderBootRamp();
@@ -2341,33 +2364,32 @@ static void RenderFrame(void)
         }
     }
 
+    /* The breath rides on the menu's cursor level, before the pulse lifts it. */
+    RenderMenuCursorBreath();
+
     /* Last, so it lifts whatever was just drawn -- pattern, menu or activity --
-     * by one rule. Not applied during acknowledge(): that frame is already at
-     * full value, and the charge would only fight the pulse. */
-    if (ack_frames_left == 0U)
-    {
-        ApplyCharge();
-    }
+     * by one rule, and so the confirmation can never be dimmed by the layer
+     * underneath finishing its own transition afterwards. */
+    ApplyPulse();
 
     LedUpdate();
 }
 
 static void AdvanceFrame(void)
 {
-    if (ack_frames_left != 0U)
+    /* The confirmation fades on its own clock, above every style: only ripple
+     * calls DecayFlash(), icy decays only up to its base and only in some
+     * sub-modes, and star does not use flash[] at all, so an overlay cannot
+     * borrow their bookkeeping. Stepped before RenderFrame() so a pulse raised
+     * during this pass is drawn at full strength before it starts falling. */
+    PulseDecay();
+
+    if (hue_ease_frames != 0U)
     {
-        --ack_frames_left;
-        if (ack_frames_left == 0U)
-        {
-            /* Last frame: RenderFrame() has just handed the strip back, and it
-             * has to come back lit. The reference does not ease out either --
-             * brightness_add() writes V_raw directly right after
-             * acknowledge() returns -- and the mood overlay aside, the V chase
-             * would need seconds to walk back up from black. */
-            SnapAll();
-        }
+        --hue_ease_frames;
     }
-    else if (boot_frames < CIRNO_BOOT_FRAMES)
+
+    if (boot_frames < CIRNO_BOOT_FRAMES)
     {
         /* A fixed schedule, not a settle check: RenderBootRamp() snaps every
          * LED onto its slot of the ramp, so "all six arrived" is simply
@@ -2394,9 +2416,6 @@ static void AdvanceFrame(void)
     else
     {
         AdvancePattern();
-        /* The acknowledgement pulse fades independently of which style is
-         * running -- see DecayAckPulse() for why it cannot live inside one. */
-        DecayAckPulse();
     }
     RenderFrame();
 }
@@ -2431,10 +2450,11 @@ void LED_Animation_Init(void)
     fury_gauge = 0U;
     fury_active = 0U;
     pulsation = 0U;
-    ack_frames_left = 0U;
-    ack_fade_active = 0U;
-    ack_decay_phase = 0U;
+    pulse_level = 0U;
+    pulse_phase = 0U;
     hold_charge = 0U;
+    breath_cnt = 0U;
+    hue_ease_frames = 0U;
     boot_frames = 0U;
     decay_phase = 0U;
     flare_phase = 0U;
@@ -2672,14 +2692,22 @@ void LED_Animation_SetCharge(uint8_t progress)
 
 void LED_Animation_Acknowledge(void)
 {
-    /* Non-blocking stand-in for MoePCB::acknowledge(). The reference blocks for
-     * 60 ms; this only arms the frame counter, and RenderFrame()/AdvanceFrame()
-     * do the rest one frame at a time.
+    /* Non-blocking stand-in for MoePCB::acknowledge().
      *
-     * Calling it again mid-sequence restarts the blink, which is what the
-     * reference's blocking version does too -- a second call would spin the
-     * full 60 ms from its own start. */
-    ack_frames_left = CIRNO_ACK_FRAMES + 1U;
+     * The reference blocks for 60 ms and blanks the strip; this raises a lift
+     * that the next frames walk back down on the twinkle's schedule. See
+     * ApplyPulse() for why it is an overlay and not a renderer.
+     *
+     * Raising, never assigning: a second confirmation arriving mid-fade must
+     * not shorten the first one's tail, and the phase is left alone for the
+     * same reason. */
+    PulseRaise(CIRNO_PULSE_MAX);
+
+    /* And ease the hue for the first stretch of the fade. 24 frames is 240 ms:
+     * long enough to cover the visible part of the pulse's fall at the dimmer
+     * brightness levels, short enough that a quick double press does not have
+     * two eases overlapping. */
+    hue_ease_frames = CIRNO_HUE_EASE_FRAMES;
 }
 
 void LED_Animation_ReplayBootRamp(void)

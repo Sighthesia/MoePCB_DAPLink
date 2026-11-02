@@ -37,6 +37,7 @@ Requires a host C compiler (cc). Skipped, not failed, when there is none.
 """
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -515,7 +516,25 @@ ACTION_MENU_MOVE = 2
 ACTION_MENU_TOGGLE = 3
 
 MENU_HOLD_MS = 1500
-DOUBLE_MS = 600
+DOUBLE_MS = 300
+
+# Read the two charge numbers out of the real header rather than repeating them
+# here: they are the design (peak below the ceiling, delayed start) and a copy in
+# the test would let the implementation drift away from what is asserted.
+_LED_HDR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "dap",
+                        "led_animation.h")
+
+
+def _header_int(name):
+    with open(_LED_HDR, "r", encoding="utf-8") as handle:
+        match = re.search(r"#define\s+%s\s+(\d+)U" % name, handle.read())
+    if match is None:
+        raise AssertionError("%s not found in %s" % (name, _LED_HDR))
+    return int(match.group(1))
+
+
+CIRNO_CHARGE_PEAK = _header_int("CIRNO_CHARGE_PEAK")
+CIRNO_CHARGE_DELAY_MS = _header_int("CIRNO_CHARGE_DELAY_MS")
 
 
 def _cc():
@@ -687,10 +706,12 @@ class MenuTest(_Base):
         at 1 having toggled item 1 instead of item 0.
         """
         hold = MENU_HOLD_MS + 100
-        # The second press starts 100+250 ms after the first release's edge,
-        # which is inside the 600 ms window; the final gap lets everything
-        # settle.
-        r = self._run([hold, (100, 250), (100, 900)])
+        # The window is measured from the first press's RELEASE edge, so the gap
+        # between release and the next make edge is what has to fit: 150 ms here,
+        # comfortably inside DOUBLE_MS (300). It was 250 under the old 600 ms
+        # window; that gap is now 350 ms measured to the second press's own
+        # release and no longer reads as a double.
+        r = self._run([hold, (100, 150), (100, 900)])
         self.assertEqual(r["menu_open"], 1, r)
         self.assertEqual(r["menu_cursor"], 0, r)
         self.assertEqual(r["last_action"], ACTION_MENU_TOGGLE, r)
@@ -703,7 +724,7 @@ class MenuTest(_Base):
         pass every test that only ever taps quickly.
         """
         hold = MENU_HOLD_MS + 100
-        # Gap of 900 ms, well outside DOUBLE_MS (600).
+        # Gap of 900 ms, well outside DOUBLE_MS (300).
         r = self._run([hold, (100, 900), (100, 900)])
         self.assertEqual(r["last_action"], ACTION_MENU_MOVE, r)
         self.assertEqual(r["menu_cursor"], 2, r)
@@ -729,7 +750,7 @@ class PersistenceTest(_Base):
         later boot restores memory as on.
         """
         hold = MENU_HOLD_MS + 100
-        r = self._run([hold, (100, 250), (100, 900)])
+        r = self._run([hold, (100, 150), (100, 900)])
         self.assertEqual(r["menu_cursor"], 0, r)
         self.assertGreaterEqual(r["saves"], 1, r)
 
@@ -745,7 +766,7 @@ class PersistenceTest(_Base):
         # Double press item 0 (memory) inside the window: turns it ON, which
         # captures the live state and -- because remember_enabled is now set --
         # writes the record.
-        r = self._run([hold, (100, 250), (100, 900)])
+        r = self._run([hold, (100, 150), (100, 900)])
         self.assertEqual(r["menu_cursor"], 0, r)
         self.assertGreaterEqual(r["saves"], 1, r)
 
@@ -803,7 +824,7 @@ class UsbRefusalTest(_Base):
         hold = MENU_HOLD_MS + 100
         # Open, move the cursor to item 2 (USB), refuse, then double press.
         # Two single taps move the cursor 0 -> 1 -> 2; then a double press.
-        r = self._run(["r1", hold, (100, 900), (100, 900), (100, 250), (100, 900)])
+        r = self._run(["r1", hold, (100, 900), (100, 900), (100, 150), (100, 900)])
         self.assertEqual(r["menu_cursor"], 2, r)
         # The switch was attempted...
         self.assertGreaterEqual(r["usb_sets"], 1, r)
@@ -820,28 +841,42 @@ class ChargeTest(_Base):
     menu threshold can be aimed at without counting seconds in your head.
     """
 
-    def test_short_press_charges_then_releases(self):
-        """A 100 ms press must produce a partial charge and end at zero.
+    def test_tap_produces_no_charge(self):
+        """A 100 ms press must not charge at all.
 
-        charge_max > 0 proves the ramp ran during the hold; charge_last == 0
-        proves it was released afterwards, which is what lets the pattern come
-        back. A version that forgot the release would leave the strip pinned at
-        whatever brightness the last press reached.
+        The ramp appearing under a tap is the strip reporting a gesture the user
+        did not make: a tap is a lock toggle, not the start of a hold. Anything
+        above zero here means the delay is not doing its job.
         """
         r = self._run([100])
-        self.assertGreater(r["charge_max"], 0, r)
+        self.assertEqual(r["charge_max"], 0, r)
+        self.assertEqual(r["charge_last"], 0, r)
+
+    def test_hold_charges_to_the_peak_not_the_ceiling(self):
+        """A hold must stop at CIRNO_CHARGE_PEAK, leaving the release the brightest.
+
+        If the hold reached 255 the release could not be brighter than the hold,
+        and the gesture would have no moment of "this is it" -- the user's
+        complaint. The peak is asserted exactly, not as a range: it is the value
+        the whole design rests on.
+        """
+        r = self._run([MENU_HOLD_MS + 200])
+        self.assertEqual(r["charge_max"], CIRNO_CHARGE_PEAK, r)
         self.assertLess(r["charge_max"], 255, r)
         self.assertEqual(r["charge_last"], 0, r)
 
-    def test_hold_reaches_full_charge(self):
-        """A press at the menu threshold must reach the ceiling and hold it.
+    def test_charge_delays_before_starting(self):
+        """No charge before the delay, and charging after it.
 
-        Not "approximately full": the ramp is the only indication that letting
-        go now opens the menu, so it has to actually arrive.
+        Both directions, because either one alone passes with the delay removed:
+        a missing delay still charges at 400 ms, and a delay that never ends
+        still shows zero at 100 ms.
         """
-        r = self._run([MENU_HOLD_MS + 200])
-        self.assertEqual(r["charge_max"], 255, r)
-        self.assertEqual(r["charge_last"], 0, r)
+        early = self._run([CIRNO_CHARGE_DELAY_MS // 2])
+        self.assertEqual(early["charge_max"], 0, early)
+
+        late = self._run([CIRNO_CHARGE_DELAY_MS + 400])
+        self.assertGreater(late["charge_max"], 0, late)
 
 
 class NoRadioTest(_Base):
@@ -863,7 +898,7 @@ class NoRadioTest(_Base):
         hold = MENU_HOLD_MS + 100
         # One single tap moves the cursor to item 1 (radio), then a double press
         # toggles it.
-        r = self._run([hold, (100, 900), (100, 250), (100, 900)])
+        r = self._run([hold, (100, 900), (100, 150), (100, 900)])
         self.assertEqual(r["menu_cursor"], 1, r)
         self.assertEqual(r["ble_calls"], 0, r)
 

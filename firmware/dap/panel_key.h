@@ -59,13 +59,16 @@
 #endif
 
 /* How long after a single press the menu waits for a second one before treating
- * the press as "move the cursor". The user chose 600 ms on the reasoning that a
- * double press should be easy to land: the cost is that cursor movement lags
- * the release by that much, which is visible but only on the gesture that has
- * no deadline. Toggling does not wait -- the second press of a double acts on
- * its own release. */
+ * the press as "move the cursor".
+ *
+ * 300 ms, down from 600: the user reported that moving the cursor felt slow. The
+ * delay exists only because a single press must not toggle an item it is about
+ * to move past, so it can be as short as a deliberate double press allows. At
+ * 300 ms a double is still easy to land and the cursor lags the release by a
+ * third of what it did. Toggling never waits -- the second press of a double
+ * acts on its own release. */
 #ifndef PANEL_KEY_DOUBLE_MS
-#define PANEL_KEY_DOUBLE_MS 600U
+#define PANEL_KEY_DOUBLE_MS 300U
 #endif
 
 /* How long the settings must sit unchanged before a pattern/brightness change is
