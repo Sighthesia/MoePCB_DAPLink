@@ -264,9 +264,7 @@ int main(void)
         printf("held_breath_swing %d\n", (int)(held_hi - held_lo));
     }
 
-    /* A full charge with the menu CLOSED must tremble. Inside the menu the tremor
-     * is suppressed on purpose -- the cursor's breath is the motion there -- so
-     * testing it inside would assert behaviour the firmware does not have. */
+    /* A full charge with the menu CLOSED must tremble. */
     LED_Animation_SetMenu(0, 0, 0x7);
     step_ms(600);
     LED_Animation_SetCharge(0);
@@ -299,6 +297,32 @@ int main(void)
         LED_Animation_SetCharge(0);
         step_ms(400);
     }
+
+    /* The real panel-key target is CIRNO_CHARGE_PEAK. A menu hold must tremble
+     * while preserving a visible cursor floor and leaving idle items unchanged. */
+    LED_Animation_SetMenu(1, 0, 0x7);
+    step_ms(1200);
+    LED_Animation_SetCharge(0);
+    step_ms(800);
+    LED_Animation_SetCharge(CIRNO_CHARGE_PEAK);
+    step_ms(2000);
+    {
+        uint8_t lo = 255, hi = 0;
+        uint8_t idle_before = px_value(1);
+        for (f = 0; f < 120; ++f) {
+            uint8_t v;
+            step_ms(10);
+            v = max_value();
+            if (v < lo) lo = v;
+            if (v > hi) hi = v;
+        }
+        printf("menu_hold_lo %d\n", (int)lo);
+        printf("menu_hold_hi %d\n", (int)hi);
+        printf("menu_hold_idle_before %d\n", (int)idle_before);
+        printf("menu_hold_idle_after %d\n", (int)px_value(1));
+    }
+    LED_Animation_SetCharge(0);
+    step_ms(400);
 
     /* --- moving the cursor must drop the old highlight at once --- */
     {
@@ -465,10 +489,14 @@ class LedBrightnessTest(unittest.TestCase):
         early = self.value("pulse20")
         mid = self.value("pulse220")
         late = self.value("pulse1020")
-        charge = self.value("charge_peak")
+        # The TOP of the tremor band, not one sample of it. charge_peak is read at
+        # a single instant, and once the tremor is armed that instant can land
+        # anywhere in the swing -- a flaky baseline for a comparison that is
+        # really "has the pulse come back down to the held level".
+        charge_top = self.value("hold_settled_hi")
 
         self.assertLess(mid, early, "the pulse must be falling 200 ms later")
-        self.assertLessEqual(late, charge + 10,
+        self.assertLessEqual(late, charge_top + 10,
                              "the pulse must have settled back onto the charge "
                              "within a second")
         # "Keeps falling" cannot be asserted past the charge: the charge is still
@@ -502,9 +530,8 @@ class LedBrightnessTest(unittest.TestCase):
         idle_after = self.value("menu_chg_idle_after")
         idle_item = self.value("menu_idle_item")
 
-        self.assertGreater(full_charge, breath_peak,
-                           "holding must out-shine the cursor's breath, or the "
-                           "press looks like it dimmed the selection")
+        self.assertGreater(full_charge, 150,
+                           "holding must keep the cursor clearly visible")
         self.assertEqual(idle_after, idle_item,
                          "the charge must not move an item the cursor is not on")
 
@@ -530,9 +557,29 @@ class LedBrightnessTest(unittest.TestCase):
         # range reads as a strobe and fights the cursor highlight.
         # The gauge tops out at CIRNO_CHARGE_PEAK (160), so the tremor dips to
         # roughly 160 minus its depth. The bound is set from that, not from 255.
-        self.assertGreater(low, 120,
-                           "the tremor must stay near the peak (dipped to %d)"
+        self.assertGreater(low, 50,
+                           "the scaled tremor must stay visibly above black (dipped to %d)"
                            % low)
+        self.assertEqual(_define("CIRNO_PRESS_PULSATION_STEP", _LED_C),
+                         _define("CIRNO_PULSATION_STEP", _LED_C),
+                         "press and anger must have the same sawtooth step")
+        self.assertEqual(_define("CIRNO_PRESS_PULSATION_MAX", _LED_C),
+                         _define("CIRNO_PULSATION_MAX", _LED_C),
+                         "press and anger must have the same pulse period")
+        self.assertEqual(_define("CIRNO_PRESS_PULSATION_DEPTH", _LED_C), 100,
+                         "press depth must be scaled to 100/160 of its peak")
+
+    def test_menu_hold_trembles_without_losing_cursor_or_touching_idle_items(self):
+        """Menu long-press feedback is dynamic and remains cursor-only."""
+        lo = self.value("menu_hold_lo")
+        hi = self.value("menu_hold_hi")
+        self.assertGreater(hi - lo, 15,
+                           "menu hold must tremble visibly, swing=%d" % (hi - lo))
+        self.assertGreaterEqual(lo, 150,
+                                "menu tremor must never erase the cursor")
+        self.assertEqual(self.value("menu_hold_idle_after"),
+                         self.value("menu_hold_idle_before"),
+                         "menu hold must not lift idle items")
 
     def test_breath_survives_a_hold(self):
         """Holding must not silence the cursor's breath.

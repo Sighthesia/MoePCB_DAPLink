@@ -281,26 +281,19 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
  * Fall: 10/frame, so a release is felt as a release. The anger falls at 7/frame
  * because a mood lingers; a key press does not.
  *
- * Tremor: step 4 and arm at 250, the same shape as the anger's, because it is the
- * same visual language -- but the DEPTH is deliberately much smaller.
- *
- * The anger's tremor subtracts up to CIRNO_PULSATION_MAX (160) from a full 255,
- * i.e. it swings the whole strip down to about V95. That is right for the chest:
- * it is a big deliberate gesture and the strip is held magenta throughout, so the
- * swing reads as trembling.
- *
- * Here the gauge tops out at CIRNO_CHARGE_PEAK (160), not 255, so the same depth
- * would cut it to V64 -- half the charge gone, which reads as the strip failing
- * rather than as it trembling. 24 keeps the swing at V136..V160: a fifth of the
- * level, clearly alive, never mistakable for the effect dropping out.
- *
- * The depth is tied to the peak, not to the anger's absolute number, because the
- * two gauges top out at different heights. */
+ * Tremor: the press uses the anger's step (4) and sawtooth ceiling (160), which
+ * gives both effects the same 40-frame / 400 ms cycle. Its applied depth is scaled
+ * to 100, 100/160 of the press peak (160): the same relative fall from peak, while
+ * keeping the long-press signal one brightness tier below anger. The menu uses a
+ * full cursor gauge and clamps the tremor at its live breath floor so the selected
+ * item stays unmistakable. The old step 2 / depth 24 made a 120 ms shallow flutter;
+ * suppressing it in the menu removed all sustained hold feedback there. */
 #define CIRNO_PRESS_RISE_STEP       3U
 #define CIRNO_PRESS_FALL_STEP       10U
 #define CIRNO_PRESS_PULSATION_ARM   150U
-#define CIRNO_PRESS_PULSATION_STEP  2U
-#define CIRNO_PRESS_PULSATION_MAX   24U
+#define CIRNO_PRESS_PULSATION_STEP  4U
+#define CIRNO_PRESS_PULSATION_MAX   160U
+#define CIRNO_PRESS_PULSATION_DEPTH 100U
 
 /* ---- acknowledge() ---------------------------------------------------------- */
 
@@ -1197,18 +1190,6 @@ static void LedUpdate(void)
             /* Inside the menu the press belongs to the cursor alone: lifting all
              * four items together shrinks the cursor's lead exactly while the
              * user is deciding where to let go. */
-            if ((menu_active != 0U) && (i != menu_cursor))
-            {
-                continue;
-            }
-
-            /* Nothing dark gets lit -- the menu's spare LEDs, a star pattern's
-             * unstruck points, a boot ramp's not-yet-lit slots. */
-            if (raw_val_half[i] == 0U)
-            {
-                continue;
-            }
-
             /* The gauge lifts as a FLOOR rather than as an increment.
              *
              * Both increment shapes were tried and both were wrong. A fixed
@@ -1226,54 +1207,62 @@ static void LedUpdate(void)
              *
              * Inside the menu the floor starts from the cursor's own level, so a
              * partial charge is never darker than the idle cursor it replaced. */
-            if ((menu_active != 0U) && (i == menu_cursor))
+            if (((menu_active == 0U) || (i == menu_cursor)) &&
+                (raw_val_half[i] != 0U))
             {
-                uint16_t span = (uint16_t)CIRNO_PULSE_CEILING -
-                                (uint16_t)CIRNO_MENU_CURSOR_VALUE;
-                gauge_half = (uint16_t)(CIRNO_MENU_CURSOR_VALUE +
-                                        (uint16_t)(((uint32_t)span *
-                                                    (uint32_t)press_lift) /
-                                                   255U));
-            }
-            else
-            {
-                gauge_half = (uint16_t)press_lift;
-            }
-            gauge_half *= 2U;
-
-            if (raw_val_half[i] < gauge_half)
-            {
-                raw_val_half[i] = gauge_half;
-            }
-
-            /* The tremor, exactly as the chest does it: subtract from the max,
-             * in that order, so a pixel already at 255 trembles too. Taking the
-             * max only would leave the brightest pixels still and make the strip
-             * tremble unevenly.
-             *
-             * Not inside the menu. There the strip is answering a different
-             * question -- which item will I act on -- and the cursor's own breath
-             * is already the motion that answers it. A tremor on top would fight
-             * the breath for the same pixels: measured, it pulled the cursor to
-             * V181 while its resting breath already reached V200, so holding a key
-             * made the selection DIMMER than leaving it alone. The gauge still
-             * rises in the menu; only the tremor is suppressed there. */
-            if ((press_pulsation != 0U) && (menu_active == 0U))
-            {
-                uint16_t cut = (uint16_t)press_pulsation * 2U;
-                if (raw_val_half[i] > cut)
+                if (menu_active != 0U)
                 {
-                    raw_val_half[i] = (uint16_t)(raw_val_half[i] - cut);
+                    uint16_t span = (uint16_t)CIRNO_PULSE_CEILING -
+                                    (uint16_t)CIRNO_MENU_CURSOR_VALUE;
+                    gauge_half = (uint16_t)(CIRNO_MENU_CURSOR_VALUE +
+                                            (uint16_t)(((uint32_t)span *
+                                                        (uint32_t)press_lift) /
+                                                       255U));
+                    if (press_pulsation != 0U)
+                    {
+                        gauge_half = (uint16_t)CIRNO_PULSE_CEILING * 2U;
+                    }
                 }
                 else
                 {
-                    raw_val_half[i] = 0U;
+                    gauge_half = (uint16_t)press_lift * 2U;
+                }
+
+                if (raw_val_half[i] < gauge_half)
+                {
+                    raw_val_half[i] = gauge_half;
+                }
+            }
+
+            /* Keep the anger's 40-frame sawtooth (step 4, phase ceiling 160),
+             * but scale its depth to 100/160 of the press peak. In the menu the
+             * cursor starts from full value and clamps at the live breath floor:
+             * it remains selected while still visibly trembling. */
+            if ((press_pulsation != 0U) && (raw_val_half[i] != 0U) &&
+                ((menu_active == 0U) || (i == menu_cursor)))
+            {
+                uint16_t cut = (uint16_t)(((uint16_t)press_pulsation *
+                                           CIRNO_PRESS_PULSATION_DEPTH * 2U) /
+                                          CIRNO_PRESS_PULSATION_MAX);
+                uint16_t floor = 0U;
+
+                if (menu_active != 0U)
+                {
+                    floor = (uint16_t)(CIRNO_MENU_CURSOR_VALUE + menu_breath) * 2U;
+                }
+                raw_val_half[i] = (raw_val_half[i] > cut)
+                                      ? (uint16_t)(raw_val_half[i] - cut)
+                                      : 0U;
+                if (raw_val_half[i] < floor)
+                {
+                    raw_val_half[i] = floor;
                 }
             }
 
             /* Saturation follows the gauge, so the colour reads as the same hue
              * at increasing vividness rather than as a wash to white. */
-            if (raw_sat[i] < press_lift)
+            if (((menu_active == 0U) || (i == menu_cursor)) &&
+                (raw_val_half[i] != 0U) && (raw_sat[i] < press_lift))
             {
                 raw_sat[i] = press_lift;
             }
