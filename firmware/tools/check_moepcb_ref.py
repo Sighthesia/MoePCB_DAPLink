@@ -152,7 +152,7 @@ PORT_CHECKS = [
     # cmd_val it arrives ~30 frames late and attenuated, which is why the bench
     # saw no pulse at all.
     ("确认写在实际层", LED,
-     r"if \(press_lift != 0U\)[\s\S]{0,4000}?raw_val_half\[i\] = gauge_half;", True,
+     r"if \(press_lift != 0U\)[\s\S]{0,4000}?raw_val_half\[i\] = lift_half;", True,
      "BENCH_LOG 2026-11-01 灯效反馈"),
     ("确认不再走 cmd_val", LED,
      r"static void ApplyPulse\(void\)", False,
@@ -182,7 +182,7 @@ PORT_CHECKS = [
      "BENCH_LOG 2026-11-01 灯效反馈"),
     # In the menu the hold must emphasise the cursor, not flatten all four.
     ("菜单蓄力只抬光标", LED,
-     r"\(\(menu_active == 0U\) \|\| \(i == menu_cursor\)\) &&\s*\n\s*\(raw_val_half\[i\] != 0U\)",
+     r"uint8_t applies = \(\(menu_active == 0U\) \|\| \(i == menu_cursor\)\)",
      True, "BENCH_LOG 2026-11-01 灯效反馈"),
     # The pulse needs its own decayer: only ripple calls DecayFlash().
     ("脉冲有自己的衰减器", LED,
@@ -221,7 +221,7 @@ PORT_CHECKS = [
      "BENCH_LOG 2026-11-01 灯效反馈"),
     # Tremor applies in the menu too, only to the selected cursor.
     ("到顶后震颤", LED,
-     r"if \(\(press_pulsation != 0U\) && \(raw_val_half\[i\] != 0U\) &&",
+     r"if \(\(press_pulsation != 0U\) && \(applies != 0U\)",
      True, "BENCH_LOG 2026-11-01 灯效反馈"),
     # The arm must be below the peak the caller actually pushes, or it never fires.
     ("震颤阈值可达", LED,
@@ -229,7 +229,18 @@ PORT_CHECKS = [
      "BENCH_LOG 2026-11-01 灯效反馈"),
     # Applied depth scales the anger sawtooth to this gauge's 160 peak.
     ("震颤深度适配本仪表", LED,
-     r"#define CIRNO_PRESS_PULSATION_DEPTH 100U", True,
+     r"#define CIRNO_PRESS_PULSATION_DEPTH 56U", True,
+     "BENCH_LOG 2026-11-01 灯效反馈"),
+    # The breath assigns the cursor's level. Assignment is the clearer of the two
+    # shapes here -- max() also works when the breath peak exceeds cmd_val, but it
+    # silently stops breathing if either number moves, whereas assigning cannot.
+    # Asserted as a behaviour in test_led_brightness.py; this is only a marker.
+    ("呼吸写实际层", LED,
+     r"(raw_val_half\[i\] =|bh) \(uint16_t\)\(\s*$|CIRNO_MENU_CURSOR_VALUE \+",
+     True, "BENCH_LOG 2026-11-01 灯效反馈"),
+    # Opening and closing the menu must ease hue, or the strip looks replaced.
+    ("菜单开关过渡色相", LED,
+     r"if \(\(menu_active != 0U\) != \(active != 0U\)\)", True,
      "BENCH_LOG 2026-11-01 灯效反馈"),
     # Moving the cursor must darken the old item in one frame.
     ("光标移动立即熄灭旧项", LED,

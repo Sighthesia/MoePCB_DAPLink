@@ -293,7 +293,19 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
 #define CIRNO_PRESS_PULSATION_ARM   150U
 #define CIRNO_PRESS_PULSATION_STEP  4U
 #define CIRNO_PRESS_PULSATION_MAX   160U
-#define CIRNO_PRESS_PULSATION_DEPTH 100U
+/* How far the tremor pulls DOWN, as a fraction of CIRNO_PRESS_PULSATION_MAX.
+ *
+ * The anger's own depth (160) would cut a 160-peak gauge to nothing, so it is
+ * scaled. But the first scaled value, 100, still dropped the press from V160 to
+ * V60 -- a 100-level swing at 100 Hz, which the user described as "stepwise
+ * rather than smooth". That is a big amplitude stepping in visible increments;
+ * the eye reads the steps because each one is several levels.
+ *
+ * 56 is roughly a third of the peak. The strip still visibly trembles -- 56
+ * levels is far above the ~4 counts of noise on a dark LED -- but each 10 ms
+ * step now moves a couple of levels instead of five, so the motion reads as a
+ * shimmer rather than as a staircase. */
+#define CIRNO_PRESS_PULSATION_DEPTH 56U
 
 /* ---- acknowledge() ---------------------------------------------------------- */
 
@@ -1135,17 +1147,22 @@ static void LedUpdate(void)
             LedSnap(i);
         }
 
-        /* The menu cursor's breath, on the ACTUAL layer for the same reason as
-         * the lift below. Only the cursor: the other items must hold still so
-         * the eye has something steady to compare the moving one against. */
+        /* The menu cursor's breath, on the ACTUAL layer. Only the cursor: the
+         * other items must hold still so the eye has something steady to compare
+         * the moving one against.
+         *
+         * ASSIGNED, not max()ed. The max() version could not breathe: RenderMenu
+         * writes cmd_val = CURSOR_VALUE every frame, so the chase kept parking
+         * raw_val_half at V160 while the breath only raised it when the target
+         * exceeded what was already there. Measured, a whole breath cycle moved
+         * the cursor 192 -> 185 -- 7 levels where the design asks for 40, which
+         * on the strip is indistinguishable from a steady light. Assigning makes
+         * the breath the authority on this one LED's level, which is what it has
+         * to be for a motion of known amplitude. */
         if ((menu_breath != 0U) && (menu_active != 0U) && (i == menu_cursor))
         {
-            uint16_t breath_half = (uint16_t)((CIRNO_MENU_CURSOR_VALUE +
-                                               menu_breath) * 2U);
-            if (raw_val_half[i] < breath_half)
-            {
-                raw_val_half[i] = breath_half;
-            }
+            raw_val_half[i] = (uint16_t)((uint16_t)(CIRNO_MENU_CURSOR_VALUE +
+                                                    menu_breath) * 2U);
         }
 
         /* The press lift, on the ACTUAL layer and after the chase -- the same
@@ -1183,88 +1200,108 @@ static void LedUpdate(void)
          * while the key is down, tremors at the ceiling, and falls on release.
          * That is the whole difference between "the board beeped" and "the board
          * is listening". */
+        /* The press overlay, written as the chest pad's anger is written.
+         *
+         * The anger does three things per LED, in this order:
+         *     S_raw = max(S_raw, gauge);
+         *     V_raw = max(V_raw, gauge);
+         *     V_raw = max(V_raw - pulsation, 0);
+         * i.e. a lift followed by a subtraction, so the strip arrives at the
+         * ceiling and then trembles around it. The press does the same, and the
+         * only differences are the ceiling (this gauge tops out lower, so the
+         * release can be the brightest instant) and the colour (the chest forces
+         * magenta; the press keeps whatever is underneath).
+         *
+         * What this replaced, and why the previous shape could not work
+         * -------------------------------------------------------------
+         * The block here used to treat the press as a FLOOR and then clamp the
+         * tremor back up to the cursor's breath level. Both halves were wrong in
+         * the same way: a floor cannot produce a sawtooth, because subtracting
+         * from a floored value and then re-applying the floor cancels the
+         * subtraction out. Measured on the host with the menu open, the cursor
+         * moved 185 -> 180 over a full second -- not a tremor, and not the
+         * breathing the user was asking for either, because the gauge's floor sat
+         * above the breath and hid it entirely (192 -> 185 over a whole breath
+         * cycle instead of the designed 40-level swing).
+         *
+         * The fix is to let the two be what they are: the breath moves the base
+         * value, the gauge lifts above it, and the tremor subtracts from the
+         * result without a floor clamping it back. In the menu the tremor's floor
+         * is the cursor's own breath level, which is what keeps "selected" and
+         * "trembling" legible at once.
+         *
+         * Nothing dark gets lit: the menu's spare LEDs, a star pattern's unstruck
+         * points and a boot ramp's not-yet-lit slots are all V_raw == 0, and a
+         * confirmation must not invent content. */
         if (press_lift != 0U)
         {
-            uint16_t gauge_half;
-
             /* Inside the menu the press belongs to the cursor alone: lifting all
              * four items together shrinks the cursor's lead exactly while the
              * user is deciding where to let go. */
-            /* The gauge lifts as a FLOOR rather than as an increment.
-             *
-             * Both increment shapes were tried and both were wrong. A fixed
-             * amount saturated instantly, because icy rests at V3 and any charge
-             * is a large fraction of 3. Scaling the remaining headroom was worse:
-             * a third of a charge took V3 to V228, so the strip had two visible
-             * states and no ramp between them.
-             *
-             * A floor says what the gesture means -- "at least this bright while
-             * the press is being heard" -- gives a monotonic ramp across the whole
-             * hold (V3 -> V80 -> V160 -> V255), and cannot dim anything, because a
-             * floor never lowers a value already above it. Pixels the pattern
-             * already draws brighter than the gauge simply stay where they are,
-             * which is right: the press must not pull a bright pattern down.
-             *
-             * Inside the menu the floor starts from the cursor's own level, so a
-             * partial charge is never darker than the idle cursor it replaced. */
-            if (((menu_active == 0U) || (i == menu_cursor)) &&
-                (raw_val_half[i] != 0U))
+            uint8_t applies = ((menu_active == 0U) || (i == menu_cursor)) ? 1U : 0U;
+
+            if ((applies != 0U) && (raw_val_half[i] != 0U))
             {
+                uint16_t lift_half;
+
                 if (menu_active != 0U)
                 {
+                    /* The gauge is measured from the cursor's own level, so a
+                     * partial charge is never darker than the idle cursor. */
                     uint16_t span = (uint16_t)CIRNO_PULSE_CEILING -
                                     (uint16_t)CIRNO_MENU_CURSOR_VALUE;
-                    gauge_half = (uint16_t)(CIRNO_MENU_CURSOR_VALUE +
-                                            (uint16_t)(((uint32_t)span *
-                                                        (uint32_t)press_lift) /
-                                                       255U));
-                    if (press_pulsation != 0U)
-                    {
-                        gauge_half = (uint16_t)CIRNO_PULSE_CEILING * 2U;
-                    }
+                    lift_half = (uint16_t)(CIRNO_MENU_CURSOR_VALUE +
+                                           (uint16_t)(((uint32_t)span *
+                                                       (uint32_t)press_lift) /
+                                                      255U));
                 }
                 else
                 {
-                    gauge_half = (uint16_t)press_lift * 2U;
+                    lift_half = (uint16_t)press_lift;
+                }
+                lift_half *= 2U;
+
+                if (raw_val_half[i] < lift_half)
+                {
+                    raw_val_half[i] = lift_half;
                 }
 
-                if (raw_val_half[i] < gauge_half)
+                /* Saturation rides the gauge, exactly as the anger's does. This
+                 * is what makes the press change COLOUR as well as brightness: at
+                 * low saturation a lift reads as the same hue getting brighter, at
+                 * full saturation it reads as the hue becoming vivid. Without it
+                 * the strip only ever got lighter and the release had nothing to
+                 * transition back from. */
+                if (raw_sat[i] < press_lift)
                 {
-                    raw_val_half[i] = gauge_half;
+                    raw_sat[i] = press_lift;
                 }
             }
 
-            /* Keep the anger's 40-frame sawtooth (step 4, phase ceiling 160),
-             * but scale its depth to 100/160 of the press peak. In the menu the
-             * cursor starts from full value and clamps at the live breath floor:
-             * it remains selected while still visibly trembling. */
-            if ((press_pulsation != 0U) && (raw_val_half[i] != 0U) &&
-                ((menu_active == 0U) || (i == menu_cursor)))
+            /* The tremor, subtracted from the lifted value with no floor in the
+             * way -- that ordering is the whole effect. */
+            if ((press_pulsation != 0U) && (applies != 0U) &&
+                (raw_val_half[i] != 0U))
             {
                 uint16_t cut = (uint16_t)(((uint16_t)press_pulsation *
                                            CIRNO_PRESS_PULSATION_DEPTH * 2U) /
                                           CIRNO_PRESS_PULSATION_MAX);
-                uint16_t floor = 0U;
 
-                if (menu_active != 0U)
-                {
-                    floor = (uint16_t)(CIRNO_MENU_CURSOR_VALUE + menu_breath) * 2U;
-                }
                 raw_val_half[i] = (raw_val_half[i] > cut)
                                       ? (uint16_t)(raw_val_half[i] - cut)
                                       : 0U;
-                if (raw_val_half[i] < floor)
-                {
-                    raw_val_half[i] = floor;
-                }
-            }
 
-            /* Saturation follows the gauge, so the colour reads as the same hue
-             * at increasing vividness rather than as a wash to white. */
-            if (((menu_active == 0U) || (i == menu_cursor)) &&
-                (raw_val_half[i] != 0U) && (raw_sat[i] < press_lift))
-            {
-                raw_sat[i] = press_lift;
+                /* In the menu, never below the cursor's breath: "selected" has to
+                 * stay readable through the tremor. */
+                if (menu_active != 0U)
+                {
+                    uint16_t floor_half =
+                        (uint16_t)(CIRNO_MENU_CURSOR_VALUE + menu_breath) * 2U;
+                    if (raw_val_half[i] < floor_half)
+                    {
+                        raw_val_half[i] = floor_half;
+                    }
+                }
             }
         }
 
@@ -2937,6 +2974,15 @@ void LED_Animation_SetMenu(uint8_t active, uint8_t cursor, uint8_t enabled_mask)
     {
         snap_pending[menu_cursor] = 1U;
         snap_to_zero[menu_cursor] = 1U;
+    }
+
+    /* Opening and closing both change what colour the strip is showing --
+     * green/red item colours in, the pattern's own hues out -- and a hard cut
+     * there reads as the strip being replaced rather than as a mode changing.
+     * The same eased window the release uses covers it. */
+    if ((menu_active != 0U) != (active != 0U))
+    {
+        hue_ease_frames = CIRNO_HUE_EASE_FRAMES;
     }
 
     menu_active = (active != 0U) ? 1U : 0U;

@@ -566,8 +566,33 @@ class LedBrightnessTest(unittest.TestCase):
         self.assertEqual(_define("CIRNO_PRESS_PULSATION_MAX", _LED_C),
                          _define("CIRNO_PULSATION_MAX", _LED_C),
                          "press and anger must have the same pulse period")
-        self.assertEqual(_define("CIRNO_PRESS_PULSATION_DEPTH", _LED_C), 100,
-                         "press depth must be scaled to 100/160 of its peak")
+        depth = _define("CIRNO_PRESS_PULSATION_DEPTH", _LED_C)
+        peak = _define("CIRNO_CHARGE_PEAK", _LED_HDR)
+        self.assertLess(depth, peak,
+                        "the tremor must not cut the gauge to black")
+        self.assertGreater(depth, 20,
+                           "the tremor must stay visible, not a rounding artefact")
+
+    def test_tremor_steps_are_smooth(self):
+        """The tremor must not move several levels per frame.
+
+        The user called the first version "stepwise rather than smooth". At 100 Hz
+        an amplitude of 100 over a 40-frame cycle moves ~5 levels per frame, and
+        the eye sees each step. The step size is what makes it read as a shimmer
+        instead of a staircase, and it is a property of the DEPTH and the period
+        together -- which is why it is asserted as a per-frame number rather than
+        as a range.
+        """
+        depth = _define("CIRNO_PRESS_PULSATION_DEPTH", _LED_C)
+        step = _define("CIRNO_PRESS_PULSATION_STEP", _LED_C)
+        maximum = _define("CIRNO_PRESS_PULSATION_MAX", _LED_C)
+
+        # cut per frame = step * depth / maximum, in V units (the half-space
+        # arithmetic doubles then divides, so the /2 cancels).
+        per_frame = (step * depth) / maximum
+        self.assertLessEqual(per_frame, 2.0,
+                             "the tremor moves %.1f levels per frame, which reads "
+                             "as steps rather than as motion" % per_frame)
 
     def test_menu_hold_trembles_without_losing_cursor_or_touching_idle_items(self):
         """Menu long-press feedback is dynamic and remains cursor-only."""
