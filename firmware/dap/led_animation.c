@@ -307,6 +307,10 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
  * shimmer rather than as a staircase. */
 #define CIRNO_PRESS_PULSATION_DEPTH 56U
 
+/* Deeper inside the menu, where the tremor has to be visible on top of a pixel
+ * the breath is already moving. See the subtraction in LedUpdate(). */
+#define CIRNO_PRESS_PULSATION_DEPTH_MENU 110U
+
 /* ---- acknowledge() ---------------------------------------------------------- */
 
 /* MoePCB::acknowledge() is a blocking call: backlight on, strip cleared, spin
@@ -334,8 +338,21 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
 #define CIRNO_MENU_BREATH_FRAMES 240U
 #define CIRNO_MENU_BREATH_DEPTH  40U
 
-/* Frames of eased hue after a key release. See hue_ease_frames. */
-#define CIRNO_HUE_EASE_FRAMES    24U
+/* Frames of eased hue after a key release or a menu open/close.
+ *
+ * This has to cover the BRIGHTNESS settle, not just the hue: the chase takes a
+ * full menu value (V160..V200) down to a pattern's resting V3 in roughly 60
+ * frames, because below V16 it can only step one half-level per frame. A 24-frame
+ * hue ease therefore finished its work while the level was still most of the way
+ * up, and the eye read the remaining fall as "the colour changed instantly and
+ * then the light faded" rather than as one transition. 64 frames covers the
+ * whole settle. */
+#define CIRNO_HUE_EASE_FRAMES    64U
+
+/* Largest hue step the ease may take in one frame. 24 steps at 100 Hz crosses the
+ * full wheel in ~64 frames, i.e. exactly the ease window -- so a transition can
+ * always finish, but never arrives in a single jump. */
+#define CIRNO_HUE_EASE_MAX_STEP  24
 
 /* Menu overlay appearance.
  *
@@ -1096,12 +1113,27 @@ static void LedUpdate(void)
                     diff += (int32_t)CIRNO_HUE_STEPS;
                 }
 
-                /* One eighth of the remaining distance per frame, at least one
-                 * step: fast enough to finish inside the ease window, slow
-                 * enough to read as a transition rather than a cut. */
+                /* One eighth of the remaining distance per frame, but never more
+                 * than CIRNO_HUE_EASE_MAX_STEP.
+                 *
+                 * The proportional term alone made the first frame of a wide
+                 * transition jump: the menu's red sits near hue 0 and the icy
+                 * pattern's resting blue near hue 1400, so an eighth of that gap
+                 * is 175 steps in one frame -- a visible cut at the start of what
+                 * is supposed to be a fade. Capping the step makes a wide
+                 * transition start slowly and a narrow one finish quickly, which
+                 * is what an ease is supposed to look like. */
                 if (diff != 0)
                 {
                     int32_t step = diff / 8;
+                    if (step > CIRNO_HUE_EASE_MAX_STEP)
+                    {
+                        step = CIRNO_HUE_EASE_MAX_STEP;
+                    }
+                    else if (step < -CIRNO_HUE_EASE_MAX_STEP)
+                    {
+                        step = -CIRNO_HUE_EASE_MAX_STEP;
+                    }
                     if (step == 0)
                     {
                         step = (diff > 0) ? 1 : -1;
@@ -1127,7 +1159,35 @@ static void LedUpdate(void)
 
         target = (uint16_t)cmd_val[i] * 2U;
         delta = (int16_t)target - (int16_t)raw_val_half[i];
-        if (raw_val_half[i] < 32U) /* V_raw below 16 */
+
+        /* During a menu transition the brightness follows the same eased window
+         * as the hue, instead of the chase's own rate.
+         *
+         * The two had very different durations: the hue ease ran 64 frames while
+         * the chase needed ~95 to bring a menu-level pixel down to a pattern's
+         * resting V3 (below V16 it can only step one half-level per frame). The
+         * colour therefore finished changing while the strip was still most of
+         * the way up, and the eye read the remainder as "the colour snapped and
+         * then the light faded" -- two events instead of one. Sharing the window
+         * makes them one. */
+        if (hue_ease_frames != 0U)
+        {
+            int16_t eased = (int16_t)(delta / 4);
+            if ((eased == 0) && (delta != 0))
+            {
+                eased = (delta > 0) ? 1 : -1;
+            }
+            if (eased > 24)
+            {
+                eased = 24;
+            }
+            else if (eased < -24)
+            {
+                eased = -24;
+            }
+            raw_val_half[i] = (uint16_t)((int16_t)raw_val_half[i] + eased);
+        }
+        else if (raw_val_half[i] < 32U) /* V_raw below 16 */
         {
             raw_val_half[i] = (uint16_t)((int16_t)raw_val_half[i] +
                                           ((delta > 0) ? 1 : ((delta < 0) ? -1 : 0)));
@@ -1279,13 +1339,28 @@ static void LedUpdate(void)
             }
 
             /* The tremor, subtracted from the lifted value with no floor in the
-             * way -- that ordering is the whole effect. */
+             * way -- that ordering is the whole effect.
+             *
+             * Inside the menu it is deliberately DEEPER than outside. The menu's
+             * gauge starts at CURSOR_VALUE and the breath is raising the same
+             * pixel, so the same absolute swing competes with a signal that is
+             * already moving: measured, a menu hold swung V174..V219 while the
+             * idle breath alone swung V161..V198, i.e. the tremor was barely
+             * distinguishable from not holding at all. Scaling it up inside the
+             * menu gives the press something the breath does not have. */
             if ((press_pulsation != 0U) && (applies != 0U) &&
                 (raw_val_half[i] != 0U))
             {
-                uint16_t cut = (uint16_t)(((uint16_t)press_pulsation *
-                                           CIRNO_PRESS_PULSATION_DEPTH * 2U) /
-                                          CIRNO_PRESS_PULSATION_MAX);
+                uint16_t depth = (uint16_t)CIRNO_PRESS_PULSATION_DEPTH;
+                uint16_t cut;
+
+                if (menu_active != 0U)
+                {
+                    depth = (uint16_t)CIRNO_PRESS_PULSATION_DEPTH_MENU;
+                }
+
+                cut = (uint16_t)(((uint16_t)press_pulsation * depth * 2U) /
+                                 CIRNO_PRESS_PULSATION_MAX);
 
                 raw_val_half[i] = (raw_val_half[i] > cut)
                                       ? (uint16_t)(raw_val_half[i] - cut)

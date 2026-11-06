@@ -354,6 +354,8 @@ def _cc():
 
 
 _LED_C = os.path.join(DAP_DIR, "led_animation.c")
+_PANEL_C = os.path.join(DAP_DIR, "panel_key.c")
+_KEY_C = os.path.join(DAP_DIR, "key_input.c")
 _LED_HDR = os.path.join(DAP_DIR, "led_animation.h")
 
 
@@ -370,6 +372,266 @@ def _define(name, path):
     if match is None:
         raise AssertionError("%s not found in %s" % (name, path))
     return int(match.group(1))
+
+
+E2E_CH32V20X = """
+#ifndef STUB_CH32V20X_H
+#define STUB_CH32V20X_H
+#include <stdint.h>
+extern uint32_t SystemCoreClock;
+typedef struct { volatile uint32_t CTLR, SR, CNT, CMP; } SysTick_Type;
+extern SysTick_Type *SysTick;
+#define Bit_RESET 0
+#define Bit_SET   1
+typedef enum { DISABLE = 0, ENABLE = 1 } FunctionalState;
+typedef struct { volatile uint32_t CFGLR, CFGHR, INDR, OUTDR, BSHR, BCR; } GPIO_TypeDef;
+extern GPIO_TypeDef *stub_gpio;
+#define GPIOA stub_gpio
+#define GPIOB stub_gpio
+uint8_t GPIO_ReadInputDataBit(GPIO_TypeDef *g, uint16_t pin);
+typedef struct { uint16_t GPIO_Pin; int GPIO_Speed; int GPIO_Mode; } GPIO_InitTypeDef;
+#define GPIO_Pin_8       ((uint16_t)0x0100)
+#define GPIO_Pin_9       ((uint16_t)0x0200)
+#define GPIO_Speed_2MHz  2
+#define GPIO_Mode_IPD    0x28
+#define GPIO_Mode_IPU    0x48
+#define GPIO_Mode_Out_PP 0x10
+void GPIO_Init(GPIO_TypeDef *g, GPIO_InitTypeDef *i);
+void GPIO_SetBits(GPIO_TypeDef *g, uint16_t p);
+void GPIO_ResetBits(GPIO_TypeDef *g, uint16_t p);
+#define RCC_APB2Periph_GPIOA ((uint32_t)0x04)
+#define RCC_APB2Periph_GPIOB ((uint32_t)0x08)
+#define RCC_APB2Periph_AFIO  ((uint32_t)0x01)
+void RCC_APB2PeriphClockCmd(uint32_t periph, FunctionalState s);
+#endif
+"""
+
+E2E_FLASH = """
+#ifndef STUB_FLASH_H
+#define STUB_FLASH_H
+#include <stdint.h>
+typedef enum { FLASH_BUSY=1, FLASH_ERROR_PG, FLASH_ERROR_WRP, FLASH_COMPLETE,
+               FLASH_TIMEOUT } FLASH_Status;
+#endif
+"""
+
+# The whole real path: key_input.c -> panel_key.c -> led_animation.c, with only the
+# pin faked. The single-module harness cannot see menu transitions because it calls
+# SetMenu() directly and never runs the key layer.
+E2E_STUBS = r"""
+#include "ch32v20x.h"
+#include "config_store.h"
+#include <string.h>
+
+static GPIO_TypeDef g;
+GPIO_TypeDef *stub_gpio = &g;
+extern uint8_t e2e_pin_level;
+
+uint8_t GPIO_ReadInputDataBit(GPIO_TypeDef *gp, uint16_t pin)
+{ (void)gp; (void)pin; return e2e_pin_level; }
+void GPIO_Init(GPIO_TypeDef *gp, GPIO_InitTypeDef *i) { (void)gp; (void)i; }
+void GPIO_SetBits(GPIO_TypeDef *gp, uint16_t p) { (void)gp; (void)p; }
+void GPIO_ResetBits(GPIO_TypeDef *gp, uint16_t p) { (void)gp; (void)p; }
+void RCC_APB2PeriphClockCmd(uint32_t p, FunctionalState s) { (void)p; (void)s; }
+
+uint8_t Config_Store_Load(cirno_config_t *c) { memset(c, 0, sizeof *c); return 0; }
+uint8_t Config_Store_Save(const cirno_config_t *c) { (void)c; return 1; }
+void Config_Store_Defaults(cirno_config_t *c) { memset(c, 0, sizeof *c); }
+
+void MoEPCB_BleWchSetAdvertising(int on) { (void)on; }
+int  MoEPCB_BleWchAdvertisingEnabled(void) { return 1; }
+void Touch_Input_ToggleLock(void) { }
+int  Touch_Input_Locked(void) { return 0; }
+void Touch_Input_SetLocked(int v) { (void)v; }
+int  USB_Personality_Set(int p) { (void)p; return 0; }
+int  USB_Personality_Get(void) { return 0; }
+"""
+
+E2E_HARNESS = r"""
+#include <stdio.h>
+#include "ch32v20x.h"
+
+uint8_t e2e_pin_level;
+
+static uint8_t R[8], G[8], B[8];
+void WS2812_SetPixel(uint8_t i, uint8_t r, uint8_t g, uint8_t b)
+{ if (i < 8) { R[i] = r; G[i] = g; B[i] = b; } }
+void WS2812_SetPhysicalPixel(uint8_t i, uint8_t r, uint8_t g, uint8_t b)
+{ (void)i; (void)r; (void)g; (void)b; }
+void WS2812_Clear(void) { }
+void WS2812_Show(void) { }
+void Backlight_Init(void) { }
+void Backlight_Set(uint8_t on) { (void)on; }
+
+uint32_t SystemCoreClock = 96000000U;
+static SysTick_Type systick;
+SysTick_Type *SysTick = &systick;
+
+#include "key_input.h"
+#include "panel_key.h"
+#include "led_animation.h"
+
+static void tick(int ms)
+{
+    int i;
+    for (i = 0; i < ms; ++i) {
+        systick.SR |= 1U;
+        Key_Input_Service();
+        Panel_Key_Service();
+        LED_Animation_Service();
+    }
+}
+
+static int v0(void)
+{
+    int v = R[0];
+    if (G[0] > v) v = G[0];
+    if (B[0] > v) v = B[0];
+    return v;
+}
+
+int main(void)
+{
+    int f;
+    int lo, hi;
+
+    LED_Animation_Init();
+    Key_Input_Init();
+    Panel_Key_Init();
+    tick(900);
+
+    /* Long press opens the menu. */
+    e2e_pin_level = 1;
+    tick(1700);
+    e2e_pin_level = 0;
+    tick(800);
+
+    /* Idle breath, as a baseline for the hold comparison. */
+    lo = 255; hi = 0;
+    for (f = 0; f < 26; ++f) {
+        int v;
+        tick(100);
+        v = v0();
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+    }
+    printf("menu_breath_lo %d\n", lo);
+    printf("menu_breath_hi %d\n", hi);
+
+    /* Hold inside the menu: the swing has to beat the breath's. */
+    lo = 255; hi = 0;
+    e2e_pin_level = 1;
+    for (f = 0; f < 18; ++f) {
+        int v;
+        tick(100);
+        v = v0();
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+    }
+    printf("menu_hold_lo %d\n", lo);
+    printf("menu_hold_hi %d\n", hi);
+
+    /* Release closes the menu; sample the colour across the transition. */
+    e2e_pin_level = 0;
+    tick(25);
+    printf("close_hue_first %d\n", (int)(R[0] * 1000 + G[0]));
+    tick(250);
+    printf("close_hue_mid %d\n", (int)(R[0] * 1000 + G[0]));
+    tick(600);
+    printf("close_hue_last %d\n", (int)(R[0] * 1000 + G[0]));
+
+    return 0;
+}
+"""
+
+
+class MenuTransitionTest(unittest.TestCase):
+    """The menu's colour and brightness transitions, on the real modules.
+
+    The single-module harness could not see these: it calls SetMenu() directly and
+    never runs panel_key.c, so "the colour snaps when the menu closes" was
+    invisible to it even though the code path was wrong. This one compiles
+    key_input.c and panel_key.c too and drives them with a faked pin.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cc = _cc()
+        if cc is None:
+            raise unittest.SkipTest("no host C compiler on PATH")
+
+        cls.tmp = tempfile.mkdtemp(prefix="led_menu_")
+        stub_dir = os.path.join(cls.tmp, "stub")
+        os.makedirs(stub_dir)
+        for name, body in (
+            ("ch32v20x.h", E2E_CH32V20X),
+            ("ws2812.h", STUB_WS2812),
+            ("backlight.h", STUB_BACKLIGHT),
+            ("ch32v20x_flash.h", E2E_FLASH),
+        ):
+            with open(os.path.join(stub_dir, name), "w", encoding="utf-8") as h:
+                h.write(body)
+
+        with open(os.path.join(cls.tmp, "e2e.c"), "w", encoding="utf-8") as h:
+            h.write(E2E_HARNESS)
+        with open(os.path.join(cls.tmp, "stubs.c"), "w", encoding="utf-8") as h:
+            h.write(E2E_STUBS)
+
+        exe = os.path.join(cls.tmp, "e2e")
+        result = subprocess.run(
+            [cc, "-O0", "-g", "-I", stub_dir, "-I", DAP_DIR, "-o", exe,
+             os.path.join(cls.tmp, "e2e.c"), os.path.join(cls.tmp, "stubs.c"),
+             _LED_C, _KEY_C, _PANEL_C],
+            capture_output=True, text=True)
+        if result.returncode != 0:
+            raise AssertionError("failed to build the e2e harness:\n%s"
+                                 % result.stderr[-4000:])
+
+        run = subprocess.run([exe], capture_output=True, text=True)
+        if run.returncode != 0:
+            raise AssertionError("e2e harness failed:\n%s" % run.stderr)
+
+        cls.values = {}
+        for line in run.stdout.splitlines():
+            parts = line.split()
+            if len(parts) == 2:
+                cls.values[parts[0]] = int(parts[1])
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(getattr(cls, "tmp", ""), ignore_errors=True)
+
+    def value(self, key):
+        self.assertIn(key, self.values, "e2e harness did not report %r" % key)
+        return self.values[key]
+
+    def test_closing_the_menu_eases_the_colour(self):
+        """The hue must walk back over many frames, not cut.
+
+        Measured before the fix: the menu's colour became the pattern's inside
+        25 ms, because the hue ease lasted 24 frames while the brightness settle
+        needed ~60. The eye read that as the colour changing instantly.
+        """
+        first = self.value("close_hue_first")
+        mid = self.value("close_hue_mid")
+        last = self.value("close_hue_last")
+        self.assertNotEqual(first, last,
+                            "the colour must actually change across the window")
+        self.assertNotEqual(first, mid,
+                            "the colour must still be moving mid-window, not "
+                            "arriving in the first frame")
+
+    def test_menu_hold_outswings_the_breath(self):
+        """A hold inside the menu must move the cursor more than idle breathing.
+
+        Measured before: the hold swung about 45 levels while the idle breath alone
+        swung about 37, so holding looked like the cursor simply carrying on.
+        """
+        hold_swing = self.value("menu_hold_hi") - self.value("menu_hold_lo")
+        breath_swing = self.value("menu_breath_hi") - self.value("menu_breath_lo")
+        self.assertGreater(hold_swing, breath_swing,
+                           "hold swing %d must exceed the idle breath swing %d"
+                           % (hold_swing, breath_swing))
 
 
 class TremorArmReachableTest(unittest.TestCase):
