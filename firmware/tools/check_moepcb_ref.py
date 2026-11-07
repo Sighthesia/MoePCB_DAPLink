@@ -152,7 +152,7 @@ PORT_CHECKS = [
     # cmd_val it arrives ~30 frames late and attenuated, which is why the bench
     # saw no pulse at all.
     ("确认写在实际层", LED,
-     r"if \(press_lift != 0U\)[\s\S]{0,4000}?raw_val_half\[i\] = lift_half;", True,
+     r"if \(press_lift != 0U\)[\s\S]{0,6000}?raw_val_half\[i\] = lift_half;", True,
      "BENCH_LOG 2026-11-01 灯效反馈"),
     ("确认不再走 cmd_val", LED,
      r"static void ApplyPulse\(void\)", False,
@@ -180,10 +180,13 @@ PORT_CHECKS = [
      r"if \(PANEL_KEY_HAS_RADIO == 0U\)\s*\n\s*\{\s*\n\s*return;\s*\n\s*\}"
      r"\s*\n\s*if \(\(tier_flashed", False,
      "BENCH_LOG 2026-11-01 灯效反馈"),
-    # In the menu the hold must emphasise the cursor, not flatten all four.
-    ("菜单蓄力只抬光标", LED,
-     r"uint8_t applies = \(\(menu_active == 0U\) \|\| \(i == menu_cursor\)\)",
-     True, "BENCH_LOG 2026-11-01 灯效反馈"),
+    # In the menu the hold must answer on EVERY lit item, not only the cursor.
+    # Cursor-only was the first design and the user rejected it on the bench:
+    # "inside the menu pressing only makes the cursor blink, I expected all the
+    # lit LEDs to respond". The cursor stays distinguishable because it is also
+    # the only one that breathes.
+    ("菜单蓄力抬所有亮着的灯", LED,
+     r"uint8_t applies = 1U;", True, "BENCH_LOG 2026-11-01 灯效反馈"),
     # The pulse needs its own decayer: only ripple calls DecayFlash().
     ("脉冲有自己的衰减器", LED,
      r"static void PulseDecay\(void\)", True,
@@ -247,7 +250,7 @@ PORT_CHECKS = [
      r"snap_to_zero\[menu_cursor\] = 1U;", True,
      "BENCH_LOG 2026-11-01 灯效反馈"),
     ("呼吸写在实际层", LED,
-     r"if \(\(menu_breath != 0U\) && \(menu_active != 0U\)", True,
+     r"if \(\(menu_active != 0U\) && \(i == menu_cursor\)\)\s*\n\s*\{\s*\n\s*raw_val_half\[i\]", True,
      "BENCH_LOG 2026-11-01 灯效反馈"),
     # Release-only hue ease.
     ("松手转场色相缓动", LED,

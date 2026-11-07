@@ -249,10 +249,15 @@ int main(void)
         LED_Animation_SetCharge(40);
         step_ms(1500);              /* gauge settles on 40 and stops */
 
+        /* px_value(0), not max_value(): the cursor is LED 0, and the press now
+         * lifts every lit item, so the global maximum can belong to a different
+         * LED than the one whose breath is being measured. Using the maximum made
+         * this read a flat 219 -- an item that had been lifted to its ceiling --
+         * and concluded the cursor was not breathing. */
         for (f = 0; f < 60; ++f) {
             uint8_t v;
             step_ms(10);
-            v = max_value();
+            v = px_value(0);
             if (prev != 0 && v != prev) saw_breath_motion = 1;
             prev = v;
             if (v < held_lo) held_lo = v;
@@ -940,21 +945,29 @@ class LedBrightnessTest(unittest.TestCase):
         self.assertGreater(lo, self.value("charge0"),
                            "the cursor must stay brighter than a resting item")
 
-    def test_menu_charge_moves_only_the_cursor(self):
-        """Holding inside the menu must emphasise the selection, not flatten it.
+    def test_menu_charge_answers_on_every_lit_item(self):
+        """Holding inside the menu must move every lit item, not only the cursor.
 
-        Lifting every item together shrinks the cursor's lead exactly while the
-        user is deciding where to release.
+        Cursor-only was the first design and the user rejected it on the bench:
+        "inside the menu pressing only makes the cursor blink, I expected all the
+        lit LEDs to respond". A held input on this board answers across the whole
+        strip -- the chest pad's anger does -- and the cursor stays
+        distinguishable because it is also the only one that breathes.
         """
         full_charge = self.value("menu_chg_full")
-        breath_peak = self.value("menu_breath_peak")
         idle_after = self.value("menu_chg_idle_after")
         idle_item = self.value("menu_idle_item")
 
         self.assertGreater(full_charge, 150,
                            "holding must keep the cursor clearly visible")
-        self.assertEqual(idle_after, idle_item,
-                         "the charge must not move an item the cursor is not on")
+        self.assertGreater(idle_after, idle_item,
+                           "an item the cursor is not on must also answer the "
+                           "press (was %d, idle is %d)"
+                           % (idle_after, idle_item))
+        # ...but the cursor must remain the brighter of the two, or the selection
+        # is lost exactly while the user is choosing.
+        self.assertGreater(full_charge, idle_after,
+                           "the cursor must stay brighter than the other items")
 
     def test_hold_is_a_sustained_effect_not_one_flash(self):
         """A hold must keep moving after the gauge arrives.
@@ -1015,17 +1028,18 @@ class LedBrightnessTest(unittest.TestCase):
                              "the tremor moves %.1f levels per frame, which reads "
                              "as steps rather than as motion" % per_frame)
 
-    def test_menu_hold_trembles_without_losing_cursor_or_touching_idle_items(self):
-        """Menu long-press feedback is dynamic and remains cursor-only."""
+    def test_menu_hold_trembles_across_the_lit_items(self):
+        """Menu long-press feedback is dynamic and reaches every lit item."""
         lo = self.value("menu_hold_lo")
         hi = self.value("menu_hold_hi")
         self.assertGreater(hi - lo, 15,
                            "menu hold must tremble visibly, swing=%d" % (hi - lo))
-        self.assertGreaterEqual(lo, 150,
-                                "menu tremor must never erase the cursor")
-        self.assertEqual(self.value("menu_hold_idle_after"),
-                         self.value("menu_hold_idle_before"),
-                         "menu hold must not lift idle items")
+        self.assertGreater(lo, 40,
+                           "menu tremor must never erase the cursor (dipped to %d)"
+                           % lo)
+        self.assertGreater(self.value("menu_hold_idle_after"),
+                           self.value("menu_hold_idle_before"),
+                           "menu hold must also lift the items the cursor is not on")
 
     def test_breath_survives_a_hold(self):
         """Holding must not silence the cursor's breath.
@@ -1048,7 +1062,12 @@ class LedBrightnessTest(unittest.TestCase):
         """
         before = self.value("cursor_old_before")
         after = self.value("cursor_old_after")
-        self.assertGreater(before, 100, "the old item must have been lit to begin")
+        # Threshold derived from the cursor level, not a literal: it was written
+        # as 100 when CURSOR_VALUE was 160, and lowering the base to 90 for the
+        # breath made a correct value (97) fail.
+        floor = _define("CIRNO_MENU_CURSOR_VALUE", _LED_C) // 2
+        self.assertGreater(before, floor,
+                           "the old item must have been lit to begin")
         self.assertEqual(after, 0,
                          "the old highlight must be gone after a single frame")
 

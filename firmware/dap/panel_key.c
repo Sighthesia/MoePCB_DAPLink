@@ -638,20 +638,35 @@ void Panel_Key_Service(void)
              * both cases a pending single press is dropped -- the user has
              * moved on to a different gesture, and acting on the abandoned
              * single afterwards would fight the press they just made. */
-            if (menu_open != 0U)
             {
-                CloseMenu();
+                uint8_t was_open = menu_open;
+
+                if (was_open != 0U)
+                {
+                    CloseMenu();
+                }
+                else
+                {
+                    OpenMenu();
+                }
+                /* Closing the menu gets NO acknowledge.
+                 *
+                 * Acknowledge raises pulse_level to 255 and drags saturation up
+                 * with it, so on top of the menu's own saturated colours it
+                 * produced a full-strip white flash the instant the menu closed
+                 * -- the user saw exactly that ("on leaving the menu every LED
+                 * jumps to bright white and fades back"). The close is already
+                 * announced by the strip returning to its pattern over the eased
+                 * window; a confirmation on top of it is an interruption.
+                 *
+                 * Opening still acknowledges: there the flash lands on a strip
+                 * drawing a dim pattern, which is what makes the mode change read
+                 * as deliberate. */
+                if (was_open == 0U)
+                {
+                    LED_Animation_Acknowledge();
+                }
             }
-            else
-            {
-                OpenMenu();
-            }
-            /* The release is the gesture's brightest instant, whether the press
-             * was long or short: the charge has already been dropped by the
-             * branch above, and this raises the pulse to the ceiling on top of
-             * whatever the new mode is drawing. That is what makes "let go" feel
-             * like a confirmation rather than like the charge being taken away. */
-            LED_Animation_Acknowledge();
         }
         else if (menu_open == 0U)
         {

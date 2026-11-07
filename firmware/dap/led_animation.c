@@ -309,7 +309,15 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
 
 /* Deeper inside the menu, where the tremor has to be visible on top of a pixel
  * the breath is already moving. See the subtraction in LedUpdate(). */
-#define CIRNO_PRESS_PULSATION_DEPTH_MENU 110U
+/* Deeper inside the menu than outside, and deeper than the breath.
+ *
+ * The breath alone already swings CIRNO_MENU_BREATH_DEPTH (110). A tremor of the
+ * same size measured a swing of 100 while idle breathing measured 103 -- holding
+ * was indistinguishable from not holding, which is the exact complaint this
+ * number exists to answer. The floor at the cursor's breath level also eats the
+ * bottom of the tremor, so the depth has to clear the breath by a visible margin
+ * before any of it survives. */
+#define CIRNO_PRESS_PULSATION_DEPTH_MENU 150U
 
 /* ---- acknowledge() ---------------------------------------------------------- */
 
@@ -344,7 +352,7 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
  * the neighbouring items sit at 24, so the eye reads the cursor as "on" the whole
  * time and never sees it move. 90 gives a 160..250 swing, which is a change of
  * more than half again and cannot be mistaken for a steady light. */
-#define CIRNO_MENU_BREATH_DEPTH  90U
+#define CIRNO_MENU_BREATH_DEPTH  110U
 
 /* Frames of eased hue after a key release or a menu open/close.
  *
@@ -384,7 +392,13 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
 #define CIRNO_MENU_OFF_HUE_DEG   0U    /* red: item disabled   */
 #define CIRNO_MENU_ON_HUE_DEG    120U  /* green: item enabled  */
 #define CIRNO_MENU_IDLE_VALUE    24U   /* non-cursor item, lit */
-#define CIRNO_MENU_CURSOR_VALUE  160U  /* the one the cursor is on */
+/* The cursor's base level. It was 160, and with a 90-level breath on top the
+ * cursor spent most of the cycle in the top third of the range where the eye
+ * cannot tell 200 from 250 -- the user reported the breath as invisible ("too
+ * bright to see"). Lowering the base gives the breath somewhere to travel: the
+ * cursor now runs V90..V200, which is a visible swing, while still standing far
+ * above the idle items at V24. */
+#define CIRNO_MENU_CURSOR_VALUE  90U   /* the one the cursor is on */
 #define CIRNO_MENU_SAT           255U
 #define CIRNO_MENU_ITEMS         4U
 
@@ -1248,7 +1262,15 @@ static void LedUpdate(void)
          * on the strip is indistinguishable from a steady light. Assigning makes
          * the breath the authority on this one LED's level, which is what it has
          * to be for a motion of known amplitude. */
-        if ((menu_breath != 0U) && (menu_active != 0U) && (i == menu_cursor))
+        /* Gated on the MENU, not on menu_breath being non-zero.
+         *
+         * The breath is a triangle that passes through 0 twice per cycle, and the
+         * old guard skipped those frames entirely -- so the cursor's level was
+         * only written on the way up and the trough frames kept whatever the
+         * chase had left there. The swing then measured 0 in the held case, which
+         * is why "the cursor does not breathe" survived a fix that looked
+         * correct. */
+        if ((menu_active != 0U) && (i == menu_cursor))
         {
             raw_val_half[i] = (uint16_t)((uint16_t)(CIRNO_MENU_CURSOR_VALUE +
                                                     menu_breath) * 2U);
@@ -1324,10 +1346,23 @@ static void LedUpdate(void)
          * confirmation must not invent content. */
         if (press_lift != 0U)
         {
-            /* Inside the menu the press belongs to the cursor alone: lifting all
-             * four items together shrinks the cursor's lead exactly while the
-             * user is deciding where to let go. */
-            uint8_t applies = ((menu_active == 0U) || (i == menu_cursor)) ? 1U : 0U;
+            /* Inside the menu the press lifts EVERY lit item, not just the
+             * cursor.
+             *
+             * Restricting it to the cursor was deliberate and wrong. The idea was
+             * that lifting all four shrinks the cursor's lead while the user is
+             * deciding where to let go -- but on the bench it read as the panel
+             * ignoring the press everywhere except one LED, which is what the
+             * user reported ("inside the menu pressing only makes the cursor
+             * blink, I expected all the lit LEDs to respond"). A held input on
+             * this board has always answered across the whole strip (the chest
+             * pad's anger does), and the cursor stays distinguishable because it
+             * is the only one that also breathes and tremors.
+             *
+             * Items that are dark stay dark: the lift is still gated on
+             * raw_val_half being non-zero below, so the two spare LEDs of a
+             * four-item menu are never invented. */
+            uint8_t applies = 1U;
 
             if ((applies != 0U) && (raw_val_half[i] != 0U))
             {
@@ -1335,20 +1370,58 @@ static void LedUpdate(void)
 
                 if (menu_active != 0U)
                 {
-                    /* The gauge is measured from the cursor's own level, so a
-                     * partial charge is never darker than the idle cursor. */
-                    uint16_t span = (uint16_t)CIRNO_PULSE_CEILING -
-                                    (uint16_t)CIRNO_MENU_CURSOR_VALUE;
-                    lift_half = (uint16_t)(CIRNO_MENU_CURSOR_VALUE +
-                                           (uint16_t)(((uint32_t)span *
-                                                       (uint32_t)press_lift) /
-                                                      255U));
+                    /* Every lit item rises by the same FRACTION of its own
+                     * remaining headroom, so the menu's hierarchy survives the
+                     * press.
+                     *
+                     * An absolute target (the cursor's level) was the obvious
+                     * first choice and it flattened the menu: the idle items sit
+                     * at V24 and the cursor at V160, so lifting both to the
+                     * cursor's level made all four identical and the selection
+                     * disappeared exactly while the user was choosing. Scaling by
+                     * headroom keeps the cursor the brightest at every point in
+                     * the charge while still letting the idle items answer the
+                     * press. */
+                    uint16_t room;
+
+                    if (i == menu_cursor)
+                    {
+                        /* The cursor is lifted to its breath PEAK and no further.
+                         *
+                         * It has to be a floor (the press must be felt) but it
+                         * must not go above the breath's own peak, or the breath
+                         * is drawn under a constant ceiling and the cursor stops
+                         * moving: measured, the swing was 0 while held. The
+                         * cursor therefore rises to its peak and then keeps
+                         * breathing across the full amplitude, which is what
+                         * "selected and answered" is supposed to look like. */
+                        uint16_t peak =
+                            (uint16_t)(CIRNO_MENU_CURSOR_VALUE +
+                                       CIRNO_MENU_BREATH_DEPTH) * 2U;
+
+                        lift_half = (uint16_t)(raw_val_half[i] +
+                                               ((uint32_t)(peak -
+                                                raw_val_half[i]) *
+                                                (uint32_t)press_lift) / 255U);
+                    }
+                    else
+                    {
+                        room = (uint16_t)(CIRNO_PULSE_CEILING * 2U) -
+                               raw_val_half[i];
+                        if (room > 0x7FFFU)
+                        {
+                            room = 0U;
+                        }
+
+                        lift_half = (uint16_t)(raw_val_half[i] +
+                                               ((uint32_t)room *
+                                                (uint32_t)press_lift) / 255U);
+                    }
                 }
                 else
                 {
-                    lift_half = (uint16_t)press_lift;
+                    lift_half = (uint16_t)press_lift * 2U;
                 }
-                lift_half *= 2U;
 
                 if (raw_val_half[i] < lift_half)
                 {
@@ -1395,9 +1468,15 @@ static void LedUpdate(void)
                                       ? (uint16_t)(raw_val_half[i] - cut)
                                       : 0U;
 
-                /* In the menu, never below the cursor's breath: "selected" has to
-                 * stay readable through the tremor. */
-                if (menu_active != 0U)
+                /* Only the CURSOR has a floor, and it is its own breath level.
+                 *
+                 * "Selected" has to stay readable through the tremor, so the
+                 * cursor may never be cut below what the breath is showing. The
+                 * other items get no floor: they were lifted by their own
+                 * headroom above, and flooring them at the cursor's level would
+                 * hand them the selection's brightness -- the exact fault this
+                 * change set out to avoid. */
+                if ((menu_active != 0U) && (i == menu_cursor))
                 {
                     uint16_t floor_half =
                         (uint16_t)(CIRNO_MENU_CURSOR_VALUE + menu_breath) * 2U;
