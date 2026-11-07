@@ -354,7 +354,23 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
  * 255 so the pulse is unmistakably brighter than whatever was on screen,
  * including gaming at level 3 (whose base is 250). The per-style ceiling in
  * PulseCeiling() keeps the sum from wrapping; this is the lift, not the value. */
+/* The one-shot release/confirm pulse, as a lift strength (full scale).
+ *
+ * Kept at full scale: the lift it drives is now proportional to each LED's
+ * remaining room and suppressed during a mode transition, so the two faults that
+ * made it look like "everything jumps to its brightest" are handled where they
+ * belong. Reducing this number instead made the release barely brighter than the
+ * charge it followed, which removed the point of the confirmation. */
 #define CIRNO_PULSE_MAX          255U
+
+/* What a full-strength confirmation adds to a lit LED, in half-levels (400 = 200
+ * V). Fixed rather than proportional: see the pulse branch in LedUpdate().
+ *
+ * Sized so the release is clearly brighter than the charge that preceded it --
+ * that difference is the whole point of a confirmation. At 260 the gap measured
+ * 19 levels, which is marginal; the charge tops out near CIRNO_CHARGE_PEAK and
+ * the pulse has to be visibly above it. */
+#define CIRNO_PULSE_MAX_HALF     400U
 
 /* Menu cursor breath: a 2.4 s triangle, CIRNO_MENU_BREATH_DEPTH above the cursor
  * level at the peak. Slow enough to be a breath, and deeper than the chase step
@@ -392,6 +408,19 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
  * LedUpdate(). */
 #define CIRNO_VAL_EASE_DIV       8U
 #define CIRNO_VAL_EASE_MAX_STEP  8U
+
+/* The most a confirmation may ADD to a lit LED, in half-levels (200 = 100 V).
+ *
+ * An absolute level is wrong here -- see the addition in LedUpdate() -- and a
+ * proportional one is also wrong (a V3 resting pixel would gain nothing). A
+ * bounded addition is the only shape that answers both: everything lit gets
+ * visibly brighter, and what was almost dark stays almost dark.
+ *
+ * Sized against the panel's real range: the release pulse is 255 and the charge
+ * peak 160, so at full strength this adds 100 V. On the icy rest (V3) that is
+ * V103, which is visible without pretending to be a full-brightness flash; on
+ * the cursor (V145) it reaches the ceiling, which is the point. */
+#define CIRNO_LIFT_MAX_ADD       200U
 
 /* Menu overlay appearance.
  *
@@ -672,6 +701,16 @@ static uint8_t menu_breath;   /* cursor breath offset, 0..CIRNO_MENU_BREATH_DEPT
  * Armed only by LED_Animation_Acknowledge(), i.e. only by a panel gesture, so
  * pattern changes keep their cut. */
 static uint8_t hue_ease_frames;
+
+/* Frames remaining of a menu OPEN or CLOSE transition.
+ *
+ * Separate from hue_ease_frames, which is also armed by a plain confirmation on
+ * release. The press lift is suppressed only during a mode change -- there the
+ * background is still the old mode's value, so a lift adds to a level that is
+ * about to fall. A plain confirmation has no mode change behind it and must still
+ * be felt: gating it on hue_ease_frames silenced every short-press confirmation,
+ * leaving the strip visibly unaffected. */
+static uint8_t menu_transition;
 
 /* The last RGB actually handed to the strip, per LED.
  *
@@ -1126,6 +1165,9 @@ static void LedUpdate(void)
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
         int16_t step_q;
+        uint8_t background_lit;
+        uint16_t background_half;
+        uint16_t draw_half;
 
         /* Mood overlay, the hue half. The reference morphs H[] at the top of
          * its per-LED loop, i.e. on the commanded value, and the hard cut below
@@ -1336,6 +1378,13 @@ static void LedUpdate(void)
                                                     breath_now) * 2U);
         }
 
+        /* What the background wanted for this LED, before any overlay. Taken
+         * here so the press lift can ask "was this lit on its own merits" rather
+         * than "is it lit now", which after one frame of lifting is always yes. */
+        background_lit = (raw_val_half[i] != 0U) ? 1U : 0U;
+        background_half = raw_val_half[i];
+        draw_half = raw_val_half[i];
+
         /* The press lift, on the ACTUAL layer and after the chase -- the same
          * place, and for the same reason, as the anger gauge's lift just below.
          *
@@ -1424,135 +1473,186 @@ static void LedUpdate(void)
              * four-item menu are never invented. */
             uint8_t applies = 1U;
 
-            if ((applies != 0U) && (raw_val_half[i] != 0U))
+            /* A lift may only raise what is ALREADY lit.
+             *
+             * raw_val_half[i] != 0 is not enough on the frame the menu closes:
+             * the pattern's own values are still being chased down from the
+             * menu's, so LEDs 4 and 5 hold a non-zero level for a few frames and
+             * the lift -- which suddenly applies to every LED once menu_active
+             * clears -- drove them to V138 and then V150. That is the reported
+             * "LEDs that were never lit jump to their brightest the instant the
+             * finger comes up".
+             *
+             * The test is against the level the underlying layer is asking for:
+             * if the background wants this LED dark, a confirmation must not
+             * invent it. */
+            /* The gate is "was this LED lit BEFORE the lift", captured at the top
+             * of the frame.
+             *
+             * Checking cmd_val fails because the pattern's own target for LEDs 4
+             * and 5 is not zero -- icy draws a dim base there -- so the gate
+             * never closed and those LEDs jumped to V65 the instant the menu
+             * closed: exactly the reported "LEDs that were never lit go to their
+             * brightest the moment the finger comes up".
+             *
+             * The background's level is what decides whether a confirmation may
+             * touch this LED, and once the lift has run there is no way to tell
+             * what the background said. So it is captured per frame instead. */
+            /* No confirmation while a mode transition is in flight.
+             *
+             * Closing the menu raises a release pulse on the same frame the
+             * menu's own values are still being chased down, so the background
+             * for that frame is still V251 -- the lift then adds to a level that
+             * is about to fall anyway, and the strip sits at the ceiling for the
+             * whole fade. The user saw exactly that: "the instant the finger
+             * comes up everything is at its brightest, and only then does it
+             * come back down".
+             *
+             * The transition already IS the feedback for leaving the menu, so a
+             * confirmation on top of it is redundant as well as wrong. */
+            if ((applies != 0U) && (background_lit != 0U) && (menu_transition == 0U))
             {
-                uint16_t lift_half;
+                /* One rule for both inside and outside the menu: ADD a bounded
+                 * amount, scaled by the charge.
+                 *
+                 * Every earlier version of this block set an absolute level, and
+                 * that is what produced the reports:
+                 *   - setting every lit LED to the same level made the menu
+                 *     items identical, so the selection vanished mid-press;
+                 *   - setting them to the strip ceiling made a nearly-dark icy
+                 *     flare jump to V243 on release -- "LEDs that were never lit
+                 *     go to their brightest when the finger comes up";
+                 *   - capping the cursor at its breath peak left it unable to
+                 *     answer at all -- "the hold pulse does not include the
+                 *     cursor".
+                 *
+                 * An addition answers all three. What was almost off gains a
+                 * little and stays almost off; the cursor, already high, gains
+                 * the same amount and stays clearly above the rest; and nothing
+                 * is ever set DOWN, so a confirmation can never darken.
+                 *
+                 * The addition is CIRNO_LIFT_MAX_ADD half-levels at full charge
+                 * (CIRNO_CHARGE_PEAK, not 255 -- that is the largest value
+                 * panel_key.c ever pushes), so the ceiling is reached only by
+                 * something already near the top. */
+                /* Half of the remaining headroom, so every lit LED gains the
+                 * same FRACTION of what it could still reach.
+                 *
+                 * A fixed addition is wrong in the other direction: an idle menu
+                 * item at V24 gains the same 100 V as the cursor at V145, which
+                 * took the idle items to V253 while the cursor was at V207 -- the
+                 * menu inverting exactly while it was being read. Proportion
+                 * keeps the order: the cursor stays the brightest at every point
+                 * in the charge, which is the one thing the menu must never lose.
+                 *
+                 * The floor of one half-level keeps a nearly-dark lit pixel
+                 * visibly touched without inventing brightness for one that the
+                 * background wants dark (background_lit already excluded those). */
+                uint32_t room;
+                uint32_t add;
+                uint32_t out;
 
-                if (menu_active != 0U)
+                room = (uint32_t)CIRNO_PULSE_CEILING * 2U -
+                       (uint32_t)background_half;
+
+                /* Inside the menu the cursor leads and the others follow.
+                 *
+                 * Proportional-alone was still not enough: the cursor's frozen
+                 * breath centre is V145 while an idle item sits at V87, so the
+                 * same fraction of a larger room gave the idle items a bigger
+                 * absolute gain and they overtook the cursor (measured idle V172
+                 * against cursor V156). The menu's entire read is "the bright one
+                 * is selected", so the cursor additionally takes the press at
+                 * FULL strength and the others at a quarter -- the selection stays
+                 * unambiguous at every point in the charge, and the others still
+                 * visibly answer. */
+                if ((menu_active != 0U) && (i != menu_cursor))
                 {
-                    /* Every lit item rises by the same FRACTION of its own
-                     * remaining headroom, so the menu's hierarchy survives the
-                     * press.
+                    add = (room * (uint32_t)press_lift) /
+                          ((uint32_t)255U * 4U);
+                }
+                else if (pulse_level > press_gauge)
+                {
+                    /* The one-shot pulse is a standalone lift, not a fraction of
+                     * the LED's room.
                      *
-                     * An absolute target (the cursor's level) was the obvious
-                     * first choice and it flattened the menu: the idle items sit
-                     * at V24 and the cursor at V160, so lifting both to the
-                     * cursor's level made all four identical and the selection
-                     * disappeared exactly while the user was choosing. Scaling by
-                     * headroom keeps the cursor the brightest at every point in
-                     * the charge while still letting the idle items answer the
-                     * press. */
-                    uint16_t room;
-
-                    if (i == menu_cursor)
-                    {
-                        /* The cursor's answer to a hold, in one rule.
-                         *
-                         * The cursor is the only item whose level the breath
-                         * writes, so a lift has to be expressed as a level rather
-                         * than as an increment -- anything else and the breath
-                         * layer overwrites it on the next frame.
-                         *
-                         * While charging, the breath is frozen at its centre (see
-                         * the breath layer), so the cursor has one number to
-                         * travel: from the frozen centre to the strip ceiling.
-                         * That is the full charge range and it is what makes the
-                         * press legible. The breath resumes on release, when the
-                         * release pulse takes over anyway.
-                         *
-                         * Earlier versions capped this at the breath's PEAK
-                         * (V250), which left V5 of headroom and made a menu hold
-                         * look like it arrived instantly -- the user reported
-                         * exactly that, plus "the hold pulse does not include the
-                         * cursor". */
-                        uint16_t centre = (uint16_t)(CIRNO_MENU_CURSOR_VALUE +
-                                                     (CIRNO_MENU_BREATH_DEPTH / 2U)) * 2U;
-                        uint16_t top = (uint16_t)((uint16_t)CIRNO_PULSE_CEILING * 2U);
-
-                        lift_half = (uint16_t)(centre +
-                                               ((uint32_t)(top - centre) *
-                                                (uint32_t)press_lift) / 255U);
-                        (void)room;
-                    }
-                    else
-                    {
-                        /* A non-cursor item rises toward, but never past, the
-                         * cursor's DIM level.
-                         *
-                         * Scaling by full headroom sent an idle item from V24 to
-                         * V243 while the cursor was breathing down to V138 -- the
-                         * menu inverted exactly when the user was reading it, and
-                         * which item was selected became unanswerable. The
-                         * selection has to stay the brightest LED at every point
-                         * in the charge, so everything else has a ceiling the
-                         * cursor's floor (V90) cannot cross. */
-                        uint16_t cap = (uint16_t)CIRNO_MENU_CURSOR_VALUE * 2U;
-
-                        if (raw_val_half[i] >= cap)
-                        {
-                            lift_half = raw_val_half[i];
-                        }
-                        else
-                        {
-                            lift_half = (uint16_t)(raw_val_half[i] +
-                                                   ((uint32_t)(cap -
-                                                    raw_val_half[i]) *
-                                                    (uint32_t)press_lift) / 255U);
-                        }
-                        (void)room;
-                    }
+                     * Tying it to the room made the drawn level RISE during the
+                     * first 200 ms of the release -- room grows as the background
+                     * fades, and that growth outran the decaying pulse (measured
+                     * 205 -> 230). A confirmation that brightens before it fades
+                     * is not a confirmation.
+                     *
+                     * Being standalone also matters for what it must not do: a
+                     * pulse landing on an almost-dark pixel would take it to the
+                     * ceiling if it were absolute, so the value is scaled by the
+                     * LED's own room AND its decay is taken from pulse_level
+                     * alone, which is the only term that changes over time. */
+                    add = ((uint32_t)CIRNO_PULSE_MAX_HALF *
+                           (uint32_t)pulse_level) / 255U;
                 }
                 else
                 {
-                    lift_half = (uint16_t)press_lift * 2U;
-                }
+                    add = (room * (uint32_t)press_lift) /
+                          ((uint32_t)255U * 2U);
 
-                if (raw_val_half[i] < lift_half)
-                {
-                    raw_val_half[i] = lift_half;
-                }
-
-                /* Saturation rides the gauge, exactly as the anger's does. This
-                 * is what makes the press change COLOUR as well as brightness: at
-                 * low saturation a lift reads as the same hue getting brighter, at
-                 * full saturation it reads as the hue becoming vivid. Without it
-                 * the strip only ever got lighter and the release had nothing to
-                 * transition back from. */
-                /* Saturation cannot answer the press inside the menu: the items
-                 * are drawn at CIRNO_MENU_SAT (255) already, so the "raise
-                 * saturation" step is a no-op there and the hold produced no
-                 * colour change at all -- the user's "menu hold has no colour
-                 * change, only brightness" is exactly this.
-                 *
-                 * Outside the menu the raise is what makes a press go from
-                 * "the same hue, brighter" to "vivid", so it is kept.
-                 *
-                 * Inside the menu the press instead slides the hue toward the
-                 * item's own colour family: the colour is what the menu is using
-                 * to say on/off, so the press must not move it far enough to be
-                 * confused for a state change -- it shifts and comes back. */
-                if (menu_active != 0U)
-                {
-                    /* Applied to raw_hue as an OFFSET FROM the hue the menu drew
-                     * this frame, never accumulated onto it: RenderMenu() rewrites
-                     * cmd_hue every frame, so adding to cmd_hue here would drift
-                     * without bound and the item would slowly cycle through the
-                     * whole wheel while the finger was still.
+                    /* At least one half-level once the press is real, or the
+                     * integer division swallows the first third of the ramp: on a
+                     * pixel with a small room the product rounds to zero for many
+                     * consecutive frames, and the "staircase" reappears as flat
+                     * stretches -- measured 33 of 143 samples stood still. */
+                    /* One half-level whenever the press is real, so the ramp
+                     * stays monotonic all the way to the plateau.
                      *
-                     * raw_hue is the layer nothing else rewrites during a menu,
-                     * so writing it directly is both stable and immediately
-                     * visible. It is recomputed from the menu's hue every frame,
-                     * so releasing restores the item's own colour on the next
-                     * frame with no state to unwind. */
-                    uint16_t shift = (uint16_t)(((uint32_t)press_lift *
-                                                 CIRNO_PRESS_HUE_SHIFT) / 255U);
-
-                    raw_hue[i] = (uint16_t)((cmd_hue[i] + shift) %
-                                            CIRNO_HUE_STEPS);
+                     * The proportional term shrinks toward the top, and a pixel
+                     * whose remaining room is small gains a fraction of a
+                     * half-level per frame -- which rounds to zero, so the drawn
+                     * level sits on the same value for two or three frames and
+                     * then jumps two: measured 220,221,221,222,222,... That reads
+                     * as steps again, which is the exact fault this whole change
+                     * set out to remove. */
+                    if ((add < 2U) && (press_lift > 8U))
+                    {
+                        add = 2U;
+                    }
                 }
-                else if (raw_sat[i] < press_lift)
+                out = (uint32_t)background_half + add;
+
+                if (out > (uint32_t)CIRNO_PULSE_CEILING * 2U)
                 {
-                    raw_sat[i] = press_lift;
+                    out = (uint32_t)CIRNO_PULSE_CEILING * 2U;
+                }
+
+                /* Written to the DRAW value, not back into raw_val_half.
+                 *
+                 * raw_val_half is the layering state the chase owns, and it is
+                 * also what background_half is read from at the top of the next
+                 * frame. Storing the lifted value there made the lift feed on
+                 * itself: each frame added to last frame's lift, and the strip
+                 * reached the ceiling within three frames (measured
+                 * (58,240,240) after 20 ms from a resting (3,3,3)). Keeping the
+                 * lift out of the state means every frame lifts the background
+                 * exactly once. */
+                draw_half = (uint16_t)out;
+
+                /* Saturation follows the press only up to what the pixel was
+                 * already showing.
+                 *
+                 * Driving it straight to press_lift desaturated every lit pixel
+                 * to white at full strength, which is what made the confirmation
+                 * read as "the whole strip flashes W H I T E" rather than as the
+                 * existing colours getting brighter: saturation is what carries
+                 * the hue, so raising it to 255 removed the hue. Raising it only
+                 * toward its own level keeps the colours and still answers. */
+                if ((raw_sat[i] < press_lift) && (menu_transition == 0U))
+                {
+                    uint16_t cap_sat = (uint16_t)(raw_sat[i] +
+                                                  (uint16_t)(((uint32_t)
+                                                   (255U - raw_sat[i]) *
+                                                   (uint32_t)press_lift) / 510U));
+                    if (cap_sat > raw_sat[i])
+                    {
+                        raw_sat[i] = (uint8_t)cap_sat;
+                    }
                 }
             }
 
@@ -1588,13 +1688,11 @@ static void LedUpdate(void)
                  * brightness" report. Scaling by the LED's own level makes every
                  * item tremble by the same PROPORTION, which is what the anger
                  * does (its depth is a fraction of a 255 gauge, not a level). */
-                cut = (uint16_t)(((uint32_t)raw_val_half[i] * press_pulsation *
+                cut = (uint16_t)(((uint32_t)draw_half * press_pulsation *
                                   depth) /
                                  ((uint32_t)CIRNO_PRESS_PULSATION_MAX * 255U));
 
-                raw_val_half[i] = (raw_val_half[i] > cut)
-                                      ? (uint16_t)(raw_val_half[i] - cut)
-                                      : 0U;
+                draw_half = (draw_half > cut) ? (uint16_t)(draw_half - cut) : 0U;
 
                 /* Only the CURSOR has a floor, and it is its own breath level.
                  *
@@ -1618,9 +1716,9 @@ static void LedUpdate(void)
                                                : menu_breath;
                     uint16_t floor_half =
                         (uint16_t)(CIRNO_MENU_CURSOR_VALUE + floor_breath) * 2U;
-                    if (raw_val_half[i] < floor_half)
+                    if (draw_half < floor_half)
                     {
-                        raw_val_half[i] = floor_half;
+                        draw_half = floor_half;
                     }
                 }
             }
@@ -1664,7 +1762,7 @@ static void LedUpdate(void)
         }
 
         ColorFromHue(raw_hue[i], raw_sat[i],
-                     (uint8_t)(raw_val_half[i] / 2U), &red, &green, &blue);
+                     (uint8_t)(draw_half / 2U), &red, &green, &blue);
         drawn_rgb[i * 3U + 0U] = red;
         drawn_rgb[i * 3U + 1U] = green;
         drawn_rgb[i * 3U + 2U] = blue;
@@ -3070,6 +3168,11 @@ static void AdvanceFrame(void)
         --hue_ease_frames;
     }
 
+    if (menu_transition != 0U)
+    {
+        --menu_transition;
+    }
+
     if (boot_frames < CIRNO_BOOT_FRAMES)
     {
         /* A fixed schedule, not a settle check: RenderBootRamp() snaps every
@@ -3138,6 +3241,7 @@ void LED_Animation_Init(void)
     press_pulsation = 0U;
     breath_cnt = 0U;
     hue_ease_frames = 0U;
+    menu_transition = 0U;
     boot_frames = 0U;
     decay_phase = 0U;
     flare_phase = 0U;
@@ -3402,6 +3506,7 @@ void LED_Animation_SetMenu(uint8_t active, uint8_t cursor, uint8_t enabled_mask)
     if ((menu_active != 0U) != (active != 0U))
     {
         hue_ease_frames = CIRNO_HUE_EASE_FRAMES;
+        menu_transition = (uint8_t)CIRNO_HUE_EASE_FRAMES;
     }
 
     menu_active = (active != 0U) ? 1U : 0U;

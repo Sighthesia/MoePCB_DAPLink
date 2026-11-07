@@ -151,8 +151,17 @@ PORT_CHECKS = [
     # The lift must act on the ACTUAL layer, after the chase. Written against
     # cmd_val it arrives ~30 frames late and attenuated, which is why the bench
     # saw no pulse at all.
+    # The confirmation must act on the DRAW value, after the chase and after a
+    # style's snap. It must not be written back into raw_val_half: doing that made
+    # the lift feed on itself and saturate the strip in three frames.
     ("确认写在实际层", LED,
-     r"if \(press_lift != 0U\)[\s\S]{0,6000}?raw_val_half\[i\] = lift_half;", True,
+     r"if \(press_lift != 0U\)[\s\S]{0,12000}?draw_half = \(uint16_t\)out;", True,
+     "BENCH_LOG 2026-11-01 灯效反馈"),
+    # Negative form: the lift must not be written back into raw_val_half. That
+    # made each frame add to the previous frame's lift and the strip reached the
+    # ceiling in three frames.
+    ("确认不回写状态", LED,
+     r"draw_half = \(uint16_t\)out;[\s\S]{0,120}?raw_val_half\[i\] = ", False,
      "BENCH_LOG 2026-11-01 灯效反馈"),
     ("确认不再走 cmd_val", LED,
      r"static void ApplyPulse\(void\)", False,

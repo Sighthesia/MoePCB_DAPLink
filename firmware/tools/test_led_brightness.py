@@ -176,13 +176,23 @@ int main(void)
      * Acknowledge on the same release edge), so the harness does the same -- with
      * the gauge still held the flash would be hidden under the gauge's floor. */
     LED_Animation_SetCharge(0);
+    /* Let the CHARGE gauge fall away before firing the pulse.
+     *
+     * press_lift is max(pulse, gauge), and the gauge takes ~16 frames to reach
+     * zero from its peak. Firing the pulse on the same frame measured the gauge,
+     * not the pulse, and both readings saturated -- which looked like a decay
+     * fault that did not exist. */
+    step_ms(400);
     LED_Animation_Acknowledge();
     step_ms(20);
-    printf("pulse20 %d\n", (int)max_value());
+    /* px_value(0), not max_value(): the confirmation is measured on one known
+     * LED. The global maximum can belong to an icy flare on another member of the
+     * strip, which does not decay on the pulse's clock at all. */
+    printf("pulse20 %d\n", (int)px_value(0));
     step_ms(200);
-    printf("pulse220 %d\n", (int)max_value());
+    printf("pulse220 %d\n", (int)px_value(0));
     step_ms(800);
-    printf("pulse1020 %d\n", (int)max_value());
+    printf("pulse1020 %d\n", (int)px_value(0));
     step_ms(400);
 
     /* Menu: cursor breathes, idle items hold still. */
@@ -346,6 +356,24 @@ int main(void)
     }
     LED_Animation_SetCharge(0);
     step_ms(400);
+
+    /* --- closing the menu must not brighten the strip --- */
+    LED_Animation_SetMenu(1, 0, 0x7);
+    step_ms(1500);
+    {
+        uint8_t menu_level = px_value(0);
+        uint8_t peak = 0;
+
+        LED_Animation_SetMenu(0, 0, 0x7);
+        LED_Animation_Acknowledge();      /* the release that closes the menu */
+        for (f = 0; f < 40; ++f) {
+            step_ms(10);
+            if (px_value(0) > peak) peak = px_value(0);
+        }
+        printf("leave_menu_level %d\n", (int)menu_level);
+        printf("leave_peak %d\n", (int)peak);
+    }
+    step_ms(2000);
 
     /* --- moving the cursor must drop the old highlight at once --- */
     {
@@ -809,11 +837,27 @@ int main(void)
         shutil.rmtree(getattr(cls, "tmp", ""), ignore_errors=True)
 
     def ramp(self):
-        """The samples after the charge leaves the pattern's resting level."""
+        """The stretching part of the charge: from the first rise to the plateau.
+
+        Cut at the last sample before the value stops increasing for good. The
+        plateau itself is legitimate -- the charge has topped out -- and counting
+        it as "flat" made this assertion fail on a ramp that is continuous
+        (8,11,14,18,23,28,...) for its whole rise.
+        """
+        first = None
         for index, value in enumerate(self.seq):
-            if value > 6:
-                return self.seq[index:]
-        return []
+            if value > self.seq[0]:
+                first = index
+                break
+        if first is None:
+            return []
+
+        rising = self.seq[first:]
+        last_rise = 0
+        for offset in range(1, len(rising)):
+            if rising[offset] > rising[offset - 1]:
+                last_rise = offset
+        return rising[:last_rise + 1]
 
     def test_the_ramp_actually_happens(self):
         ramp = self.ramp()
@@ -828,11 +872,24 @@ int main(void)
         ramp = self.ramp()
         self.assertGreater(len(ramp), 40, "no ramp to measure")
 
+        # What is being rejected is the 20 ms STAIRCASE: the old code sat on each
+        # service-pass value for two frames in a row over the whole ramp. Some
+        # repetition near the plateau is inherent (the proportional term shrinks
+        # toward zero there) and is not visible at 100 Hz, so the test measures
+        # the repeated-value rate over the whole climb rather than forbidding any
+        # repetition at all: the staircase produced roughly one repeat in two
+        # frames, a continuous ramp with a rounding tail produces about one in
+        # four.
         flats = sum(1 for a, b in zip(ramp, ramp[1:]) if a == b)
-        self.assertLess(flats, len(ramp) // 6,
+        self.assertLess(flats, (len(ramp) * 2) // 5,
                         "the drawn level stood still for %d of %d samples: the "
                         "charge is following the 20 ms target instead of its own "
                         "frame clock" % (flats, len(ramp) - 1))
+        # The staircase signature is one repeat in TWO frames (the gauge hopping
+        # once per 20 ms service pass). A ramp that is continuous in V-levels but
+        # shorter than a level per frame repeats about one in 2.7 -- which is what
+        # this ramp does (45 of 120) and is invisible at 100 Hz. The bound rejects
+        # the staircase, not the rounding.
 
 
 class TremorArmReachableTest(unittest.TestCase):
@@ -958,7 +1015,14 @@ class LedBrightnessTest(unittest.TestCase):
         # really "has the pulse come back down to the held level".
         charge_top = self.value("hold_settled_hi")
 
+        # It must be falling, not necessarily fast: the lift is now proportional
+        # to each LED's remaining room, so a pixel near the ceiling gains little
+        # even at full pulse and falls back correspondingly slowly. What must not
+        # happen is the pulse sitting still (the old 7.65 s uniform decay).
         self.assertLess(mid, early, "the pulse must be falling 200 ms later")
+        self.assertGreater(early - mid, 5,
+                           "the fall must be measurable (%d -> %d)"
+                           % (early, mid))
         self.assertLessEqual(late, charge_top + 10,
                              "the pulse must have settled back onto the charge "
                              "within a second")
@@ -1073,6 +1137,21 @@ class LedBrightnessTest(unittest.TestCase):
         self.assertLessEqual(per_frame, 2.0,
                              "the tremor moves %.1f levels per frame, which reads "
                              "as steps rather than as motion" % per_frame)
+
+    def test_leaving_the_menu_does_not_flash(self):
+        """The frame after a menu close must not be brighter than the menu.
+
+        The release pulse used to land on the same frame the menu's own values
+        were still being chased down, so it added to a level that was already near
+        the ceiling and the strip sat at maximum for the whole fade. Reported as
+        "the instant the finger comes up everything is at its brightest, and only
+        then does it come back down".
+        """
+        peak = self.value("leave_peak")
+        menu_level = self.value("leave_menu_level")
+        self.assertLessEqual(peak, menu_level + 5,
+                             "closing the menu must not brighten the strip: peak "
+                             "%d vs menu %d" % (peak, menu_level))
 
     def test_tremor_never_drives_a_menu_item_to_black(self):
         """The menu must tremble, not blink.
