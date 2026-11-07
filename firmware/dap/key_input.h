@@ -33,7 +33,28 @@ void Key_Input_Service(void);
 
 /* The plain debounced level, matching Touch_Input_Active(). The edge is a
  * separate call because it is a one-shot; see Key_Input_Pressed(). */
-uint8_t Key_Input_Active(void);  /* level: held down reads 1 */
+uint8_t Key_Input_Active(void);
+
+/* Live key-layer telemetry for vendor command 0x1B.
+ *
+ * out[0] debounced level (1 = held)   out[1] raw pin read, pre-polarity
+ * out[2] running hold in 20 ms ticks  out[3] debounce counter
+ * out[4] pressed edge pending         out[5] released edge pending
+ *
+ * The raw pin is the point: "the gauge never rises" has two very different
+ * causes -- the pin is not being seen at all, or it is seen and the debounce or
+ * polarity rejects it -- and only the pin reading separates them. */
+void Key_Input_DebugState(uint8_t *out6);
+
+/* out[0] pin ever read high    out[1] saturating count of those reads
+ * out[2..3] service passes (little endian, saturating)
+ *
+ * "Was the key ever pressed?" is not answerable by sampling: the host's read
+ * window and the operator's finger are independent. These are answerable after
+ * the fact. A zero service count means the poller itself never ran, which is a
+ * completely different fault from a pin that never goes high. */
+void Key_Input_DebugLatches(uint8_t *out4);
+void Key_Input_DebugClearLatches(void);  /* level: held down reads 1 */
 
 /* The rising edge as a one-shot: returns 1 exactly once per debounced press and
  * clears itself. A main loop that spins many times per 20 ms service period

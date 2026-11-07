@@ -169,6 +169,13 @@ uint8_t LED_Animation_MenuActive(void);
  * All of these are read-only observations. */
 void LED_Animation_DebugState(uint8_t *out14);
 
+/* The last RGB actually written to each LED, 6 x 3 bytes in logical order.
+ *
+ * The gauges say what the renderer intended; this says what it drew. When the
+ * two disagree the fault is in the drawing, and when both are static the fault
+ * is upstream -- which is the distinction five rounds of argument kept missing. */
+void LED_Animation_DebugPixels(uint8_t *out18);
+
 
 /* acknowledge(), the confirmation flash: backlight on and the strip blanked
  * for 60 ms, then the strip returns at full strength. This is the skirt

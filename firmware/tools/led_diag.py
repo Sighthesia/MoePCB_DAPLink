@@ -37,6 +37,8 @@ FIELDS = [
     "press_lift", "pulse_level", "fury_gauge",
     "activity_gauge", "hue_ease_frames", "boot_frames",
     "pattern_mode", "uptime_x1024ms",
+    "key_active", "key_raw_pin", "key_hold_ticks", "key_debounce",
+    "key_pressed_edge", "key_released_edge",
 ]
 
 

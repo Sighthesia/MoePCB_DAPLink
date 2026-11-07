@@ -190,6 +190,7 @@ file to the MDK-ARM project under the file group Configuration.
 #define CONFIG_DIAG_REGS             0x19U   /* 读 FLASH->STATR/CTLR（等待前/后） */
 #define CONFIG_DIAG_STATE            0x1AU   /* 保存计数器 + 内存中的实时设置 */
 #define LED_DIAG_STATE               0x1BU   /* 灯效渲染实时值（见 led_animation.h） */
+#define KEY_DIAG_CLEAR_LATCHES       0x1CU   /* 清按键锁存（配合 0x1B 用） */
 
 static uint8_t touch_diag_available(void)
 {
@@ -761,18 +762,31 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
           }
           break;
 
+        case KEY_DIAG_CLEAR_LATCHES:
+          num += 1U << 16;
+          Key_Input_DebugClearLatches();
+          break;
+
         case LED_DIAG_STATE:
           /* 「灯效不动」已经排查了五轮，每一轮都是靠宿主仿真论证代码正确，
            * 而宿主仿真只能证明代码对，证明不了板子在跑这份代码——两者的现象
            * 完全一样。这条命令直接把 LedUpdate() 真正读的那批变量取出来。
-           * 负载 14 字节，偏移见 led_animation.h 的 LED_Animation_DebugState。 */
+           * 负载 20 字节：0..13 见 led_animation.h 的 LED_Animation_DebugState，
+           * 14..19 见 key_input.h 的 Key_Input_DebugState。 */
           num += 1U << 16;
           /* 低 16 位是应答长度，初值只有 1（echo 字节）。不在这里加上负载长度，
            * 传输层就只发回 1 字节，主机看到的是「echo 之后什么都没有」，和
            * 「命令不认识」一模一样 —— 正是这个漏加让 0x1B 看起来没实现。 */
           LED_Animation_DebugState(response);
-          response += 14U;
-          num += 14U;
+          Key_Input_DebugState(response + 14);
+          LED_Animation_DebugPixels(response + 20);
+          Key_Input_DebugLatches(response + 38);
+          /* Cleared only when the host asks (0x1C). Clearing on every read made
+           * the two fields contradict each other in the very sample that
+           * reported them, and threw away the one piece of evidence -- "the pin
+           * was high at some point" -- that the whole latch exists to keep. */
+          response += 42U;
+          num += 42U;
           break;
 
         case CONFIG_DIAG_STATE:

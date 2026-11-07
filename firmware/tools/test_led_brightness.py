@@ -540,6 +540,11 @@ int main(void)
     tick(600);
     printf("close_hue_last %d\n", (int)(R[0] * 1000 + G[0]));
 
+    /* The charge ramp, sampled every frame from the moment it leaves the
+     * pattern's resting level. One "key value" line per sample so the reader
+     * sees the shape rather than a single endpoint. */
+
+
     return 0;
 }
 """
@@ -632,6 +637,160 @@ class MenuTransitionTest(unittest.TestCase):
         self.assertGreater(hold_swing, breath_swing,
                            "hold swing %d must exceed the idle breath swing %d"
                            % (hold_swing, breath_swing))
+
+
+class ChargeRampIsContinuousTest(unittest.TestCase):
+    """The press charge must rise smoothly, not in 20 ms steps.
+
+    press_target is recomputed once per key service pass as
+    hold_ms * 160 / 1250, so it moves in 2.56-level jumps 50 times a second. A
+    gauge that follows it reproduces those jumps on the strip; the user reported
+    exactly that ("the long-press gradient still looks stepwise, align it with the
+    anger"). The anger never had the fault because fury_gauge adds to itself every
+    frame and never consults a target.
+
+    A dedicated harness, not the menu one: that one ends in a menu close, and the
+    close's own fade was being sampled as if it were the ramp.
+    """
+
+    CHARGE_HARNESS = r"""
+#include <stdio.h>
+#include "ch32v20x.h"
+
+uint8_t e2e_pin_level;
+
+static uint8_t R[8], G[8], B[8];
+void WS2812_SetPixel(uint8_t i, uint8_t r, uint8_t g, uint8_t b)
+{ if (i < 8) { R[i] = r; G[i] = g; B[i] = b; } }
+void WS2812_SetPhysicalPixel(uint8_t i, uint8_t r, uint8_t g, uint8_t b)
+{ (void)i; (void)r; (void)g; (void)b; }
+void WS2812_Clear(void) { }
+void WS2812_Show(void) { }
+void Backlight_Init(void) { }
+void Backlight_Set(uint8_t on) { (void)on; }
+
+uint32_t SystemCoreClock = 96000000U;
+static SysTick_Type systick;
+SysTick_Type *SysTick = &systick;
+
+#include "key_input.h"
+#include "panel_key.h"
+#include "led_animation.h"
+
+static void tick(int ms)
+{
+    int i;
+    for (i = 0; i < ms; ++i) {
+        systick.SR |= 1U;
+        Key_Input_Service();
+        Panel_Key_Service();
+        LED_Animation_Service();
+    }
+}
+
+static int v0(void)
+{
+    int v = R[0];
+    if (G[0] > v) v = G[0];
+    if (B[0] > v) v = B[0];
+    return v;
+}
+
+int main(void)
+{
+    int i;
+
+    LED_Animation_Init();
+    Key_Input_Init();
+    Panel_Key_Init();
+    tick(1500);
+
+    /* Hold with the menu closed. Every frame is sampled from the start, so the
+     * samples before the 250 ms delay are part of the record and the test finds
+     * the ramp itself rather than being told where it begins. */
+    e2e_pin_level = 1;
+    for (i = 0; i < 180; ++i) {
+        printf("charge_%03d %d\n", i, v0());
+        tick(10);
+    }
+    e2e_pin_level = 0;
+
+    return 0;
+}
+"""
+
+    @classmethod
+    def setUpClass(cls):
+        cc = _cc()
+        if cc is None:
+            raise unittest.SkipTest("no host C compiler on PATH")
+
+        cls.tmp = tempfile.mkdtemp(prefix="led_charge_")
+        stub_dir = os.path.join(cls.tmp, "stub")
+        os.makedirs(stub_dir)
+        for name, body in (
+            ("ch32v20x.h", E2E_CH32V20X),
+            ("ws2812.h", STUB_WS2812),
+            ("backlight.h", STUB_BACKLIGHT),
+            ("ch32v20x_flash.h", E2E_FLASH),
+        ):
+            with open(os.path.join(stub_dir, name), "w", encoding="utf-8") as h:
+                h.write(body)
+
+        with open(os.path.join(cls.tmp, "c.c"), "w", encoding="utf-8") as h:
+            h.write(cls.CHARGE_HARNESS)
+        with open(os.path.join(cls.tmp, "stubs.c"), "w", encoding="utf-8") as h:
+            h.write(E2E_STUBS)
+
+        exe = os.path.join(cls.tmp, "c")
+        result = subprocess.run(
+            [cc, "-O0", "-g", "-I", stub_dir, "-I", DAP_DIR, "-o", exe,
+             os.path.join(cls.tmp, "c.c"), os.path.join(cls.tmp, "stubs.c"),
+             _LED_C, _KEY_C, _PANEL_C],
+            capture_output=True, text=True)
+        if result.returncode != 0:
+            raise AssertionError("failed to build the charge harness:\n%s"
+                                 % result.stderr[-4000:])
+
+        run = subprocess.run([exe], capture_output=True, text=True)
+        if run.returncode != 0:
+            raise AssertionError("charge harness failed:\n%s" % run.stderr)
+
+        cls.seq = []
+        for line in run.stdout.splitlines():
+            parts = line.split()
+            if len(parts) == 2 and parts[0].startswith("charge_"):
+                cls.seq.append(int(parts[1]))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(getattr(cls, "tmp", ""), ignore_errors=True)
+
+    def ramp(self):
+        """The samples after the charge leaves the pattern's resting level."""
+        for index, value in enumerate(self.seq):
+            if value > 6:
+                return self.seq[index:]
+        return []
+
+    def test_the_ramp_actually_happens(self):
+        ramp = self.ramp()
+        self.assertGreater(len(ramp), 40,
+                           "the charge never started: only %d samples above the "
+                           "resting level" % len(ramp))
+        self.assertGreater(ramp[-1], 100,
+                           "the charge stopped at %d, far below the peak"
+                           % ramp[-1])
+
+    def test_drawn_level_rises_without_flat_stretches(self):
+        ramp = self.ramp()
+        self.assertGreater(len(ramp), 40, "no ramp to measure")
+
+        flats = sum(1 for a, b in zip(ramp, ramp[1:]) if a == b)
+        self.assertLess(flats, len(ramp) // 6,
+                        "the drawn level stood still for %d of %d samples: the "
+                        "charge is following the 20 ms target instead of its own "
+                        "frame clock" % (flats, len(ramp) - 1))
 
 
 class TremorArmReachableTest(unittest.TestCase):

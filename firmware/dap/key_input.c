@@ -155,6 +155,18 @@
 /* ---- state ---------------------------------------------------------------- */
 
 static uint8_t key_active;   /* debounced level: 1 = held down            */
+
+/* Latches for the vendor telemetry.
+ *
+ * Sampling a live pin from the host can only ever prove what the pin was doing
+ * during the sample, and the operator's finger and the host's read window are
+ * never reliably aligned -- three attempts in a row returned raw=0 and each one
+ * could equally mean "not pressed" or "pressed between samples". These latches
+ * make the question answerable after the fact: the firmware itself records that
+ * it saw the pin high, and counts the service passes that ran. */
+static uint8_t  key_raw_high_seen;   /* ever read 1 since boot / last clear */
+static uint8_t  key_raw_high_count;  /* saturating count of those reads     */
+static uint16_t key_service_calls;   /* saturating: proves the poller runs  */
 static uint8_t key_pressed;  /* rising edge, consumed by Key_Input_Pressed() */
 static uint8_t key_released; /* falling edge, consumed by Key_Input_Released() */
 static uint8_t key_count;    /* consecutive polls that disagree with active */
@@ -235,6 +247,9 @@ void Key_Input_Init(void)
     key_count = 0U;
     key_down_ms = 0U;
     key_hold_ms = 0U;
+    key_raw_high_seen = 0U;
+    key_raw_high_count = 0U;
+    key_service_calls = 0U;
     key_next_ms = LED_Animation_Millis();
 }
 
@@ -254,12 +269,29 @@ void Key_Input_Service(void)
     }
     key_next_ms = now + KEY_INPUT_SERVICE_PERIOD_MS;
 
+    if (key_service_calls < 0xFFFFU)
+    {
+        ++key_service_calls;
+    }
+
     /* Measured polarity: the button ties the net to 3.3 V, so a press reads 1.
      * Inverted here when the board is the other way round, so that the rest of
      * the file (and the whole API) only ever talks about presses, never volts. */
     raw = (GPIO_ReadInputDataBit(KEY_INPUT_GPIO, KEY_INPUT_PIN) != Bit_RESET)
               ? 1U
               : 0U;
+
+    /* Latched before the polarity flip, so the latch reports the pin, not the
+     * interpretation of it. */
+    if (raw != 0U)
+    {
+        key_raw_high_seen = 1U;
+        if (key_raw_high_count < 0xFFU)
+        {
+            ++key_raw_high_count;
+        }
+    }
+
 #if !KEY_INPUT_ACTIVE_HIGH
     raw ^= 1U;
 #endif
@@ -332,6 +364,34 @@ uint8_t Key_Input_Pressed(void)
 
     key_pressed = 0U;
     return pressed;
+}
+
+void Key_Input_DebugState(uint8_t *out6)
+{
+    uint8_t raw = (GPIO_ReadInputDataBit(KEY_INPUT_GPIO, KEY_INPUT_PIN) != Bit_RESET)
+                      ? 1U : 0U;
+    out6[0] = key_active;
+    out6[1] = raw;
+    out6[2] = (uint8_t)((key_hold_ms / KEY_INPUT_SERVICE_PERIOD_MS > 255U)
+                            ? 255U
+                            : (key_hold_ms / KEY_INPUT_SERVICE_PERIOD_MS));
+    out6[3] = key_count;
+    out6[4] = key_pressed;
+    out6[5] = key_released;
+}
+
+void Key_Input_DebugLatches(uint8_t *out4)
+{
+    out4[0] = key_raw_high_seen;
+    out4[1] = key_raw_high_count;
+    out4[2] = (uint8_t)(key_service_calls & 0xFFU);
+    out4[3] = (uint8_t)(key_service_calls >> 8);
+}
+
+void Key_Input_DebugClearLatches(void)
+{
+    key_raw_high_seen = 0U;
+    key_raw_high_count = 0U;
 }
 
 uint8_t Key_Input_Active(void)

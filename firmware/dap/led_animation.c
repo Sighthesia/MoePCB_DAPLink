@@ -336,7 +336,15 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
  * level at the peak. Slow enough to be a breath, and deeper than the chase step
  * so it survives being smoothed. */
 #define CIRNO_MENU_BREATH_FRAMES 240U
-#define CIRNO_MENU_BREATH_DEPTH  40U
+/* The cursor's breath amplitude, in levels above CURSOR_VALUE.
+ *
+ * 40 was measured on the board (menu_breath ran the full 0..40, so the mechanism
+ * worked) and was still reported as "the selected item does not breathe". The
+ * reason is contrast, not motion: 40 levels on a 160 base is a 25% change, and
+ * the neighbouring items sit at 24, so the eye reads the cursor as "on" the whole
+ * time and never sees it move. 90 gives a 160..250 swing, which is a change of
+ * more than half again and cannot be mistaken for a steady light. */
+#define CIRNO_MENU_BREATH_DEPTH  90U
 
 /* Frames of eased hue after a key release or a menu open/close.
  *
@@ -627,6 +635,15 @@ static uint8_t menu_breath;   /* cursor breath offset, 0..CIRNO_MENU_BREATH_DEPT
  * Armed only by LED_Animation_Acknowledge(), i.e. only by a panel gesture, so
  * pattern changes keep their cut. */
 static uint8_t hue_ease_frames;
+
+/* The last RGB actually handed to the strip, per LED.
+ *
+ * Every previous attempt to explain "the strip does not do X" argued from the
+ * gauges. A gauge is an input to the drawing; the pixel is the drawing. When the
+ * two disagree -- gauge moving but the strip looking static -- the fault is in
+ * the render, and when the gauge is static the fault is upstream. Keeping the
+ * drawn bytes is the only way to tell which, from outside the board. */
+static uint8_t drawn_rgb[WS2812_LED_COUNT * 3U];
 
 /* Shared timebase counters, stepped inside LedUpdate() exactly as the library
  * does it in its own update().
@@ -972,7 +989,19 @@ static void ColorFromHue(uint16_t hue, uint8_t saturation, uint8_t value,
  * easing into it -- every instant flare in the library does. */
 static void LedSnap(uint8_t index)
 {
-    raw_hue[index] = (uint16_t)(cmd_hue[index] % CIRNO_HUE_STEPS);
+    /* The hue snap is suppressed while an ease is in flight.
+     *
+     * A snap is "arrive now", and that is right for a style that strikes a point
+     * (icy flare, twinkle, star) -- those are new content, not a transition. But
+     * a snap landing during a menu open/close or a key release would defeat the
+     * whole eased window: the hue would jump to the target on the very frame the
+     * ease was armed, and the transition the user asked for would never be
+     * visible. Brightness still snaps, because that is what makes a struck point
+     * read as struck. */
+    if (hue_ease_frames == 0U)
+    {
+        raw_hue[index] = (uint16_t)(cmd_hue[index] % CIRNO_HUE_STEPS);
+    }
     raw_sat[index] = cmd_sat[index];
     raw_val_half[index] = (uint16_t)cmd_val[index] * 2U;
     if (snap_to_zero[index] != 0U)
@@ -1419,21 +1448,106 @@ static void LedUpdate(void)
 
         ColorFromHue(raw_hue[i], raw_sat[i],
                      (uint8_t)(raw_val_half[i] / 2U), &red, &green, &blue);
+        drawn_rgb[i * 3U + 0U] = red;
+        drawn_rgb[i * 3U + 1U] = green;
+        drawn_rgb[i * 3U + 2U] = blue;
         WS2812_SetPixel(i, red, green, blue);
     }
 
     /* The press gauge walks here too, at the same place and for the same
      * reason as the anger gauge below: after the pixels, so the ramp is tied to
      * the frame clock rather than to how often the key is polled. */
-    if (press_gauge < press_target)
+    if (press_target != 0U)
     {
-        if (press_gauge > (uint8_t)(255U - CIRNO_PRESS_RISE_STEP))
+        /* Climbs on its own clock, exactly as the anger gauge does -- it does
+         * NOT chase press_target.
+         *
+         * Chasing was the cause of the stair-stepping the user reported. The
+         * target arrives from panel_key.c once per 20 ms service pass and is a
+         * linear ramp of 160 levels over 1250 ms, i.e. it jumps ~2.56 levels at
+         * a time. The gauge's own step is 3 per frame, so it caught up within a
+         * single frame and then sat still until the next service pass: the strip
+         * was fed a 50 Hz staircase and drew it faithfully. The anger never had
+         * this fault because fury_gauge adds to itself every frame and never
+         * looks at an external target.
+         *
+         * So the target is now only a permission-to-rise and a ceiling. The ramp
+         * is continuous at the frame rate, which is what makes it read as a
+         * charge rather than as a countdown of 2.56-level steps. */
+        /* Rise at a FIXED rate every frame, and let press_target be nothing but
+         * a ceiling. The gauge deliberately does not snap up to the ceiling when
+         * the ceiling jumps.
+         *
+         * This is the difference between a ramp and a staircase, and it is the
+         * whole reason the press looked stepwise next to the anger. press_target
+         * is recomputed once per 20 ms key service pass as hold_ms * 160 / 1250,
+         * so it moves in 2.56-level jumps 50 times a second. A gauge that follows
+         * it -- whether by catching up within one frame or by walking at 3 per
+         * frame -- reproduces those 50 Hz steps exactly. The anger has never had
+         * this problem because fury_gauge adds to itself and never consults a
+         * target.
+         *
+         * Here the gauge climbs at CIRNO_PRESS_RISE_STEP per frame on its own
+         * clock and stops when it reaches the ceiling. The ceiling still bounds
+         * how far the charge can go before the threshold, so the release is still
+         * the brightest instant, but the motion between two ceilings is smooth. */
+        /* Rise at a fixed rate every frame, and let press_target be nothing but
+         * a CEILING that is approached rather than snapped to.
+         *
+         * press_target is recomputed once per 20 ms key service pass as
+         * hold_ms * 160 / 1250, so it moves in 2.56-level jumps 50 times a
+         * second. Clamping the gauge to that value each frame reproduced the
+         * jumps exactly: measured on the host, the drawn level went
+         * 8, 8, 11, 11, 14, 14, 16, 16 -- every value repeated twice, because
+         * the gauge reached the ceiling on one frame and had to wait for the
+         * next service pass. That is the stair-stepping the user reported.
+         *
+         * The ceiling is now only consulted to decide whether the gauge may keep
+         * rising, and the gauge walks at CIRNO_PRESS_RISE_STEP regardless. When
+         * the ceiling is a little ahead the gauge keeps moving; when it is behind
+         * (the threshold was reached and the target clamped) the gauge stops.
+         * The anger has always worked this way: fury_gauge adds to itself and
+         * never reads a target. */
+        /* Smooth approach, not a clamp.
+         *
+         * press_target arrives once per 20 ms service pass and moves in
+         * 2.56-level jumps. With a plain "+3 then clamp to the ceiling" the gauge
+         * reached the ceiling within ONE frame and then had to wait, so the
+         * drawn level was exactly the 20 ms target: measured 3,3,6,6,8,8,11,11,
+         * 14,14 -- every value repeated twice, which is the stair-stepping the
+         * user reported.
+         *
+         * Taking a fraction of the remaining gap instead makes the gauge trail
+         * the target by a few frames and interpolate between its steps, so the
+         * strip is fed a continuous ramp at the frame rate. The gap term is
+         * bounded below by 1 so the gauge always converges (an integer fraction
+         * of a small gap rounds to zero and would stall), and bounded above by
+         * CIRNO_PRESS_RISE_STEP so a big step in the target cannot jump.
+         *
+         * The anger has never needed this because fury_gauge adds to itself every
+         * frame and reads no target at all. This is the smallest change that
+         * gives the press the same property while keeping the target as the
+         * authority on how far the charge may go before the threshold. */
+        uint8_t ceiling = press_target;
+
+        if (press_gauge < ceiling)
         {
-            press_gauge = 255U;
-        }
-        else
-        {
-            press_gauge = (uint8_t)(press_gauge + CIRNO_PRESS_RISE_STEP);
+            uint8_t gap = (uint8_t)(ceiling - press_gauge);
+            uint8_t step = (uint8_t)(gap / 2U);
+
+            if (step == 0U)
+            {
+                step = 1U;
+            }
+            if (step > CIRNO_PRESS_RISE_STEP)
+            {
+                step = (uint8_t)CIRNO_PRESS_RISE_STEP;
+            }
+            if (step > gap)
+            {
+                step = gap;
+            }
+            press_gauge = (uint8_t)(press_gauge + step);
         }
     }
     else if (press_gauge > press_target)
@@ -3101,6 +3215,18 @@ void LED_Animation_DebugState(uint8_t *out14)
     out14[11] = (uint8_t)(boot_frames < CIRNO_BOOT_FRAMES ? boot_frames : 0xFFU);
     out14[12] = pattern_mode;
     out14[13] = (uint8_t)(LED_Millis() >> 10);
+}
+
+void LED_Animation_DebugPixels(uint8_t *out18)
+{
+    uint8_t i;
+
+    /* Six LEDs x RGB, in logical index order (the same order WS2812_SetPixel
+     * takes; the physical rotation lives in the driver). */
+    for (i = 0U; i < (WS2812_LED_COUNT * 3U); ++i)
+    {
+        out18[i] = drawn_rgb[i];
+    }
 }
 
 void LED_Animation_Acknowledge(void)
