@@ -691,6 +691,46 @@ class MenuTest(_Base):
         self.assertEqual(r["menu_cursor"], 1, r)
         self.assertEqual(r["last_action"], ACTION_MENU_MOVE, r)
 
+    def test_short_press_in_menu_does_not_flash_the_strip(self):
+        """A cursor move must not acknowledge at all -- not once, not twice.
+
+        The gesture's feedback is the cursor moving. It used to acknowledge on
+        release AND again when the double-press window expired and the move was
+        committed, so one short press produced two full-strip flashes and could
+        not be told apart from a toggle. Reported as "a short press inside the
+        menu makes every LED blink twice".
+
+        Counting acks rather than inspecting the code: the fault was two calls in
+        two different places, and either one alone looks reasonable.
+        """
+        hold = MENU_HOLD_MS + 100
+        open_only = self._run([hold])
+        with_tap = self._run([hold, 100])
+
+        self.assertEqual(with_tap["menu_cursor"], 1, with_tap)
+        # Relative, not absolute: opening the menu legitimately acknowledges
+        # twice (the tier crossing and the mode change), and pinning that number
+        # here would make this test fail for a reason that has nothing to do with
+        # cursor moves.
+        self.assertEqual(with_tap["acks"], open_only["acks"],
+                         "a cursor move must add no acknowledge: %d with the tap "
+                         "vs %d for opening alone"
+                         % (with_tap["acks"], open_only["acks"]))
+
+    def test_double_press_in_menu_still_acknowledges(self):
+        """A toggle must keep its confirmation.
+
+        Removing the acknowledge from cursor moves must not remove it from
+        toggles: a colour change alone is easy to miss, and that is the one
+        gesture where a flash is the only unambiguous signal.
+        """
+        hold = MENU_HOLD_MS + 100
+        r = self._run([hold, 100, 100])
+        # Open (1) + toggle (1).
+        self.assertGreaterEqual(r["acks"], 2,
+                                "the toggle must acknowledge (got %d acks)"
+                                % r["acks"])
+
     def test_cursor_wraps(self):
         """Four taps take the cursor 0 -> 1 -> 2 -> 3 -> 0 (four items)."""
         hold = MENU_HOLD_MS + 100

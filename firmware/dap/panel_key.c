@@ -460,7 +460,7 @@ static void CommitSinglePress(void)
     }
 
     PushMenuDisplay();
-    LED_Animation_Acknowledge();
+    /* The move is its own feedback; see the release handler. */
 }
 
 static void CommitDoublePress(void)
@@ -709,11 +709,21 @@ void Panel_Key_Service(void)
             last_action = PANEL_KEY_ACTION_MENU_MOVE;
             have_pending_short = 1U;
             last_short_ms = now;
-            /* A single press inside the menu gets its confirmation on release,
-             * like every other gesture. It used to arrive with the cursor move
-             * 600 ms later, which meant the strip stayed silent through the
-             * press and then flashed with no finger on the key. */
-            LED_Animation_Acknowledge();
+            /* No acknowledge for a cursor move -- neither here nor in
+             * CommitSinglePress().
+             *
+             * This gesture's feedback IS the cursor moving, and it used to get
+             * two full-strip flashes: one on release and another when the
+             * double-press window expired and the move was committed. On the
+             * bench that read as "a short press makes every LED blink twice",
+             * with no way to tell a move from a toggle.
+             *
+             * The original reasoning was that the strip stayed silent through
+             * the press and then flashed with no finger on the key. That is
+             * still true, but the answer is not a flash -- the cursor moving is
+             * the announcement, and it lands exactly when the press is resolved.
+             * A toggle keeps its acknowledge, because a colour change alone is
+             * easy to miss. */
         }
     }
 

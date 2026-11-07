@@ -330,10 +330,24 @@ void Key_Input_Service(void)
         key_active = 1U;
         key_pressed = 1U;
         key_down_ms = now;
-        /* key_hold_ms is deliberately left alone here: on the make edge it is
-         * a scratch cell nobody looks at (the release edge is what validates
-         * it), and zeroing it would only matter if some caller sampled it
-         * mid-press -- which is exactly when the running value is wanted. */
+        key_hold_ms = 0U;
+        /* Zeroed on the make edge, and that is a FIX, not tidiness.
+         *
+         * The cell holds the frozen duration of the PREVIOUS hold until the
+         * running value is refreshed, and the refresh only happens on a later
+         * service pass (the "still agreeing" branch). A caller that samples it
+         * on the very pass the make edge is accepted therefore reads the old
+         * gesture's duration. panel_key.c does exactly that: it calls
+         * AnnounceTier(0, Key_Input_HoldMillis()) on every pass while the key is
+         * down, so a tap following a long press was judged against the long
+         * press's 1600 ms, crossed the 1500 ms tier a second time and fired an
+         * extra acknowledge -- the "a short press inside the menu blinks every
+         * LED twice" report.
+         *
+         * The old comment argued the cell is scratch on this edge. It is not:
+         * it is read on this edge, before the refresh. Zeroing it makes the
+         * first pass of every press start from zero, which is what "the hold
+         * just began" means. */
     }
     else
     {
