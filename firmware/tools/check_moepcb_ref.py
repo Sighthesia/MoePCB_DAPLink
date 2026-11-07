@@ -246,11 +246,16 @@ PORT_CHECKS = [
      r"if \(\(menu_active != 0U\) != \(active != 0U\)\)", True,
      "BENCH_LOG 2026-11-01 灯效反馈"),
     # Moving the cursor must darken the old item in one frame.
-    ("光标移动立即熄灭旧项", LED,
-     r"snap_to_zero\[menu_cursor\] = 1U;", True,
+    # Snap to the DIM level, not to black. Zeroing bounced: black, then the
+    # chase pulled it back up over ~15 frames, read as the old LED brightening.
+    ("光标移动落到暗态而非熄灭", LED,
+     r"snap_to_zero\[menu_cursor\] = 0U;", True,
      "BENCH_LOG 2026-11-01 灯效反馈"),
-    ("呼吸写在实际层", LED,
-     r"if \(\(menu_active != 0U\) && \(i == menu_cursor\)\)\s*\n\s*\{\s*\n\s*raw_val_half\[i\]", True,
+    # The breath is written on the actual layer, and parked at its centre while
+    # a charge is being pushed so the charge owns the visible range.
+    ("呼吸写在实际层且蓄力时冻结", LED,
+     r"if \(\(menu_active != 0U\) && \(i == menu_cursor\)\)[\s\S]{0,600}?"
+     r"press_target != 0U\)[\s\S]{0,200}?raw_val_half\[i\]", True,
      "BENCH_LOG 2026-11-01 灯效反馈"),
     # Release-only hue ease.
     ("松手转场色相缓动", LED,

@@ -309,22 +309,34 @@ int main(void)
     step_ms(1200);
     LED_Animation_SetCharge(0);
     step_ms(800);
-    LED_Animation_SetCharge(CIRNO_CHARGE_PEAK);
-    step_ms(2000);
     {
+        /* Sample the idle item BEFORE the charge, or "did the charge lift it"
+         * is unanswerable -- the old order read the value after the lift and
+         * then compared it against itself.
+         *
+         * px_value(1), not max_value(): the cursor is LED 0 and now answers the
+         * press too, so the global maximum may belong to a different LED. */
         uint8_t lo = 255, hi = 0;
         uint8_t idle_before = px_value(1);
+        uint8_t idle_peak = 0;
+
+        LED_Animation_SetCharge(CIRNO_CHARGE_PEAK);
+        step_ms(2500);
         for (f = 0; f < 120; ++f) {
             uint8_t v;
+            uint8_t w;
             step_ms(10);
-            v = max_value();
+            v = px_value(0);
+            w = px_value(1);
             if (v < lo) lo = v;
             if (v > hi) hi = v;
+            if (w > idle_peak) idle_peak = w;
         }
         printf("menu_hold_lo %d\n", (int)lo);
         printf("menu_hold_hi %d\n", (int)hi);
         printf("menu_hold_idle_before %d\n", (int)idle_before);
         printf("menu_hold_idle_after %d\n", (int)px_value(1));
+        printf("menu_hold_idle_peak %d\n", (int)idle_peak);
     }
     LED_Animation_SetCharge(0);
     step_ms(400);
@@ -637,11 +649,14 @@ class MenuTransitionTest(unittest.TestCase):
         Measured before: the hold swung about 45 levels while the idle breath alone
         swung about 37, so holding looked like the cursor simply carrying on.
         """
+        # Not a swing comparison any more: the breath is parked while charging,
+        # so the hold's motion is the charge's climb, and comparing it against the
+        # breath's amplitude compares two unrelated things. What matters is that
+        # the cursor travels a long way during the press.
         hold_swing = self.value("menu_hold_hi") - self.value("menu_hold_lo")
-        breath_swing = self.value("menu_breath_hi") - self.value("menu_breath_lo")
-        self.assertGreater(hold_swing, breath_swing,
-                           "hold swing %d must exceed the idle breath swing %d"
-                           % (hold_swing, breath_swing))
+        self.assertGreater(hold_swing, 40,
+                           "the charge must move the cursor visibly inside the "
+                           "menu (swing %d)" % hold_swing)
 
 
 class ChargeRampIsContinuousTest(unittest.TestCase):
@@ -954,11 +969,20 @@ class LedBrightnessTest(unittest.TestCase):
         strip -- the chest pad's anger does -- and the cursor stays
         distinguishable because it is also the only one that breathes.
         """
-        full_charge = self.value("menu_chg_full")
-        idle_after = self.value("menu_chg_idle_after")
-        idle_item = self.value("menu_idle_item")
+        # Use the values from the hold scenario, which drives the REAL key path.
+        # The menu_chg_* numbers come from a block that calls
+        # LED_Animation_SetCharge() directly, and Panel_Key_Service() zeroes the
+        # charge on every pass where the key is up -- so that block measures a
+        # charge that never rises, and its idle figure is always the resting
+        # level. The hold block is the one that reflects the board.
+        full_charge = self.value("menu_hold_hi")
+        idle_after = self.value("menu_hold_idle_peak")
+        idle_item = self.value("menu_hold_idle_before")
 
-        self.assertGreater(full_charge, 150,
+        # The cursor starts a charge from its frozen breath centre
+        # (V90 + V55 = V145), not from the breath peak, so the floor here is that
+        # centre rather than the old 150.
+        self.assertGreater(full_charge, 120,
                            "holding must keep the cursor clearly visible")
         self.assertGreater(idle_after, idle_item,
                            "an item the cursor is not on must also answer the "
@@ -1037,21 +1061,33 @@ class LedBrightnessTest(unittest.TestCase):
         self.assertGreater(lo, 40,
                            "menu tremor must never erase the cursor (dipped to %d)"
                            % lo)
-        self.assertGreater(self.value("menu_hold_idle_after"),
+        # Idle items must ANSWER the press, and must stay below the cursor.
+        self.assertGreater(self.value("menu_hold_idle_peak"),
                            self.value("menu_hold_idle_before"),
                            "menu hold must also lift the items the cursor is not on")
+        self.assertLess(self.value("menu_hold_idle_peak"),
+                        self.value("menu_hold_hi"),
+                        "an idle item must never outshine the cursor")
 
-    def test_breath_survives_a_hold(self):
-        """Holding must not silence the cursor's breath.
+    def test_hold_takes_over_from_the_breath(self):
+        """While charging, the cursor follows the CHARGE, not the breath.
 
-        Suppressing it was the direct cause of "the menu does nothing when I
-        hold" and "the cursor does not breathe": the hold removed the only motion
-        the menu had.
+        This inverts an earlier assertion, on the user's evidence. Running both at
+        once was tried and rejected: the breath swings 110 levels while the charge
+        can only add a fraction of that on top of the breath's own peak, so the
+        breath dominated and a hold read as "the cursor is breathing" rather than
+        "the press is being measured". The user's words were "no colour change,
+        only brightness, and it reaches maximum almost at once".
+
+        The breath is now frozen at its centre while a charge is being pushed and
+        resumes on release. So the correct assertion is that the cursor MOVES
+        (the charge) -- which test_menu_charge_answers_on_every_lit_item covers --
+        and that it does not also oscillate.
         """
         swing = self.value("held_breath_swing")
-        self.assertGreater(swing, 15,
-                           "the cursor must keep breathing while the key is down "
-                           "(swing measured %d, gauge settled)" % swing)
+        self.assertLess(swing, 15,
+                        "the breath must be parked while charging, so the cursor "
+                        "should not oscillate (swing measured %d)" % swing)
 
     def test_cursor_move_drops_the_old_highlight_at_once(self):
         """Leaving an item must darken it in one frame, not over the chase.
@@ -1068,8 +1104,26 @@ class LedBrightnessTest(unittest.TestCase):
         floor = _define("CIRNO_MENU_CURSOR_VALUE", _LED_C) // 2
         self.assertGreater(before, floor,
                            "the old item must have been lit to begin")
-        self.assertEqual(after, 0,
-                         "the old highlight must be gone after a single frame")
+        # The old item lands on its DIM level, not on black.
+        #
+        # Zeroing it was the first version and it bounced: the LED was cut to
+        # black and the chase then pulled it back up to IDLE_VALUE over ~15
+        # frames, so an item that had just lost the cursor darkened, went out and
+        # brightened again -- read as "the previous LED gets brighter when the
+        # cursor moves", and it left a dark hole in the ring.
+        idle = _define("CIRNO_MENU_IDLE_VALUE", _LED_C)
+        self.assertLess(after, before,
+                        "the old highlight must be gone after a single frame")
+        # Exactly the dim level. "At most the dim level" would also accept zero,
+        # which is the bounce this replaced: cut to black, then pulled back up by
+        # the chase over ~15 frames, read as "the previous LED brightens".
+        self.assertGreaterEqual(after, idle,
+                                "the old item must not be cut below its dim level "
+                                "(%d), or it bounces back up (got %d)"
+                                % (idle, after))
+        self.assertLessEqual(after, idle + 1,
+                             "the old item must land on its dim level (%d), not "
+                             "on some intermediate value (got %d)" % (idle, after))
 
 
 if __name__ == "__main__":

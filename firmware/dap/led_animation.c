@@ -319,6 +319,13 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
  * before any of it survives. */
 #define CIRNO_PRESS_PULSATION_DEPTH_MENU 150U
 
+/* How far the press slides the menu's hue, in hue steps (0..CIRNO_HUE_STEPS).
+ *
+ * Small on purpose. The menu's colour IS the on/off indication, so a hold that
+ * travelled far would be read as the item toggling. This is enough to be seen as
+ * "it moved" next to the brightness climb, and it returns to zero with the lift. */
+#define CIRNO_PRESS_HUE_SHIFT 90U
+
 /* ---- acknowledge() ---------------------------------------------------------- */
 
 /* MoePCB::acknowledge() is a blocking call: backlight on, strip cleared, spin
@@ -1270,10 +1277,28 @@ static void LedUpdate(void)
          * chase had left there. The swing then measured 0 in the held case, which
          * is why "the cursor does not breathe" survived a fix that looked
          * correct. */
+        /* The breath is frozen while the key is charging.
+         *
+         * Running both at once made the charge unreadable: the breath swings 110
+         * levels, the charge can only add about 34 inside the menu (the breath's
+         * peak already sits near the ceiling), so the breath dominated and a hold
+         * looked like "the cursor is breathing" rather than "the press is being
+         * measured". The user described the result as "no colour change, only
+         * brightness, and it reaches maximum almost at once".
+         *
+         * Freezing the breath at its centre while press_target is non-zero gives
+         * the charge the whole visible range to move in, and the breath resumes
+         * the moment the finger comes up -- which is also when the release pulse
+         * takes over. Nothing is lost: the breath is a property of "selected at
+         * rest", and a press is not rest. */
         if ((menu_active != 0U) && (i == menu_cursor))
         {
+            uint8_t breath_now = (press_target != 0U)
+                                     ? (uint8_t)(CIRNO_MENU_BREATH_DEPTH / 2U)
+                                     : menu_breath;
+
             raw_val_half[i] = (uint16_t)((uint16_t)(CIRNO_MENU_CURSOR_VALUE +
-                                                    menu_breath) * 2U);
+                                                    breath_now) * 2U);
         }
 
         /* The press lift, on the ACTUAL layer and after the chase -- the same
@@ -1386,36 +1411,60 @@ static void LedUpdate(void)
 
                     if (i == menu_cursor)
                     {
-                        /* The cursor is lifted to its breath PEAK and no further.
+                        /* The cursor's answer to a hold, in one rule.
                          *
-                         * It has to be a floor (the press must be felt) but it
-                         * must not go above the breath's own peak, or the breath
-                         * is drawn under a constant ceiling and the cursor stops
-                         * moving: measured, the swing was 0 while held. The
-                         * cursor therefore rises to its peak and then keeps
-                         * breathing across the full amplitude, which is what
-                         * "selected and answered" is supposed to look like. */
-                        uint16_t peak =
-                            (uint16_t)(CIRNO_MENU_CURSOR_VALUE +
-                                       CIRNO_MENU_BREATH_DEPTH) * 2U;
+                         * The cursor is the only item whose level the breath
+                         * writes, so a lift has to be expressed as a level rather
+                         * than as an increment -- anything else and the breath
+                         * layer overwrites it on the next frame.
+                         *
+                         * While charging, the breath is frozen at its centre (see
+                         * the breath layer), so the cursor has one number to
+                         * travel: from the frozen centre to the strip ceiling.
+                         * That is the full charge range and it is what makes the
+                         * press legible. The breath resumes on release, when the
+                         * release pulse takes over anyway.
+                         *
+                         * Earlier versions capped this at the breath's PEAK
+                         * (V250), which left V5 of headroom and made a menu hold
+                         * look like it arrived instantly -- the user reported
+                         * exactly that, plus "the hold pulse does not include the
+                         * cursor". */
+                        uint16_t centre = (uint16_t)(CIRNO_MENU_CURSOR_VALUE +
+                                                     (CIRNO_MENU_BREATH_DEPTH / 2U)) * 2U;
+                        uint16_t top = (uint16_t)((uint16_t)CIRNO_PULSE_CEILING * 2U);
 
-                        lift_half = (uint16_t)(raw_val_half[i] +
-                                               ((uint32_t)(peak -
-                                                raw_val_half[i]) *
+                        lift_half = (uint16_t)(centre +
+                                               ((uint32_t)(top - centre) *
                                                 (uint32_t)press_lift) / 255U);
+                        (void)room;
                     }
                     else
                     {
-                        room = (uint16_t)(CIRNO_PULSE_CEILING * 2U) -
-                               raw_val_half[i];
-                        if (room > 0x7FFFU)
-                        {
-                            room = 0U;
-                        }
+                        /* A non-cursor item rises toward, but never past, the
+                         * cursor's DIM level.
+                         *
+                         * Scaling by full headroom sent an idle item from V24 to
+                         * V243 while the cursor was breathing down to V138 -- the
+                         * menu inverted exactly when the user was reading it, and
+                         * which item was selected became unanswerable. The
+                         * selection has to stay the brightest LED at every point
+                         * in the charge, so everything else has a ceiling the
+                         * cursor's floor (V90) cannot cross. */
+                        uint16_t cap = (uint16_t)CIRNO_MENU_CURSOR_VALUE * 2U;
 
-                        lift_half = (uint16_t)(raw_val_half[i] +
-                                               ((uint32_t)room *
-                                                (uint32_t)press_lift) / 255U);
+                        if (raw_val_half[i] >= cap)
+                        {
+                            lift_half = raw_val_half[i];
+                        }
+                        else
+                        {
+                            lift_half = (uint16_t)(raw_val_half[i] +
+                                                   ((uint32_t)(cap -
+                                                    raw_val_half[i]) *
+                                                    (uint32_t)press_lift) / 255U);
+                        }
+                        (void)room;
                     }
                 }
                 else
@@ -1434,7 +1483,39 @@ static void LedUpdate(void)
                  * full saturation it reads as the hue becoming vivid. Without it
                  * the strip only ever got lighter and the release had nothing to
                  * transition back from. */
-                if (raw_sat[i] < press_lift)
+                /* Saturation cannot answer the press inside the menu: the items
+                 * are drawn at CIRNO_MENU_SAT (255) already, so the "raise
+                 * saturation" step is a no-op there and the hold produced no
+                 * colour change at all -- the user's "menu hold has no colour
+                 * change, only brightness" is exactly this.
+                 *
+                 * Outside the menu the raise is what makes a press go from
+                 * "the same hue, brighter" to "vivid", so it is kept.
+                 *
+                 * Inside the menu the press instead slides the hue toward the
+                 * item's own colour family: the colour is what the menu is using
+                 * to say on/off, so the press must not move it far enough to be
+                 * confused for a state change -- it shifts and comes back. */
+                if (menu_active != 0U)
+                {
+                    /* Applied to raw_hue as an OFFSET FROM the hue the menu drew
+                     * this frame, never accumulated onto it: RenderMenu() rewrites
+                     * cmd_hue every frame, so adding to cmd_hue here would drift
+                     * without bound and the item would slowly cycle through the
+                     * whole wheel while the finger was still.
+                     *
+                     * raw_hue is the layer nothing else rewrites during a menu,
+                     * so writing it directly is both stable and immediately
+                     * visible. It is recomputed from the menu's hue every frame,
+                     * so releasing restores the item's own colour on the next
+                     * frame with no state to unwind. */
+                    uint16_t shift = (uint16_t)(((uint32_t)press_lift *
+                                                 CIRNO_PRESS_HUE_SHIFT) / 255U);
+
+                    raw_hue[i] = (uint16_t)((cmd_hue[i] + shift) %
+                                            CIRNO_HUE_STEPS);
+                }
+                else if (raw_sat[i] < press_lift)
                 {
                     raw_sat[i] = press_lift;
                 }
@@ -1478,8 +1559,18 @@ static void LedUpdate(void)
                  * change set out to avoid. */
                 if ((menu_active != 0U) && (i == menu_cursor))
                 {
+                    /* The floor is the cursor's FROZEN breath centre, matching
+                     * what the breath layer itself writes while charging. Using
+                     * the live menu_breath here pulled the cursor back down to a
+                     * level the breath layer was no longer drawing, so the
+                     * tremor's floor and the lift's target disagreed and the lift
+                     * was largely cancelled -- the charge measured
+                     * V145 -> V158 across a full press. */
+                    uint8_t floor_breath = (press_target != 0U)
+                                               ? (uint8_t)(CIRNO_MENU_BREATH_DEPTH / 2U)
+                                               : menu_breath;
                     uint16_t floor_half =
-                        (uint16_t)(CIRNO_MENU_CURSOR_VALUE + menu_breath) * 2U;
+                        (uint16_t)(CIRNO_MENU_CURSOR_VALUE + floor_breath) * 2U;
                     if (raw_val_half[i] < floor_half)
                     {
                         raw_val_half[i] = floor_half;
@@ -3240,8 +3331,21 @@ void LED_Animation_SetMenu(uint8_t active, uint8_t cursor, uint8_t enabled_mask)
     if ((menu_active != 0U) && (active != 0U) && (cursor != menu_cursor) &&
         (menu_cursor < CIRNO_MENU_ITEMS) && (menu_cursor < WS2812_LED_COUNT))
     {
+        /* Snap to the item's DIM level, not to zero.
+         *
+         * Zero was the first attempt and it produced a visible bounce: the LED
+         * was cut to black, then the chase pulled it back up to IDLE_VALUE over
+         * about fifteen frames, so the item that had just lost the cursor
+         * darkened, went out and then brightened again -- the user read that as
+         * "the previous LED gets brighter when the cursor moves". It also left a
+         * dark hole in the ring for a moment, which makes the menu look like it
+         * lost an item.
+         *
+         * Snapping straight to the level the item is supposed to hold means the
+         * departure is one instant, with nothing to bounce back from. The
+         * ARRIVAL still eases: that is the half of the move that should be seen. */
         snap_pending[menu_cursor] = 1U;
-        snap_to_zero[menu_cursor] = 1U;
+        snap_to_zero[menu_cursor] = 0U;
     }
 
     /* Opening and closing both change what colour the strip is showing --
