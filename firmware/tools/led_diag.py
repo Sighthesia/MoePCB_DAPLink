@@ -45,19 +45,17 @@ def sample(path):
     if reply is None:
         sys.exit("没有应答：设备在忙，或还有别的 hidraw 客户端占着")
 
-    # [0x80, 子命令回显, ...负载...]
-    if len(reply) < 2:
-        sys.exit("应答只有 %d 字节，解释成 ID_DAP_Invalid：板上这份固件没有 0x1B。"
-                 "\n重新烧录 firmware/build/cirno_usb_dap_native_runtime_vcp.bin 再试。"
-                 % len(reply))
-    if reply[0] != 0x80 or reply[1] != CMD_LED_DIAG:
-        sys.exit("应答头是 %02X %02X，不是 80 %02X——协议不匹配"
-                 % (reply[0], reply[1], CMD_LED_DIAG))
-    reply = reply[1:]  # drop the 0x80 prefix; reply[0] is now the echo
+    # 应答是 [0x80, <14 字节负载>] —— 只有命令 ID 回显，没有子命令回显。
+    # 这一点与直觉相反，实测确认：0x17 回 [0x80, 'EOMC'...]，负载从字节 1 开始。
+    if len(reply) < 1 + len(FIELDS):
+        sys.exit("应答只有 %d 字节（需要 %d）：要么板上这份固件没有 0x1B，"
+                 "要么命令还没被服务。重新烧录后再试。"
+                 % (len(reply), 1 + len(FIELDS)))
+    if reply[0] != 0x80:
+        sys.exit("应答首字节是 %02X，不是 80——协议不匹配" % reply[0])
+    reply = reply[1:]  # drop the 0x80 echo; reply[0] is now the first field
 
-    payload = reply[1:1 + len(FIELDS)]
-    if len(payload) < len(FIELDS):
-        sys.exit("应答太短：%d 字节" % len(reply))
+    payload = reply[0:len(FIELDS)]
 
     return dict(zip(FIELDS, payload))
 
