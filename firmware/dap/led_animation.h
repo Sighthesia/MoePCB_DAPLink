@@ -157,6 +157,19 @@ uint8_t LED_Animation_Quiet(void);
 void LED_Animation_SetMenu(uint8_t active, uint8_t cursor, uint8_t enabled_mask);
 uint8_t LED_Animation_MenuActive(void);
 
+/* Live render telemetry, for the vendor command 0x1B.
+ *
+ * These are the values LedUpdate() actually draws from, not a reconstruction.
+ * Every round of "the breath does not run / the hold does nothing" so far had to
+ * be argued from a host harness that reproduces the render path, because there
+ * was no way to ask the board what its own gauges were doing. A host harness can
+ * only ever prove the code is correct; it cannot show that the board is running
+ * that code, and the two failures look identical from the outside.
+ *
+ * All of these are read-only observations. */
+void LED_Animation_DebugState(uint8_t *out14);
+
+
 /* acknowledge(), the confirmation flash: backlight on and the strip blanked
  * for 60 ms, then the strip returns at full strength. This is the skirt
  * touch's other half, ahead of the pattern change.

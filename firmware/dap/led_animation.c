@@ -3083,6 +3083,26 @@ void LED_Animation_SetCharge(uint8_t progress)
     press_target = progress;
 }
 
+void LED_Animation_DebugState(uint8_t *out14)
+{
+    /* Order matters here -- the host tool decodes by offset. Anything that
+     * changes it must change firmware/tools/led_diag.py in the same commit. */
+    out14[0]  = menu_active;
+    out14[1]  = menu_cursor;
+    out14[2]  = menu_breath;
+    out14[3]  = press_target;
+    out14[4]  = press_gauge;
+    out14[5]  = press_pulsation;
+    out14[6]  = press_lift;
+    out14[7]  = pulse_level;
+    out14[8]  = fury_gauge;
+    out14[9]  = activity_gauge;
+    out14[10] = (uint8_t)(hue_ease_frames);
+    out14[11] = (uint8_t)(boot_frames < CIRNO_BOOT_FRAMES ? boot_frames : 0xFFU);
+    out14[12] = pattern_mode;
+    out14[13] = (uint8_t)(LED_Millis() >> 10);
+}
+
 void LED_Animation_Acknowledge(void)
 {
     /* Non-blocking stand-in for MoePCB::acknowledge().

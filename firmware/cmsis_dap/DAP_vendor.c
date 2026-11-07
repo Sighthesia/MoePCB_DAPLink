@@ -29,6 +29,7 @@
 #include "DAP.h"
 #include "moepcb_fault_report.h"
 #include "config_store.h"
+#include "led_animation.h"
 #include "panel_key.h"
 #include "touch_input.h"
 #include "key_input.h"
@@ -188,6 +189,7 @@ file to the MDK-ARM project under the file group Configuration.
 #define CONFIG_DIAG_WRITE            0x18U   /* 强制写一次并回报两个 flash 状态码 */
 #define CONFIG_DIAG_REGS             0x19U   /* 读 FLASH->STATR/CTLR（等待前/后） */
 #define CONFIG_DIAG_STATE            0x1AU   /* 保存计数器 + 内存中的实时设置 */
+#define LED_DIAG_STATE               0x1BU   /* 灯效渲染实时值（见 led_animation.h） */
 
 static uint8_t touch_diag_available(void)
 {
@@ -757,6 +759,15 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
             response += 5U;
             num += 5U;
           }
+          break;
+
+        case LED_DIAG_STATE:
+          /* 「灯效不动」已经排查了五轮，每一轮都是靠宿主仿真论证代码正确，
+           * 而宿主仿真只能证明代码对，证明不了板子在跑这份代码——两者的现象
+           * 完全一样。这条命令直接把 LedUpdate() 真正读的那批变量取出来。
+           * 负载 14 字节，偏移见 led_animation.h 的 LED_Animation_DebugState。 */
+          num += 1U << 16;
+          LED_Animation_DebugState(response);
           break;
 
         case CONFIG_DIAG_STATE:
