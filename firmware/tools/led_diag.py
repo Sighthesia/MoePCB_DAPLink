@@ -23,8 +23,11 @@ import os
 import sys
 import time
 
-VID = 0x1A86
-PID = 0x8019
+# The vendor commands are sub-commands of ID_DAP_Vendor0 (0x80): the packet is
+# [0x80, <sub>], NOT [<sub>]. Sending the sub-command alone gets it interpreted
+# as a standard CMSIS-DAP command -- 0x1B is ID_DAP_SWO_Status, which is why the
+# first version of this tool was answered with 0xFF (ID_DAP_Invalid).
+from ble_diag_read import find_hidraw, read_report  # noqa: E402
 
 CMD_LED_DIAG = 0x1B
 
@@ -37,40 +40,20 @@ FIELDS = [
 ]
 
 
-def _open_device():
-    try:
-        import hid
-    except ImportError:
-        sys.exit("需要 hidapi：pip install hidapi")
-
-    matches = []
-    for info in hid.enumerate(VID, PID):
-        usage_page = info.get("usage_page", 0)
-        usage = info.get("usage", 0)
-        if (usage_page, usage) == (0, 0):
-            matches.append(info)
-
-    if not matches:
-        sys.exit("没找到 %04x:%04x，先确认探针已枚举（lsusb）" % (VID, PID))
-
-    device = hid.device()
-    device.open_path(matches[0]["path"])
-    device.set_nonblocking(0)
-    return device
-
-
-def sample(device):
-    # 65 bytes: report id 0 + a 64-byte CMSIS-DAP packet. The v1 transport is a
-    # bare command with no 4-byte header; adding one makes pyocd and this tool
-    # disagree.
-    device.write([0x00, CMD_LED_DIAG] + [0x00] * 63)
-    reply = device.read(65, 2000)
-    if not reply:
+def sample(path):
+    reply = read_report(path, 1.0, CMD_LED_DIAG)
+    if reply is None:
         sys.exit("没有应答：设备在忙，或还有别的 hidraw 客户端占着")
 
-    if reply[0] != CMD_LED_DIAG:
-        sys.exit("应答命令字节是 0x%02X，不是 0x%02X——协议不匹配"
-                 % (reply[0], CMD_LED_DIAG))
+    # [0x80, 子命令回显, ...负载...]
+    if len(reply) < 2:
+        sys.exit("应答只有 %d 字节，解释成 ID_DAP_Invalid：板上这份固件没有 0x1B。"
+                 "\n重新烧录 firmware/build/cirno_usb_dap_native_runtime_vcp.bin 再试。"
+                 % len(reply))
+    if reply[0] != 0x80 or reply[1] != CMD_LED_DIAG:
+        sys.exit("应答头是 %02X %02X，不是 80 %02X——协议不匹配"
+                 % (reply[0], reply[1], CMD_LED_DIAG))
+    reply = reply[1:]  # drop the 0x80 prefix; reply[0] is now the echo
 
     payload = reply[1:1 + len(FIELDS)]
     if len(payload) < len(FIELDS):
@@ -95,10 +78,13 @@ def main():
                         help="采样间隔秒（默认 0.1）")
     args = parser.parse_args()
 
-    device = _open_device()
-    try:
+    path = find_hidraw()
+    if path is None:
+        sys.exit("没找到探针：没有 1a86:8019 的 hidraw 节点。板子插好了吗？")
+
+    if True:
         if args.watch <= 0.0:
-            state = sample(device)
+            state = sample(path)
             width = max(len(k) for k in FIELDS)
             for key in FIELDS:
                 print("%-*s %3d  0x%02X" % (width, key, state[key], state[key]))
@@ -107,7 +93,7 @@ def main():
         deadline = time.time() + args.watch
         t0 = None
         while time.time() < deadline:
-            state = sample(device)
+            state = sample(path)
             if t0 is None:
                 t0 = state["uptime_x1024ms"]
             elapsed = ((state["uptime_x1024ms"] - t0) & 0xFF) * 1.024
@@ -122,8 +108,6 @@ def main():
                      state["hue_ease_frames"], state["pattern_mode"]))
             sys.stdout.flush()
             time.sleep(args.interval)
-    finally:
-        device.close()
 
 
 if __name__ == "__main__":

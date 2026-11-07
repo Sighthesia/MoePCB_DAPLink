@@ -767,7 +767,12 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
            * 完全一样。这条命令直接把 LedUpdate() 真正读的那批变量取出来。
            * 负载 14 字节，偏移见 led_animation.h 的 LED_Animation_DebugState。 */
           num += 1U << 16;
+          /* 低 16 位是应答长度，初值只有 1（echo 字节）。不在这里加上负载长度，
+           * 传输层就只发回 1 字节，主机看到的是「echo 之后什么都没有」，和
+           * 「命令不认识」一模一样 —— 正是这个漏加让 0x1B 看起来没实现。 */
           LED_Animation_DebugState(response);
+          response += 14U;
+          num += 14U;
           break;
 
         case CONFIG_DIAG_STATE:
