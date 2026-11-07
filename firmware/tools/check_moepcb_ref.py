@@ -247,9 +247,6 @@ PORT_CHECKS = [
     # shapes here -- max() also works when the breath peak exceeds cmd_val, but it
     # silently stops breathing if either number moves, whereas assigning cannot.
     # Asserted as a behaviour in test_led_brightness.py; this is only a marker.
-    ("呼吸写实际层", LED,
-     r"(raw_val_half\[i\] =|bh) \(uint16_t\)\(\s*$|CIRNO_MENU_CURSOR_VALUE \+",
-     True, "BENCH_LOG 2026-11-01 灯效反馈"),
     # Opening and closing the menu must ease hue, or the strip looks replaced.
     ("菜单开关过渡色相", LED,
      r"if \(\(menu_active != 0U\) != \(active != 0U\)\)", True,
@@ -260,11 +257,11 @@ PORT_CHECKS = [
     ("光标移动落到暗态而非熄灭", LED,
      r"snap_to_zero\[menu_cursor\] = 0U;", True,
      "BENCH_LOG 2026-11-01 灯效反馈"),
-    # The breath is written on the actual layer, and parked at its centre while
-    # a charge is being pushed so the charge owns the visible range.
+    # ...and parked at its centre while a charge is being pushed, so the charge
+    # owns the visible range.
     ("呼吸写在实际层且蓄力时冻结", LED,
-     r"if \(\(menu_active != 0U\) && \(i == menu_cursor\)\)[\s\S]{0,600}?"
-     r"press_target != 0U\)[\s\S]{0,200}?raw_val_half\[i\]", True,
+     r"if \(\(menu_active != 0U\) && \(i == menu_cursor\)\)[\s\S]{0,700}?"
+     r"press_target != 0U\)", True,
      "BENCH_LOG 2026-11-01 灯效反馈"),
     # Release-only hue ease.
     ("松手转场色相缓动", LED,

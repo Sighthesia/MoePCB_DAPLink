@@ -357,6 +357,17 @@ int main(void)
     LED_Animation_SetCharge(0);
     step_ms(400);
 
+    /* --- entering the menu must ease the cursor in --- */
+    LED_Animation_SetMenu(0, 0, 0x7);
+    step_ms(1500);
+    LED_Animation_SetMenu(1, 0, 0x7);
+    step_ms(60);
+    printf("enter_first %d\n", (int)px_value(0));
+    step_ms(240);
+    printf("enter_quarter %d\n", (int)px_value(0));
+    step_ms(900);
+    printf("enter_settled %d\n", (int)px_value(0));
+
     /* --- closing the menu must not brighten the strip --- */
     LED_Animation_SetMenu(1, 0, 0x7);
     step_ms(1500);
@@ -1137,6 +1148,33 @@ class LedBrightnessTest(unittest.TestCase):
         self.assertLessEqual(per_frame, 2.0,
                              "the tremor moves %.1f levels per frame, which reads "
                              "as steps rather than as motion" % per_frame)
+
+    def test_entering_the_menu_eases_the_cursor_in(self):
+        """The cursor must CLIMB into the menu, not appear at its level.
+
+        The breath layer used to assign raw_val_half outright, overriding the
+        chase: the cursor went from the pattern's resting V3 to V145 within one
+        frame (measured, 148 sixty milliseconds after the release). The whole
+        reason the menu does not snap is that the strip should show "something
+        changed" before it shows what -- and that assignment silently defeated it.
+        """
+        first = self.value("enter_first")
+        quarter = self.value("enter_quarter")
+        settled = self.value("enter_settled")
+
+        # The settled sample lands somewhere in the breath, which sweeps
+        # V90..V200, so the floor is the breath's own minimum rather than its peak.
+        self.assertGreater(settled, 80,
+                           "the cursor must reach its menu level (%d)" % settled)
+        # Half, not a third: the chase moves 8 half-levels per frame, so after
+        # 60 ms (six frames) the cursor is a little over half way in. What must
+        # not happen is arriving in ONE frame, which is what the assignment did.
+        self.assertLess(first, (settled * 3) // 4,
+                        "60 ms into the menu the cursor must still be well below "
+                        "its level (%d of %d)" % (first, settled))
+        self.assertLess(quarter, settled,
+                         "300 ms into the menu the cursor must still be arriving "
+                         "(%d of %d)" % (quarter, settled))
 
     def test_leaving_the_menu_does_not_flash(self):
         """The frame after a menu close must not be brighter than the menu.

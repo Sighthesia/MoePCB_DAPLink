@@ -1368,22 +1368,78 @@ static void LedUpdate(void)
          * the moment the finger comes up -- which is also when the release pulse
          * takes over. Nothing is lost: the breath is a property of "selected at
          * rest", and a press is not rest. */
-        if ((menu_active != 0U) && (i == menu_cursor))
-        {
-            uint8_t breath_now = (press_target != 0U)
-                                     ? (uint8_t)(CIRNO_MENU_BREATH_DEPTH / 2U)
-                                     : menu_breath;
-
-            raw_val_half[i] = (uint16_t)((uint16_t)(CIRNO_MENU_CURSOR_VALUE +
-                                                    breath_now) * 2U);
-        }
-
         /* What the background wanted for this LED, before any overlay. Taken
          * here so the press lift can ask "was this lit on its own merits" rather
          * than "is it lit now", which after one frame of lifting is always yes. */
         background_lit = (raw_val_half[i] != 0U) ? 1U : 0U;
         background_half = raw_val_half[i];
         draw_half = raw_val_half[i];
+
+        if ((menu_active != 0U) && (i == menu_cursor))
+        {
+            uint8_t breath_now = (press_target != 0U)
+                                     ? (uint8_t)(CIRNO_MENU_BREATH_DEPTH / 2U)
+                                     : menu_breath;
+
+            /* The breath is an OFFSET on top of the chase, not a replacement for
+             * it.
+             *
+             * It used to assign raw_val_half outright, which overrode the chase
+             * entirely: entering the menu, the cursor jumped from the pattern's
+             * resting V3 to V145 within one frame (measured, 60 ms later it was
+             * already at V148). The whole point of not snapping the menu is that
+             * the strip tells the user "something changed" before it tells them
+             * what -- and that was silently defeated by this one assignment.
+             *
+             * Adding the offset instead lets the chase carry the level in over
+             * the eased window while the breath rides on top of wherever it has
+             * got to. The amplitude is scaled by how far the chase has travelled
+             * toward the cursor's base, so the breath itself also grows in rather
+             * than appearing at full size on the first frame. */
+            {
+                /* The chase is already walking raw_val_half toward the cursor's
+                 * base (CIRNO_MENU_CURSOR_VALUE) because RenderMenu() writes it
+                 * into cmd_val. So the breath is only the offset ABOVE that base:
+                 * adding the base again here is what sent the cursor to V255
+                 * instead of the intended V90..V200.
+                 *
+                 * The offset is scaled by how far the chase has travelled, so the
+                 * breath grows in with the level rather than appearing at full
+                 * amplitude on the first frame of a half-lit cursor. */
+                /* Written to draw_half, NOT back into raw_val_half.
+                 *
+                 * Writing it back is the same self-feeding mistake the press lift
+                 * made: the breath would be added to last frame's breath, and the
+                 * cursor climbed to the ceiling within three frames (measured
+                 * V255 instead of the intended V90..V200). raw_val_half is the
+                 * layering state the chase owns; the breath is a draw-time
+                 * offset on top of it.
+                 *
+                 * The offset is scaled by how far the chase has travelled, so the
+                 * breath grows in with the level instead of appearing at full
+                 * amplitude on a half-lit cursor. */
+                uint16_t base_half = (uint16_t)CIRNO_MENU_CURSOR_VALUE * 2U;
+                uint16_t offset = (uint16_t)breath_now * 2U;
+                uint32_t level = (uint32_t)raw_val_half[i];
+                uint32_t out;
+
+                if (level < base_half)
+                {
+                    offset = (uint16_t)(((uint32_t)offset * level) / base_half);
+                }
+
+                out = level + offset;
+                if (out > (uint32_t)CIRNO_PULSE_CEILING * 2U)
+                {
+                    out = (uint32_t)CIRNO_PULSE_CEILING * 2U;
+                }
+                if (out > (uint32_t)draw_half)
+                {
+                    draw_half = (uint16_t)out;
+                }
+            }
+        }
+
 
         /* The press lift, on the ACTUAL layer and after the chase -- the same
          * place, and for the same reason, as the anger gauge's lift just below.
@@ -1510,7 +1566,8 @@ static void LedUpdate(void)
              *
              * The transition already IS the feedback for leaving the menu, so a
              * confirmation on top of it is redundant as well as wrong. */
-            if ((applies != 0U) && (background_lit != 0U) && (menu_transition == 0U))
+            if ((applies != 0U) && (background_lit != 0U) &&
+                (menu_transition == 0U))
             {
                 /* One rule for both inside and outside the menu: ADD a bounded
                  * amount, scaled by the charge.
@@ -1711,11 +1768,18 @@ static void LedUpdate(void)
                      * tremor's floor and the lift's target disagreed and the lift
                      * was largely cancelled -- the charge measured
                      * V145 -> V158 across a full press. */
-                    uint8_t floor_breath = (press_target != 0U)
-                                               ? (uint8_t)(CIRNO_MENU_BREATH_DEPTH / 2U)
-                                               : menu_breath;
+                    /* The floor is the cursor's DIM base, not its breath level.
+                     *
+                     * Flooring at the breath level cancelled the tremor outright:
+                     * the cut pulled the value down and the floor pushed it
+                     * straight back up to where the breath had it, so a full hold
+                     * measured a 4-level swing instead of a visible one. The floor
+                     * exists to keep the cursor recognisable, which the dim base
+                     * already does -- it does not need to preserve the breath's
+                     * instantaneous value, and preserving it is exactly what
+                     * removes the motion. */
                     uint16_t floor_half =
-                        (uint16_t)(CIRNO_MENU_CURSOR_VALUE + floor_breath) * 2U;
+                        (uint16_t)CIRNO_MENU_CURSOR_VALUE * 2U;
                     if (draw_half < floor_half)
                     {
                         draw_half = floor_half;
