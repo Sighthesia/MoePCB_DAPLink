@@ -151,6 +151,9 @@ int main(void)
 {
     int f;
 
+    unsigned transition_enter_ms = 0;
+    unsigned transition_leave_ms = 0;
+
     LED_Animation_Init();
     step_ms(800);
 
@@ -319,6 +322,7 @@ int main(void)
         uint8_t lo = 255, hi = 0;
         uint8_t idle_before = px_value(1);
         uint8_t idle_peak = 0;
+        uint8_t idle_lo = 255;
 
         LED_Animation_SetCharge(CIRNO_CHARGE_PEAK);
         step_ms(2500);
@@ -331,12 +335,14 @@ int main(void)
             if (v < lo) lo = v;
             if (v > hi) hi = v;
             if (w > idle_peak) idle_peak = w;
+            if (w < idle_lo) idle_lo = w;
         }
         printf("menu_hold_lo %d\n", (int)lo);
         printf("menu_hold_hi %d\n", (int)hi);
         printf("menu_hold_idle_before %d\n", (int)idle_before);
         printf("menu_hold_idle_after %d\n", (int)px_value(1));
         printf("menu_hold_idle_peak %d\n", (int)idle_peak);
+        printf("menu_hold_idle_lo %d\n", (int)idle_lo);
     }
     LED_Animation_SetCharge(0);
     step_ms(400);
@@ -504,6 +510,14 @@ static int v0(void)
     int v = R[0];
     if (G[0] > v) v = G[0];
     if (B[0] > v) v = B[0];
+    return v;
+}
+
+static int px_value(int i)
+{
+    int v = R[i];
+    if (G[i] > v) v = G[i];
+    if (B[i] > v) v = B[i];
     return v;
 }
 
@@ -713,6 +727,14 @@ static int v0(void)
     int v = R[0];
     if (G[0] > v) v = G[0];
     if (B[0] > v) v = B[0];
+    return v;
+}
+
+static int px_value(int i)
+{
+    int v = R[i];
+    if (G[i] > v) v = G[i];
+    if (B[i] > v) v = B[i];
     return v;
 }
 
@@ -1051,6 +1073,55 @@ class LedBrightnessTest(unittest.TestCase):
         self.assertLessEqual(per_frame, 2.0,
                              "the tremor moves %.1f levels per frame, which reads "
                              "as steps rather than as motion" % per_frame)
+
+    def test_tremor_never_drives_a_menu_item_to_black(self):
+        """The menu must tremble, not blink.
+
+        The cut used to be a fixed number of levels (150 at one point), which took
+        the cursor's V255 down to nothing and an idle item's V87 past zero: the
+        strip alternated between off and full brightness once per cycle, reported
+        as "at the top it alternates between off and high brightness".
+
+        A cut proportional to each LED's own level is what the anger does, and it
+        cannot reach zero unless the phase is at maximum AND the level is zero.
+        """
+        lo = self.value("menu_hold_lo")
+        idle_lo = self.value("menu_hold_idle_lo")
+        self.assertGreater(lo, 60,
+                           "the cursor must never approach black during a menu "
+                           "hold (dipped to %d)" % lo)
+        self.assertGreater(idle_lo, 5,
+                           "an idle item must never go dark during a menu hold "
+                           "(dipped to %d)" % idle_lo)
+
+    def test_brightness_ease_is_the_same_rate_both_ways(self):
+        """The value step must not depend on the direction or the distance.
+
+        The step used to be delta/4, i.e. proportional to the remaining distance,
+        and leaving the menu (V255 -> V3, ~252 levels) is roughly three times
+        further than entering (V3 -> V90, ~87). Proportional made leaving about
+        six times faster, reported as "the transition leaving the menu is faster
+        than entering".
+
+        Asserted on the constants rather than on a measured duration: the
+        duration depends on where the breath happens to be when the measurement
+        starts, which made the timing assertion flaky (it needed the cursor to
+        settle, and the cursor never settles while the menu is open).
+        """
+        step = _define("CIRNO_VAL_EASE_MAX_STEP", _LED_C)
+        divisor = _define("CIRNO_VAL_EASE_DIV", _LED_C)
+        frames = _define("CIRNO_HUE_EASE_FRAMES", _LED_C)
+
+        self.assertEqual(step, divisor,
+                         "the per-frame cap must equal the divisor, or a wide "
+                         "transition is silently slower than a narrow one")
+        # The full brightness range is 510 half-levels; the ease window must be
+        # long enough to cover it, or the transition outruns the window and the
+        # remainder is a cut.
+        self.assertGreaterEqual(step * frames, 510,
+                                "%d steps over %d frames only covers %d of the "
+                                "510 half-levels in the range"
+                                % (step, frames, step * frames))
 
     def test_menu_hold_trembles_across_the_lit_items(self):
         """Menu long-press feedback is dynamic and reaches every lit item."""

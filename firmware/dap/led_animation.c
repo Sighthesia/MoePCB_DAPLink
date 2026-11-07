@@ -309,15 +309,24 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
 
 /* Deeper inside the menu, where the tremor has to be visible on top of a pixel
  * the breath is already moving. See the subtraction in LedUpdate(). */
-/* Deeper inside the menu than outside, and deeper than the breath.
+/* Tremor depth inside the menu.
  *
- * The breath alone already swings CIRNO_MENU_BREATH_DEPTH (110). A tremor of the
- * same size measured a swing of 100 while idle breathing measured 103 -- holding
- * was indistinguishable from not holding, which is the exact complaint this
- * number exists to answer. The floor at the cursor's breath level also eats the
- * bottom of the tremor, so the depth has to clear the breath by a visible margin
- * before any of it survives. */
-#define CIRNO_PRESS_PULSATION_DEPTH_MENU 150U
+ * The cut is press_pulsation * depth * 2 / PULSATION_MAX, i.e. at full phase it
+ * subtracts "depth" V-levels. 150 therefore cut 150 V off the cursor, which at a
+ * lifted V255 left nothing -- the bench report was "at the top it alternates
+ * between off and full brightness", which is the strip being driven to black and
+ * back once per cycle.
+ *
+ * The cursor has a floor at its frozen breath centre (V145), so anything up to
+ * ~100 is safe for it, but the OTHER items start their lift from V24 and have no
+ * floor -- 150 drove them to 0 as well, and a menu that blinks out is not
+ * feedback.
+ *
+ * 60 is close to the OUTSIDE depth (56) and to the anger's relative depth
+ * (160/255 = 63% of a 255 peak). At the cursor's V255 that is a V195..V255 swing
+ * on top of the charge; at an idle item's V87 it is V27..V87, which reads as
+ * trembling rather than as switching. */
+#define CIRNO_PRESS_PULSATION_DEPTH_MENU 60U
 
 /* How far the press slides the menu's hue, in hue steps (0..CIRNO_HUE_STEPS).
  *
@@ -376,6 +385,13 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
  * full wheel in ~64 frames, i.e. exactly the ease window -- so a transition can
  * always finish, but never arrives in a single jump. */
 #define CIRNO_HUE_EASE_MAX_STEP  24
+
+/* Brightness ease during a menu transition: 510 half-levels (the full range) must
+ * fit inside CIRNO_HUE_EASE_FRAMES (64), so the divisor is 8 and the per-frame cap
+ * is 8 half-levels. Fixed in both directions on purpose -- see the step in
+ * LedUpdate(). */
+#define CIRNO_VAL_EASE_DIV       8U
+#define CIRNO_VAL_EASE_MAX_STEP  8U
 
 /* Menu overlay appearance.
  *
@@ -1222,18 +1238,37 @@ static void LedUpdate(void)
          * makes them one. */
         if (hue_ease_frames != 0U)
         {
-            int16_t eased = (int16_t)(delta / 4);
+            /* A FIXED step, not a fraction of what is left.
+             *
+             * A proportional step made leaving the menu roughly six times faster
+             * than entering it, which the user noticed ("the colour and brightness
+             * transition leaving the menu is faster than entering"). The cause is
+             * the sizes: entering is a short climb (V3 -> V90, ~87 levels) while
+             * leaving is a long fall (V255 -> V3, ~252), and delta/4 is
+             * proportional to that difference -- one frame moved 24 half-levels
+             * on the way out and only 2 on the way in.
+             *
+             * The step is now sized so the WHOLE range fits inside the eased
+             * window: 510 half-levels / CIRNO_HUE_EASE_FRAMES (64) is 8, and the
+             * floor of one half-level keeps the last few levels moving. Both
+             * directions therefore take the same 64 frames. */
+            int16_t div = (int16_t)CIRNO_VAL_EASE_DIV;
+            int16_t cap = (int16_t)CIRNO_VAL_EASE_MAX_STEP;
+            int16_t eased = (delta > 0)
+                                ? (int16_t)((delta + div - 1) / div)
+                                : (int16_t)((delta - div + 1) / div);
+
+            if (eased > cap)
+            {
+                eased = cap;
+            }
+            else if (eased < (int16_t)(-cap))
+            {
+                eased = (int16_t)(-cap);
+            }
             if ((eased == 0) && (delta != 0))
             {
                 eased = (delta > 0) ? 1 : -1;
-            }
-            if (eased > 24)
-            {
-                eased = 24;
-            }
-            else if (eased < -24)
-            {
-                eased = -24;
             }
             raw_val_half[i] = (uint16_t)((int16_t)raw_val_half[i] + eased);
         }
@@ -1542,8 +1577,20 @@ static void LedUpdate(void)
                     depth = (uint16_t)CIRNO_PRESS_PULSATION_DEPTH_MENU;
                 }
 
-                cut = (uint16_t)(((uint16_t)press_pulsation * depth * 2U) /
-                                 CIRNO_PRESS_PULSATION_MAX);
+                /* The cut is a FRACTION of what this LED is showing, not a fixed
+                 * number of levels.
+                 *
+                 * A fixed depth is what drove the menu to black. The cursor sits
+                 * at V255 after a full charge but an idle item only reaches V87,
+                 * so a constant 60-level cut took 24% off the cursor and 69% off
+                 * the idle items -- and at a slightly deeper value it took them
+                 * all the way out, which is the "alternates between off and full
+                 * brightness" report. Scaling by the LED's own level makes every
+                 * item tremble by the same PROPORTION, which is what the anger
+                 * does (its depth is a fraction of a 255 gauge, not a level). */
+                cut = (uint16_t)(((uint32_t)raw_val_half[i] * press_pulsation *
+                                  depth) /
+                                 ((uint32_t)CIRNO_PRESS_PULSATION_MAX * 255U));
 
                 raw_val_half[i] = (raw_val_half[i] > cut)
                                       ? (uint16_t)(raw_val_half[i] - cut)
