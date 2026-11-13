@@ -1,0 +1,136 @@
+{
+  "role": "reimu",
+  "source": "generated/artwork.png",
+  "source_dimensions_px": {
+    "width": 1149,
+    "height": 1369
+  },
+  "profile": "../../profiles/reimu.json",
+  "normalization": {
+    "board_bbox_px": {
+      "x": 120,
+      "y": 93,
+      "width": 882,
+      "height": 1253
+    },
+    "viewbox": "0 0 882 1253",
+    "width_mm": 70.39106145251397,
+    "height_mm": 100.0,
+    "scale_mm_per_px": 0.07980845969672785,
+    "max_size_mm": 100.0,
+    "normalization_status": "normalized from artwork board bbox; not a physical measurement"
+  },
+  "normalization_note": "All dimensions are normalized from the artwork board bbox; they are not physical measurements.",
+  "layer_semantics": {
+    "edge_cuts": "solid board silhouette",
+    "top_copper": "visible exposed-metal artwork proxy",
+    "top_soldermask": "soldermask opening union of copper and FR4 openings",
+    "top_silkscreen": "white artwork mask, disjoint from openings",
+    "fr4_openings": "visible FR4 artwork openings",
+    "positive_mask": "white/255 pixels are included; black/0 pixels are excluded"
+  },
+  "component_removal": {
+    "mechanism": "explicit normalized profile ROIs; full ROI restored to copper and removed from FR4/silkscreen",
+    "rois": [],
+    "roi_info": {
+      "roi_count": 0,
+      "roi_pixels": 0,
+      "fixed_samples": []
+    }
+  },
+  "segmentation": {
+    "board_detection": {
+      "kind": "border_white",
+      "value_min": 245,
+      "channel_spread_max": 5
+    },
+    "compact_speck_cleanup": {
+      "description": "Only compact connected components at or below the profile threshold are removed; elongated details are retained.",
+      "stats": {
+        "copper": {
+          "compact_area_max_px": 6,
+          "compact_max_dimension_px": 8,
+          "removed_components": 297,
+          "removed_pixels": 730
+        },
+        "fr4": {
+          "compact_area_max_px": 6,
+          "compact_max_dimension_px": 8,
+          "removed_components": 13,
+          "removed_pixels": 27
+        }
+      }
+    },
+    "majority_filter_used": false,
+    "large_morphology_used": false
+  },
+  "fixed_samples_px": [],
+  "outputs": {
+    "png_layers": [
+      "layers/01_Edge_Cuts.png",
+      "layers/02_Top_Copper.png",
+      "layers/03_Top_SolderMask.png",
+      "layers/04_Top_Silkscreen.png",
+      "layers/05_FR4_Openings.png"
+    ],
+    "svg_layers": [
+      "svg/01_Edge_Cuts.svg",
+      "svg/02_Top_Copper.svg",
+      "svg/03_Top_SolderMask.svg",
+      "svg/04_Top_Silkscreen.svg",
+      "svg/05_FR4_Openings.svg"
+    ],
+    "composite": "layers/00_Composite.png",
+    "review_montage": "layers_montage.png",
+    "component_review": null
+  },
+  "unverifiable_fabrication_details": [
+    "Hidden copper routing, layer stack, impedance, drill data and electrical connectivity are unknown from artwork.",
+    "Normalized millimetres are presentation/export units, not measured board dimensions.",
+    "No DRC, manufacturer rule check or fabrication readiness is claimed."
+  ],
+  "validation": {
+    "checks": {
+      "binary_masks": true,
+      "same_dimensions": true,
+      "board_single_component": true,
+      "board_has_no_holes": true,
+      "copper_subset_of_opening": true,
+      "fr4_subset_of_opening": true,
+      "silk_does_not_overlap_opening": true,
+      "svg_max_dimension_bounded": true
+    },
+    "component_roi_validation": {
+      "component_roi_count": 0,
+      "component_roi_pixels": 0,
+      "component_roi_no_fr4": true,
+      "component_roi_no_silk": true,
+      "component_roi_copper": true
+    },
+    "fixed_samples": [],
+    "board_component_count": 1,
+    "board_hole_count": 0,
+    "layer_pixel_counts": {
+      "copper": 187712,
+      "opening": 304366,
+      "silk": 148272,
+      "fr4": 116654,
+      "dark": 13595,
+      "edge": 766754
+    },
+    "svg_normalization": {
+      "board_bbox_px": {
+        "x": 120,
+        "y": 93,
+        "width": 882,
+        "height": 1253
+      },
+      "viewbox": "0 0 882 1253",
+      "width_mm": 70.39106145251397,
+      "height_mm": 100.0,
+      "scale_mm_per_px": 0.07980845969672785,
+      "max_size_mm": 100.0,
+      "normalization_status": "normalized from artwork board bbox; not a physical measurement"
+    }
+  }
+}

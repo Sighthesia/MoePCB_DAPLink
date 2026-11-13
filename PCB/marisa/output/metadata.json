@@ -1,0 +1,228 @@
+{
+  "role": "marisa",
+  "source": "generated/artwork.png",
+  "source_dimensions_px": {
+    "width": 1254,
+    "height": 1254
+  },
+  "profile": "../../profiles/marisa.json",
+  "normalization": {
+    "board_bbox_px": {
+      "x": 96,
+      "y": 2,
+      "width": 1062,
+      "height": 1239
+    },
+    "viewbox": "0 0 1062 1239",
+    "width_mm": 85.71428571428571,
+    "height_mm": 100.0,
+    "scale_mm_per_px": 0.08071025020177562,
+    "max_size_mm": 100.0,
+    "normalization_status": "normalized from artwork board bbox; not a physical measurement"
+  },
+  "normalization_note": "All dimensions are normalized from the artwork board bbox; they are not physical measurements.",
+  "layer_semantics": {
+    "edge_cuts": "solid board silhouette",
+    "top_copper": "visible exposed-metal artwork proxy",
+    "top_soldermask": "soldermask opening union of copper and FR4 openings",
+    "top_silkscreen": "white artwork mask, disjoint from openings",
+    "fr4_openings": "visible FR4 artwork openings",
+    "positive_mask": "white/255 pixels are included; black/0 pixels are excluded"
+  },
+  "component_removal": {
+    "mechanism": "explicit normalized profile ROIs; full ROI restored to copper and removed from FR4/silkscreen",
+    "rois": [
+      {
+        "name": "led_01",
+        "x0": 0.227273,
+        "y0": 0.292663,
+        "x1": 0.254386,
+        "y1": 0.332536
+      },
+      {
+        "name": "led_02",
+        "x0": 0.125199,
+        "y0": 0.349282,
+        "x1": 0.152313,
+        "y1": 0.389155
+      },
+      {
+        "name": "led_03",
+        "x0": 0.789474,
+        "y0": 0.406699,
+        "x1": 0.816587,
+        "y1": 0.446571
+      },
+      {
+        "name": "led_04",
+        "x0": 0.119617,
+        "y0": 0.422648,
+        "x1": 0.14673,
+        "y1": 0.46252
+      },
+      {
+        "name": "led_05",
+        "x0": 0.256778,
+        "y0": 0.429027,
+        "x1": 0.283892,
+        "y1": 0.4689
+      },
+      {
+        "name": "led_06",
+        "x0": 0.64673,
+        "y0": 0.467305,
+        "x1": 0.673844,
+        "y1": 0.507177
+      },
+      {
+        "name": "led_07",
+        "x0": 0.151515,
+        "y0": 0.525518,
+        "x1": 0.178628,
+        "y1": 0.565391
+      },
+      {
+        "name": "led_08",
+        "x0": 0.76874,
+        "y0": 0.600478,
+        "x1": 0.795853,
+        "y1": 0.640351
+      },
+      {
+        "name": "led_09",
+        "x0": 0.639553,
+        "y0": 0.641148,
+        "x1": 0.666667,
+        "y1": 0.681021
+      },
+      {
+        "name": "led_10",
+        "x0": 0.221691,
+        "y0": 0.652313,
+        "x1": 0.248804,
+        "y1": 0.692185
+      },
+      {
+        "name": "led_11",
+        "x0": 0.69378,
+        "y0": 0.741627,
+        "x1": 0.720893,
+        "y1": 0.781499
+      },
+      {
+        "name": "led_12",
+        "x0": 0.409091,
+        "y0": 0.761563,
+        "x1": 0.436204,
+        "y1": 0.801435
+      },
+      {
+        "name": "led_13",
+        "x0": 0.57496,
+        "y0": 0.783892,
+        "x1": 0.602073,
+        "y1": 0.823764
+      }
+    ],
+    "roi_info": {
+      "roi_count": 13,
+      "roi_pixels": 23381,
+      "fixed_samples": []
+    }
+  },
+  "segmentation": {
+    "board_detection": {
+      "kind": "border_dark",
+      "value_max": 35
+    },
+    "compact_speck_cleanup": {
+      "description": "Only compact connected components at or below the profile threshold are removed; elongated details are retained.",
+      "stats": {
+        "copper": {
+          "compact_area_max_px": 6,
+          "compact_max_dimension_px": 8,
+          "removed_components": 6,
+          "removed_pixels": 9
+        },
+        "fr4": {
+          "compact_area_max_px": 6,
+          "compact_max_dimension_px": 8,
+          "removed_components": 95,
+          "removed_pixels": 100
+        }
+      }
+    },
+    "majority_filter_used": false,
+    "large_morphology_used": false
+  },
+  "fixed_samples_px": [],
+  "outputs": {
+    "png_layers": [
+      "layers/01_Edge_Cuts.png",
+      "layers/02_Top_Copper.png",
+      "layers/03_Top_SolderMask.png",
+      "layers/04_Top_Silkscreen.png",
+      "layers/05_FR4_Openings.png"
+    ],
+    "svg_layers": [
+      "svg/01_Edge_Cuts.svg",
+      "svg/02_Top_Copper.svg",
+      "svg/03_Top_SolderMask.svg",
+      "svg/04_Top_Silkscreen.svg",
+      "svg/05_FR4_Openings.svg"
+    ],
+    "composite": "layers/00_Composite.png",
+    "review_montage": "layers_montage.png",
+    "component_review": null
+  },
+  "unverifiable_fabrication_details": [
+    "Hidden copper routing, layer stack, impedance, drill data and electrical connectivity are unknown from artwork.",
+    "Normalized millimetres are presentation/export units, not measured board dimensions.",
+    "No DRC, manufacturer rule check or fabrication readiness is claimed."
+  ],
+  "validation": {
+    "checks": {
+      "binary_masks": true,
+      "same_dimensions": true,
+      "board_single_component": true,
+      "board_has_no_holes": true,
+      "copper_subset_of_opening": true,
+      "fr4_subset_of_opening": true,
+      "silk_does_not_overlap_opening": true,
+      "svg_max_dimension_bounded": true,
+      "component_rois_restore_copper": true
+    },
+    "component_roi_validation": {
+      "component_roi_count": 13,
+      "component_roi_pixels": 23381,
+      "component_roi_no_fr4": true,
+      "component_roi_no_silk": true,
+      "component_roi_copper": true
+    },
+    "fixed_samples": [],
+    "board_component_count": 1,
+    "board_hole_count": 0,
+    "layer_pixel_counts": {
+      "copper": 238002,
+      "opening": 440452,
+      "silk": 188462,
+      "fr4": 202450,
+      "dark": 0,
+      "edge": 881697
+    },
+    "svg_normalization": {
+      "board_bbox_px": {
+        "x": 96,
+        "y": 2,
+        "width": 1062,
+        "height": 1239
+      },
+      "viewbox": "0 0 1062 1239",
+      "width_mm": 85.71428571428571,
+      "height_mm": 100.0,
+      "scale_mm_per_px": 0.08071025020177562,
+      "max_size_mm": 100.0,
+      "normalization_status": "normalized from artwork board bbox; not a physical measurement"
+    }
+  }
+}

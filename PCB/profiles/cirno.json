@@ -1,0 +1,49 @@
+{
+  "role": "cirno",
+  "source": "generated/artwork.png",
+  "board_detection": {
+    "kind": "border_magenta",
+    "hue_min": 140,
+    "hue_max": 160,
+    "saturation_min": 130,
+    "value_min": 100
+  },
+  "segmentation": {
+    "white_saturation_max": 55,
+    "white_value_min": 218,
+    "silver_saturation_max": 55,
+    "silver_value_min": 70,
+    "silver_value_max": 220,
+    "fr4_hue_min": 22,
+    "fr4_hue_max": 52,
+    "fr4_saturation_min": 40,
+    "fr4_value_min": 35,
+    "fr4_value_max": 220,
+    "ink_hue_min": 95,
+    "ink_hue_max": 130,
+    "ink_saturation_min": 100,
+    "ink_value_max": 150
+  },
+  "cleanup": {
+    "compact_area_max_px": 6,
+    "compact_max_dimension_px": 8,
+    "compact_aspect_max": 3.0
+  },
+  "component_rois": [
+    {"name": "left_upper_led", "x0": 0.234375, "y0": 0.334635, "x1": 0.295898, "y1": 0.390625},
+    {"name": "left_middle_led", "x0": 0.190430, "y0": 0.411458, "x1": 0.247070, "y1": 0.465495},
+    {"name": "left_lower_led", "x0": 0.209961, "y0": 0.486979, "x1": 0.266602, "y1": 0.539714},
+    {"name": "right_upper_led", "x0": 0.703125, "y0": 0.334635, "x1": 0.763672, "y1": 0.390625},
+    {"name": "right_middle_led", "x0": 0.737305, "y0": 0.411458, "x1": 0.795898, "y1": 0.465495},
+    {"name": "right_lower_led", "x0": 0.716797, "y0": 0.486979, "x1": 0.776367, "y1": 0.539714}
+  ],
+  "fixed_samples_px": [[245, 605], [220, 730], [780, 605], [800, 735]],
+  "palette": {
+    "base": [7, 90, 160],
+    "copper": [153, 153, 153],
+    "fr4": [167, 170, 99],
+    "silk": [255, 255, 255],
+    "ink": [3, 43, 80]
+  },
+  "notes": "Six manually expanded normalized LED ROIs cover the package edge and restore each wing facet to continuous silver copper artwork. The four fixed wing-gap samples remain FR4 openings on the solid board."
+}

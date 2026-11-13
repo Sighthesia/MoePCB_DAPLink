@@ -1,0 +1,48 @@
+{
+  "role": "marisa",
+  "source": "generated/artwork.png",
+  "board_detection": {
+    "kind": "border_dark",
+    "value_max": 35
+  },
+  "segmentation": {
+    "white_saturation_max": 65,
+    "white_value_min": 185,
+    "copper_hue_min": 5,
+    "copper_hue_max": 30,
+    "copper_saturation_min": 45,
+    "copper_value_min": 95,
+    "fr4_hue_min": 25,
+    "fr4_hue_max": 75,
+    "fr4_saturation_min": 45,
+    "fr4_value_min": 45
+  },
+  "cleanup": {
+    "compact_area_max_px": 6,
+    "compact_max_dimension_px": 8,
+    "compact_aspect_max": 3.0
+  },
+  "component_rois": [
+    {"name": "led_01", "x0": 0.227273, "y0": 0.292663, "x1": 0.254386, "y1": 0.332536},
+    {"name": "led_02", "x0": 0.125199, "y0": 0.349282, "x1": 0.152313, "y1": 0.389155},
+    {"name": "led_03", "x0": 0.789474, "y0": 0.406699, "x1": 0.816587, "y1": 0.446571},
+    {"name": "led_04", "x0": 0.119617, "y0": 0.422648, "x1": 0.146730, "y1": 0.462520},
+    {"name": "led_05", "x0": 0.256778, "y0": 0.429027, "x1": 0.283892, "y1": 0.468900},
+    {"name": "led_06", "x0": 0.646730, "y0": 0.467305, "x1": 0.673844, "y1": 0.507177},
+    {"name": "led_07", "x0": 0.151515, "y0": 0.525518, "x1": 0.178628, "y1": 0.565391},
+    {"name": "led_08", "x0": 0.768740, "y0": 0.600478, "x1": 0.795853, "y1": 0.640351},
+    {"name": "led_09", "x0": 0.639553, "y0": 0.641148, "x1": 0.666667, "y1": 0.681021},
+    {"name": "led_10", "x0": 0.221691, "y0": 0.652313, "x1": 0.248804, "y1": 0.692185},
+    {"name": "led_11", "x0": 0.693780, "y0": 0.741627, "x1": 0.720893, "y1": 0.781499},
+    {"name": "led_12", "x0": 0.409091, "y0": 0.761563, "x1": 0.436204, "y1": 0.801435},
+    {"name": "led_13", "x0": 0.574960, "y0": 0.783892, "x1": 0.602073, "y1": 0.823764}
+  ],
+  "palette": {
+    "base": [12, 12, 10],
+    "copper": [211, 164, 86],
+    "fr4": [116, 166, 104],
+    "silk": [255, 250, 239],
+    "ink": [12, 12, 10]
+  },
+  "notes": "Thirteen manually recorded component centers from the image: twelve star LEDs and the central bagua LED. Each normalized box is approximately 34 x 50 px in the 1254 x 1254 source, including only the package and surrounding border. The broom bristles remain source-classified as green/black; no gold fill is forced over them."
+}

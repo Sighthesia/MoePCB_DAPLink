@@ -1,0 +1,672 @@
+#!/usr/bin/env python3
+"""Unified PCB artwork conversion for the Cirno, Marisa and Reimu roles.
+
+The converter deliberately produces artwork-derived review masks. It does not
+infer hidden copper connectivity or claim fabrication readiness.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import shutil
+from typing import Any
+
+import cv2
+import numpy as np
+
+
+PCB_ROOT = Path(__file__).resolve().parents[1]
+ROLE_NAMES = ("cirno", "marisa", "reimu")
+LAYER_NAMES = (
+    "01_Edge_Cuts",
+    "02_Top_Copper",
+    "03_Top_SolderMask",
+    "04_Top_Silkscreen",
+    "05_FR4_Openings",
+)
+
+
+class ConversionError(RuntimeError):
+    """Raised when a profile or source cannot satisfy the export contract."""
+
+
+def load_profile(role: str) -> dict[str, Any]:
+    if role not in ROLE_NAMES:
+        raise ConversionError(f"unknown role: {role}")
+    path = PCB_ROOT / "profiles" / f"{role}.json"
+    try:
+        profile = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise ConversionError(f"profile missing: {path}") from exc
+    if profile.get("role") != role:
+        raise ConversionError(f"profile role mismatch: {path}")
+    source = PCB_ROOT / role / profile["source"]
+    if not source.is_file():
+        raise ConversionError(f"source missing for {role}: {source}")
+    return profile
+
+
+def read_source(path: Path) -> np.ndarray:
+    image = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    if image is None:
+        raise ConversionError(f"cannot read source image: {path}")
+    return image
+
+
+def border_connected(candidate: np.ndarray) -> np.ndarray:
+    """Return candidate pixels connected to any image border."""
+    candidate_u8 = candidate.astype(np.uint8)
+    count, labels, _, _ = cv2.connectedComponentsWithStats(candidate_u8, 8)
+    if count <= 1:
+        return np.zeros(candidate.shape, dtype=bool)
+    border_labels = np.unique(
+        np.concatenate(
+            (
+                labels[0, :],
+                labels[-1, :],
+                labels[:, 0],
+                labels[:, -1],
+            )
+        )
+    )
+    border_labels = border_labels[border_labels != 0]
+    return np.isin(labels, border_labels)
+
+
+def largest_filled_contour(mask: np.ndarray) -> np.ndarray:
+    """Turn the largest non-background entity into one solid board silhouette."""
+    candidate = mask.astype(np.uint8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(candidate, 8)
+    if count <= 1:
+        raise ConversionError("board extraction found no foreground entity")
+    largest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    entity = (labels == largest).astype(np.uint8)
+    contours, _ = cv2.findContours(entity, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        raise ConversionError("board extraction found no external contour")
+    board = np.zeros_like(candidate)
+    cv2.drawContours(board, [max(contours, key=cv2.contourArea)], -1, 1, cv2.FILLED)
+    return board.astype(bool)
+
+
+def detect_board(image: np.ndarray, profile: dict[str, Any]) -> np.ndarray:
+    """Extract a board from a role-specific border background without deleting white material."""
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    detection = profile["board_detection"]
+    kind = detection["kind"]
+    if kind == "border_magenta":
+        hue = hsv[:, :, 0]
+        background = (
+            (hue >= detection["hue_min"])
+            & (hue <= detection["hue_max"])
+            & (hsv[:, :, 1] >= detection["saturation_min"])
+            & (hsv[:, :, 2] >= detection["value_min"])
+        )
+    elif kind == "border_dark":
+        background = np.max(image, axis=2) <= detection["value_max"]
+    elif kind == "border_white":
+        spread = np.max(image, axis=2).astype(np.int16) - np.min(image, axis=2).astype(np.int16)
+        background = (
+            (np.min(image, axis=2) >= detection["value_min"])
+            & (spread <= detection["channel_spread_max"])
+        )
+    else:
+        raise ConversionError(f"unsupported board detection kind: {kind}")
+
+    outside = border_connected(background)
+    board = largest_filled_contour(~outside)
+    if not np.any(board):
+        raise ConversionError("board extraction produced an empty board")
+    return board
+
+
+def hsv_channels(image: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    return cv2.split(hsv)
+
+
+def classify_materials(
+    image: np.ndarray, board: np.ndarray, profile: dict[str, Any]
+) -> dict[str, np.ndarray]:
+    """Classify visible artwork into profile material masks.
+
+    The masks are conservative color classes. No neighborhood majority filter is
+    used because thin illustration strokes are intentional artwork.
+    """
+    role = profile["role"]
+    hue, saturation, value = hsv_channels(image)
+    board_bool = board.astype(bool)
+
+    if role == "cirno":
+        segmentation = profile["segmentation"]
+        white = (
+            (saturation <= segmentation["white_saturation_max"])
+            & (value >= segmentation["white_value_min"])
+        )
+        silver = (
+            (saturation <= segmentation["silver_saturation_max"])
+            & (value >= segmentation["silver_value_min"])
+            & (value <= segmentation["silver_value_max"])
+        )
+        fr4 = (
+            (hue >= segmentation["fr4_hue_min"])
+            & (hue <= segmentation["fr4_hue_max"])
+            & (saturation >= segmentation["fr4_saturation_min"])
+            & (value >= segmentation["fr4_value_min"])
+            & (value <= segmentation["fr4_value_max"])
+        )
+        ink = (
+            (hue >= segmentation["ink_hue_min"])
+            & (hue <= segmentation["ink_hue_max"])
+            & (saturation >= segmentation["ink_saturation_min"])
+            & (value <= segmentation["ink_value_max"])
+        )
+        copper = silver
+    elif role == "marisa":
+        segmentation = profile["segmentation"]
+        white = (
+            (saturation <= segmentation["white_saturation_max"])
+            & (value >= segmentation["white_value_min"])
+        )
+        copper = (
+            (hue >= segmentation["copper_hue_min"])
+            & (hue <= segmentation["copper_hue_max"])
+            & (saturation >= segmentation["copper_saturation_min"])
+            & (value >= segmentation["copper_value_min"])
+        )
+        fr4 = (
+            (hue >= segmentation["fr4_hue_min"])
+            & (hue <= segmentation["fr4_hue_max"])
+            & (saturation >= segmentation["fr4_saturation_min"])
+            & (value >= segmentation["fr4_value_min"])
+        )
+        ink = np.zeros(board.shape, dtype=bool)
+    elif role == "reimu":
+        segmentation = profile["segmentation"]
+        white = (
+            (saturation <= segmentation["white_saturation_max"])
+            & (value >= segmentation["white_value_min"])
+        )
+        copper = (
+            (saturation <= segmentation["copper_saturation_max"])
+            & (value >= segmentation["copper_value_min"])
+            & (value < segmentation["copper_value_max"])
+        )
+        fr4 = (
+            (hue >= segmentation["fr4_hue_min"])
+            & (hue <= segmentation["fr4_hue_max"])
+            & (saturation >= segmentation["fr4_saturation_min"])
+            & (value >= segmentation["fr4_value_min"])
+        )
+        ink = (
+            ((hue <= segmentation["ink_hue_max"]) | (hue >= segmentation["ink_hue_min"]))
+            & (saturation >= segmentation["ink_saturation_min"])
+            & (value >= segmentation["ink_value_min"])
+        )
+    else:
+        raise ConversionError(f"unsupported role: {role}")
+
+    copper = copper & board_bool
+    fr4 = fr4 & board_bool & ~copper
+    silk = white & board_bool
+    ink = ink & board_bool
+    dark_max = profile.get("segmentation", {}).get("dark_value_max")
+    dark = (value <= dark_max) & board_bool if dark_max is not None else np.zeros(board.shape, dtype=bool)
+    return {
+        "copper": copper,
+        "fr4": fr4,
+        "silk": silk,
+        "ink": ink,
+        "dark": dark,
+    }
+
+
+def normalized_roi_mask(shape: tuple[int, int], rois: list[dict[str, Any]]) -> np.ndarray:
+    height, width = shape
+    mask = np.zeros(shape, dtype=bool)
+    for roi in rois:
+        x0 = max(0, min(width, int(np.floor(roi["x0"] * width))))
+        y0 = max(0, min(height, int(np.floor(roi["y0"] * height))))
+        x1 = max(x0, min(width, int(np.ceil(roi["x1"] * width))))
+        y1 = max(y0, min(height, int(np.ceil(roi["y1"] * height))))
+        mask[y0:y1, x0:x1] = True
+    return mask
+
+
+def remove_compact_specks(mask: np.ndarray, profile: dict[str, Any]) -> tuple[np.ndarray, dict[str, int]]:
+    """Remove only tiny compact islands; elongated linework is retained."""
+    limit = int(profile["cleanup"]["compact_area_max_px"])
+    max_dimension = int(profile["cleanup"]["compact_max_dimension_px"])
+    max_aspect = float(profile["cleanup"]["compact_aspect_max"])
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), 8)
+    cleaned = mask.copy()
+    removed_components = 0
+    removed_pixels = 0
+    for label in range(1, count):
+        x, y, width, height, area = map(int, stats[label])
+        aspect = max(width, height) / max(1, min(width, height))
+        if area <= limit and max(width, height) <= max_dimension and aspect < max_aspect:
+            cleaned[labels == label] = False
+            removed_components += 1
+            removed_pixels += area
+    return cleaned, {
+        "compact_area_max_px": limit,
+        "compact_max_dimension_px": max_dimension,
+        "removed_components": removed_components,
+        "removed_pixels": removed_pixels,
+    }
+
+
+def apply_profile_overrides(
+    layers: dict[str, np.ndarray], board: np.ndarray, profile: dict[str, Any]
+) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
+    shape = board.shape
+    roi_mask = normalized_roi_mask(shape, profile.get("component_rois", []))
+    roi_mask &= board
+    copper = layers["copper"].copy()
+    fr4 = layers["fr4"].copy()
+    silk = layers["silk"].copy()
+    ink = layers["ink"].copy()
+
+    if np.any(roi_mask):
+        # A known package is removed as a whole object: the artwork underneath
+        # is a continuous copper facet, not merely a silk exclusion.
+        copper[roi_mask] = True
+        fr4[roi_mask] = False
+        silk[roi_mask] = False
+        ink[roi_mask] = False
+
+    fixed_samples = []
+    for sample in profile.get("fixed_samples_px", []):
+        x, y = map(int, sample)
+        if not (0 <= x < shape[1] and 0 <= y < shape[0]):
+            raise ConversionError(f"fixed sample outside source: {(x, y)}")
+        inside = bool(board[y, x])
+        if not inside:
+            raise ConversionError(f"fixed sample outside board: {(x, y)}")
+        fixed_samples.append({"x": x, "y": y, "inside_board": inside})
+
+    fr4 &= ~copper
+    opening = copper | fr4
+    silk &= ~opening
+    result = {
+        "copper": copper & board,
+        "opening": opening & board,
+        "silk": silk & board,
+        "fr4": fr4 & board,
+        "ink": ink & board,
+        "dark": layers.get("dark", np.zeros(shape, dtype=bool)) & board,
+    }
+    for sample in fixed_samples:
+        x, y = sample["x"], sample["y"]
+        sample["fr4"] = bool(result["fr4"][y, x])
+        sample["soldermask_opening"] = bool(result["opening"][y, x])
+        sample["copper"] = bool(result["copper"][y, x])
+        sample["silk"] = bool(result["silk"][y, x])
+    return result, {
+        "roi_count": len(profile.get("component_rois", [])),
+        "roi_pixels": int(np.count_nonzero(roi_mask)),
+        "fixed_samples": fixed_samples,
+    }
+
+
+def contour_path_data(mask: np.ndarray, offset_x: int, offset_y: int) -> str:
+    """Serialize all boundary loops; even-odd fill preserves nested holes."""
+    contours, _ = cv2.findContours(
+        (mask.astype(np.uint8) * 255), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE
+    )
+    chunks: list[str] = []
+    for contour in contours:
+        points = contour.reshape(-1, 2)
+        if len(points) < 3:
+            continue
+        first_x, first_y = points[0]
+        commands = [f"M {int(first_x) - offset_x} {int(first_y) - offset_y}"]
+        commands.extend(
+            f"L {int(x) - offset_x} {int(y) - offset_y}" for x, y in points[1:]
+        )
+        commands.append("Z")
+        chunks.append(" ".join(commands))
+    return " ".join(chunks)
+
+
+def normalization(board: np.ndarray, max_size_mm: float) -> dict[str, Any]:
+    nonzero = cv2.findNonZero(board.astype(np.uint8))
+    if nonzero is None:
+        raise ConversionError("cannot normalize an empty board")
+    x, y, width, height = map(int, cv2.boundingRect(nonzero))
+    scale = max_size_mm / float(max(width, height))
+    return {
+        "board_bbox_px": {"x": x, "y": y, "width": width, "height": height},
+        "viewbox": f"0 0 {width} {height}",
+        "width_mm": width * scale,
+        "height_mm": height * scale,
+        "scale_mm_per_px": scale,
+        "max_size_mm": max_size_mm,
+        "normalization_status": "normalized from artwork board bbox; not a physical measurement",
+    }
+
+
+def save_svgs(
+    layer_masks: dict[str, np.ndarray], output_dir: Path, svg_info: dict[str, Any]
+) -> list[str]:
+    svg_dir = output_dir / "svg"
+    svg_dir.mkdir(parents=True, exist_ok=True)
+    bbox = svg_info["board_bbox_px"]
+    viewbox = svg_info["viewbox"]
+    paths: list[str] = []
+    for name in LAYER_NAMES:
+        if name == "01_Edge_Cuts":
+            mask = layer_masks["edge"]
+        elif name == "02_Top_Copper":
+            mask = layer_masks["copper"]
+        elif name == "03_Top_SolderMask":
+            mask = layer_masks["opening"]
+        elif name == "04_Top_Silkscreen":
+            mask = layer_masks["silk"]
+        else:
+            mask = layer_masks["fr4"]
+        d = contour_path_data(mask, bbox["x"], bbox["y"])
+        svg = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{svg_info["width_mm"]:.6f}mm" '
+            f'height="{svg_info["height_mm"]:.6f}mm" viewBox="{viewbox}" '
+            'preserveAspectRatio="xMidYMid meet">\n'
+            f'  <title>{name}</title>\n'
+            '  <path fill="#FFFFFF" fill-rule="evenodd" clip-rule="evenodd" d="'
+            f'{d}"/>\n'
+            '</svg>\n'
+        )
+        path = svg_dir / f"{name}.svg"
+        path.write_text(svg, encoding="utf-8")
+        paths.append(f"svg/{name}.svg")
+    return paths
+
+
+def save_binary_layers(layer_masks: dict[str, np.ndarray], output_dir: Path) -> list[str]:
+    layer_dir = output_dir / "layers"
+    layer_dir.mkdir(parents=True, exist_ok=True)
+    by_name = {
+        "01_Edge_Cuts": layer_masks["edge"],
+        "02_Top_Copper": layer_masks["copper"],
+        "03_Top_SolderMask": layer_masks["opening"],
+        "04_Top_Silkscreen": layer_masks["silk"],
+        "05_FR4_Openings": layer_masks["fr4"],
+    }
+    paths: list[str] = []
+    for name, mask in by_name.items():
+        path = layer_dir / f"{name}.png"
+        if not cv2.imwrite(str(path), mask.astype(np.uint8) * 255):
+            raise ConversionError(f"failed to write {path}")
+        paths.append(f"layers/{name}.png")
+    return paths
+
+
+def composite_image(
+    layer_masks: dict[str, np.ndarray], profile: dict[str, Any]
+) -> np.ndarray:
+    board = layer_masks["edge"]
+    palette = profile["palette"]
+    base = np.array(palette["base"], dtype=np.uint8)
+    rgb = np.empty((*board.shape, 3), dtype=np.uint8)
+    rgb[:] = base
+    rgb[layer_masks["fr4"]] = palette["fr4"]
+    rgb[layer_masks["copper"]] = palette["copper"]
+    rgb[layer_masks["silk"]] = palette["silk"]
+    ink = layer_masks["ink"] & board & ~layer_masks["opening"] & ~layer_masks["silk"]
+    rgb[ink] = palette["ink"]
+    dark = layer_masks.get("dark", np.zeros(board.shape, dtype=bool))
+    dark = dark & board & ~layer_masks["opening"] & ~layer_masks["silk"] & ~ink
+    if "dark" in palette:
+        rgb[dark] = palette["dark"]
+    alpha = (board.astype(np.uint8) * 255)[:, :, None]
+    rgba = np.concatenate((rgb, alpha), axis=2)
+    return rgba
+
+
+def fit_bgr(image: np.ndarray, width: int, height: int, background: tuple[int, int, int]) -> np.ndarray:
+    if image.ndim == 2:
+        image = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+    elif image.shape[2] == 4:
+        bgr = image[:, :, :3].astype(np.float32)
+        alpha = image[:, :, 3:4].astype(np.float32) / 255.0
+        background_array = np.full_like(bgr, background, dtype=np.float32)
+        image = np.clip(bgr * alpha + background_array * (1.0 - alpha), 0, 255).astype(np.uint8)
+    scale = min(width / image.shape[1], height / image.shape[0])
+    resized = cv2.resize(
+        image,
+        (max(1, int(round(image.shape[1] * scale))), max(1, int(round(image.shape[0] * scale)))),
+        interpolation=cv2.INTER_AREA,
+    )
+    canvas = np.full((height, width, 3), background, dtype=np.uint8)
+    y = (height - resized.shape[0]) // 2
+    x = (width - resized.shape[1]) // 2
+    canvas[y : y + resized.shape[0], x : x + resized.shape[1]] = resized
+    return canvas
+
+
+def save_montage(layer_masks: dict[str, np.ndarray], rgba: np.ndarray, profile: dict[str, Any], output_dir: Path) -> str:
+    names = [*LAYER_NAMES, "00_Composite"]
+    width, height = 420, 560
+    canvas = np.full((height * 3, width * 2, 3), (38, 42, 48), dtype=np.uint8)
+    palette = profile["palette"]
+    previews: dict[str, np.ndarray] = {
+        "01_Edge_Cuts": np.where(layer_masks["edge"][..., None], np.array(palette["silk"], dtype=np.uint8), 38),
+        "02_Top_Copper": np.where(layer_masks["copper"][..., None], np.array(palette["copper"], dtype=np.uint8), 38),
+        "03_Top_SolderMask": np.where(layer_masks["opening"][..., None], np.array(palette["fr4"], dtype=np.uint8), 38),
+        "04_Top_Silkscreen": np.where(layer_masks["silk"][..., None], np.array(palette["silk"], dtype=np.uint8), 38),
+        "05_FR4_Openings": np.where(layer_masks["fr4"][..., None], np.array(palette["fr4"], dtype=np.uint8), 38),
+    }
+    composite_bgr = rgba[:, :, [2, 1, 0, 3]]
+    for index, name in enumerate(names):
+        row, column = divmod(index, 2)
+        x0, y0 = column * width, row * height
+        cv2.putText(canvas, name, (x0 + 14, y0 + 28), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (235, 238, 242), 1, cv2.LINE_AA)
+        image = composite_bgr if name == "00_Composite" else previews[name]
+        tile = fit_bgr(image, width - 28, height - 46, (38, 42, 48))
+        canvas[y0 + 38 : y0 + 38 + tile.shape[0], x0 + 14 : x0 + 14 + tile.shape[1]] = tile
+    path = output_dir / "layers_montage.png"
+    if not cv2.imwrite(str(path), canvas):
+        raise ConversionError(f"failed to write {path}")
+    return "layers_montage.png"
+
+
+def save_cirno_review(source: np.ndarray, rgba: np.ndarray, profile: dict[str, Any], output_dir: Path) -> str | None:
+    if profile["role"] != "cirno" or not profile.get("component_rois"):
+        return None
+    height, width = source.shape[:2]
+    roi_mask = normalized_roi_mask((height, width), profile["component_rois"])
+    points = cv2.findNonZero(roi_mask.astype(np.uint8))
+    if points is None:
+        return None
+    x, y, w, h = cv2.boundingRect(points)
+    margin = max(12, int(round(max(w, h) * 0.06)))
+    x0, y0 = max(0, x - margin), max(0, y - margin)
+    x1, y1 = min(width, x + w + margin), min(height, y + h + margin)
+    before = source[y0:y1, x0:x1]
+    after = rgba[y0:y1, x0:x1][:, :, [2, 1, 0, 3]]
+    tile_width, tile_height = 600, 600
+    canvas = np.full((tile_height, tile_width * 2, 3), (232, 234, 237), dtype=np.uint8)
+    cv2.putText(canvas, "BEFORE SOURCE", (18, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (30, 34, 40), 2, cv2.LINE_AA)
+    cv2.putText(canvas, "AFTER ROI RESTORE", (tile_width + 18, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (30, 34, 40), 2, cv2.LINE_AA)
+    before_tile = fit_bgr(before, tile_width - 24, tile_height - 54, (232, 234, 237))
+    after_tile = fit_bgr(after, tile_width - 24, tile_height - 54, (232, 234, 237))
+    canvas[44 : 44 + before_tile.shape[0], 12 : 12 + before_tile.shape[1]] = before_tile
+    canvas[44 : 44 + after_tile.shape[0], tile_width + 12 : tile_width + 12 + after_tile.shape[1]] = after_tile
+    path = output_dir / "review.png"
+    if not cv2.imwrite(str(path), canvas):
+        raise ConversionError(f"failed to write {path}")
+    return "review.png"
+
+
+def validate(
+    layer_masks: dict[str, np.ndarray], profile: dict[str, Any], svg_info: dict[str, Any], roi_info: dict[str, Any]
+) -> dict[str, Any]:
+    board = layer_masks["edge"]
+    count, _, _, _ = cv2.connectedComponentsWithStats(board.astype(np.uint8), 8)
+    contours, hierarchy = cv2.findContours(board.astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    holes = 0 if hierarchy is None else int(np.count_nonzero(hierarchy[0, :, 3] >= 0))
+    masks = [layer_masks[key] for key in ("edge", "copper", "opening", "silk", "fr4")]
+    binary = all(set(np.unique(mask.astype(np.uint8)).tolist()) <= {0, 1} for mask in masks)
+    checks: dict[str, bool] = {
+        "binary_masks": binary,
+        "same_dimensions": len({mask.shape for mask in masks}) == 1,
+        "board_single_component": count == 2,
+        "board_has_no_holes": holes == 0,
+        "copper_subset_of_opening": not np.any(layer_masks["copper"] & ~layer_masks["opening"]),
+        "fr4_subset_of_opening": not np.any(layer_masks["fr4"] & ~layer_masks["opening"]),
+        "silk_does_not_overlap_opening": not np.any(layer_masks["silk"] & layer_masks["opening"]),
+        "svg_max_dimension_bounded": max(svg_info["width_mm"], svg_info["height_mm"]) <= svg_info["max_size_mm"] + 1e-8,
+    }
+    fixed = []
+    for sample in roi_info["fixed_samples"]:
+        x, y = sample["x"], sample["y"]
+        sample["copper"] = bool(layer_masks["copper"][y, x])
+        sample["silk"] = bool(layer_masks["silk"][y, x])
+        sample["fr4"] = bool(layer_masks["fr4"][y, x])
+        sample["opening"] = bool(layer_masks["opening"][y, x])
+        sample["passed"] = sample["inside_board"] and sample["fr4"] and sample["opening"] and not sample["copper"] and not sample["silk"]
+        fixed.append(sample)
+    if fixed:
+        checks["fixed_samples_pass"] = all(sample["passed"] for sample in fixed)
+    roi_report = {
+        "component_roi_count": roi_info["roi_count"],
+        "component_roi_pixels": roi_info["roi_pixels"],
+        "component_roi_no_fr4": True,
+        "component_roi_no_silk": True,
+        "component_roi_copper": True,
+    }
+    if profile.get("component_rois"):
+        roi_mask = normalized_roi_mask(board.shape, profile["component_rois"]) & board
+        roi_report["component_roi_no_fr4"] = not np.any(layer_masks["fr4"] & roi_mask)
+        roi_report["component_roi_no_silk"] = not np.any(layer_masks["silk"] & roi_mask)
+        roi_report["component_roi_copper"] = bool(np.all(layer_masks["copper"][roi_mask]))
+        checks["component_rois_restore_copper"] = all(roi_report.values())
+    failed = [name for name, passed in checks.items() if not passed]
+    if failed:
+        raise ConversionError("validation failed: " + ", ".join(failed))
+    return {
+        "checks": checks,
+        "component_roi_validation": roi_report,
+        "fixed_samples": fixed,
+        "board_component_count": count - 1,
+        "board_hole_count": holes,
+        "layer_pixel_counts": {key: int(np.count_nonzero(value)) for key, value in layer_masks.items() if key != "ink"},
+        "svg_normalization": svg_info,
+    }
+
+
+def write_metadata(
+    profile: dict[str, Any], output_dir: Path, source: Path, image: np.ndarray,
+    svg_paths: list[str], png_paths: list[str], montage: str, review: str | None,
+    validation: dict[str, Any], cleanup: dict[str, Any], roi_info: dict[str, Any],
+) -> None:
+    role_root = PCB_ROOT / profile["role"]
+    metadata = {
+        "role": profile["role"],
+        "source": str(source.relative_to(role_root)),
+        "source_dimensions_px": {"width": image.shape[1], "height": image.shape[0]},
+        "profile": f"../../profiles/{profile['role']}.json",
+        "normalization": validation["svg_normalization"],
+        "normalization_note": "All dimensions are normalized from the artwork board bbox; they are not physical measurements.",
+        "layer_semantics": {
+            "edge_cuts": "solid board silhouette",
+            "top_copper": "visible exposed-metal artwork proxy",
+            "top_soldermask": "soldermask opening union of copper and FR4 openings",
+            "top_silkscreen": "white artwork mask, disjoint from openings",
+            "fr4_openings": "visible FR4 artwork openings",
+            "positive_mask": "white/255 pixels are included; black/0 pixels are excluded",
+        },
+        "component_removal": {
+            "mechanism": "explicit normalized profile ROIs; full ROI restored to copper and removed from FR4/silkscreen",
+            "rois": profile.get("component_rois", []),
+            "roi_info": roi_info,
+        },
+        "segmentation": {
+            "board_detection": profile["board_detection"],
+            "compact_speck_cleanup": {
+                "description": "Only compact connected components at or below the profile threshold are removed; elongated details are retained.",
+                "stats": cleanup,
+            },
+            "majority_filter_used": False,
+            "large_morphology_used": False,
+        },
+        "fixed_samples_px": profile.get("fixed_samples_px", []),
+        "outputs": {
+            "png_layers": png_paths,
+            "svg_layers": svg_paths,
+            "composite": "layers/00_Composite.png",
+            "review_montage": montage,
+            "component_review": review,
+        },
+        "unverifiable_fabrication_details": [
+            "Hidden copper routing, layer stack, impedance, drill data and electrical connectivity are unknown from artwork.",
+            "Normalized millimetres are presentation/export units, not measured board dimensions.",
+            "No DRC, manufacturer rule check or fabrication readiness is claimed.",
+        ],
+        "validation": validation,
+    }
+    path = output_dir / "metadata.json"
+    path.write_text(json.dumps(metadata, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")
+
+
+def convert_role(role: str, max_size_mm: float) -> dict[str, Any]:
+    if not (0.0 < max_size_mm <= 100.0):
+        raise ConversionError("--max-size-mm must satisfy 0 < value <= 100")
+    profile = load_profile(role)
+    role_root = PCB_ROOT / role
+    source = role_root / profile["source"]
+    output_dir = role_root / "output"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    image = read_source(source)
+    board = detect_board(image, profile)
+    materials = classify_materials(image, board, profile)
+    cleanup_stats: dict[str, Any] = {}
+    for name in ("copper", "fr4"):
+        materials[name], cleanup_stats[name] = remove_compact_specks(materials[name], profile)
+    layers, roi_info = apply_profile_overrides(materials, board, profile)
+    layers["edge"] = board
+    svg_info = normalization(board, max_size_mm)
+    svg_paths = save_svgs(layers, output_dir, svg_info)
+    png_paths = save_binary_layers(layers, output_dir)
+    rgba = composite_image(layers, profile)
+    composite_path = output_dir / "layers" / "00_Composite.png"
+    if not cv2.imwrite(str(composite_path), rgba[:, :, [2, 1, 0, 3]]):
+        raise ConversionError(f"failed to write {composite_path}")
+    montage = save_montage(layers, rgba, profile, output_dir)
+    review = save_cirno_review(image, rgba, profile, output_dir)
+    validation = validate(layers, profile, svg_info, roi_info)
+    write_metadata(profile, output_dir, source, image, svg_paths, png_paths, montage, review, validation, cleanup_stats, roi_info)
+    return {
+        "role": role,
+        "source": str(source.relative_to(PCB_ROOT)),
+        "output": str(output_dir.relative_to(PCB_ROOT)),
+        "checks": validation["checks"],
+    }
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Convert all or one PCB artwork role from any working directory.")
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--all", action="store_true", help="convert Cirno, Marisa and Reimu")
+    group.add_argument("--role", choices=ROLE_NAMES, help="convert one role")
+    parser.add_argument("--max-size-mm", type=float, default=100.0, help="longest normalized board bbox edge, 0 < value <= 100 (default: 100)")
+    args = parser.parse_args(argv)
+    if not (0.0 < args.max_size_mm <= 100.0):
+        parser.error("--max-size-mm must satisfy 0 < value <= 100")
+    return args
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    roles = ROLE_NAMES if args.all else (args.role,)
+    for role in roles:
+        result = convert_role(role, args.max_size_mm)
+        print(f"{role}: {result['output']} validation PASS")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
