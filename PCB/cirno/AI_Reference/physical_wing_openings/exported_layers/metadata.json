@@ -1,0 +1,275 @@
+{
+  "source": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/CH32V/CH32V208/MoePCB_DAPLink/PCB/cirno/AI_Reference/physical_wing_openings/generated_sunburst.png",
+  "source_dimensions_px": {
+    "width": 1024,
+    "height": 1536
+  },
+  "target_height_mm": 88.0,
+  "target_height_status": "normalization target copied from pcb_art_converter.py; not measured",
+  "svg_normalization": {
+    "board_bbox_px": {
+      "x": 86,
+      "y": 5,
+      "width": 852,
+      "height": 1513
+    },
+    "target_height_mm": 88.0,
+    "target_height_status": "normalized, not measured",
+    "scale_mm_per_px": 0.05816259087904825,
+    "width_mm": 49.55452742894911,
+    "height_mm": 88.0
+  },
+  "border_margin_mm": 0.0,
+  "board_extraction": {
+    "method": "largest connected non-magenta entity, then external-contour fill",
+    "magenta_hsv": {
+      "hue_min": 145,
+      "hue_max": 155,
+      "saturation_min": 140,
+      "value_min": 120
+    },
+    "nonmagenta_largest_component_area_px": 669351,
+    "nonmagenta_component_count": 1,
+    "internal_holes_filled": true,
+    "wing_gaps_are_not_cutouts": true
+  },
+  "segmentation": {
+    "green_hsv": {
+      "hue_min": 22,
+      "hue_max": 52,
+      "saturation_min": 45,
+      "value_min": 35,
+      "value_max": 220
+    },
+    "silver_hsv": {
+      "saturation_max": 45,
+      "value_min": 70,
+      "value_max": 218
+    },
+    "white_hsv": {
+      "saturation_max": 45,
+      "value_min": 220
+    },
+    "dark_navy_hsv": {
+      "hue_min": 95,
+      "hue_max": 125,
+      "saturation_min": 110,
+      "value_max": 130
+    },
+    "no_majority_filter": true,
+    "no_large_morphological_bridge": true,
+    "compact_speck_cleanup": "remove connected components <=6 px when aspect ratio is below 3; elongated components and larger details are preserved"
+  },
+  "manual_led_silkscreen_exclusion_rois": [
+    {
+      "name": "left_upper_led",
+      "x0": 250,
+      "y0": 525,
+      "x1": 292,
+      "y1": 588
+    },
+    {
+      "name": "left_middle_led",
+      "x0": 205,
+      "y0": 642,
+      "x1": 243,
+      "y1": 704
+    },
+    {
+      "name": "left_lower_led",
+      "x0": 225,
+      "y0": 758,
+      "x1": 263,
+      "y1": 819
+    },
+    {
+      "name": "right_upper_led",
+      "x0": 730,
+      "y0": 525,
+      "x1": 772,
+      "y1": 588
+    },
+    {
+      "name": "right_middle_led",
+      "x0": 765,
+      "y0": 642,
+      "x1": 805,
+      "y1": 704
+    },
+    {
+      "name": "right_lower_led",
+      "x0": 744,
+      "y0": 758,
+      "x1": 785,
+      "y1": 819
+    }
+  ],
+  "fixed_wing_gap_samples": [
+    {
+      "name": "left_upper_middle_gap",
+      "x": 245,
+      "y": 605
+    },
+    {
+      "name": "left_middle_lower_gap",
+      "x": 220,
+      "y": 730
+    },
+    {
+      "name": "right_upper_middle_gap",
+      "x": 780,
+      "y": 605
+    },
+    {
+      "name": "right_middle_lower_gap",
+      "x": 800,
+      "y": 735
+    }
+  ],
+  "palette_rgb": {
+    "blue": [
+      7,
+      90,
+      160
+    ],
+    "white": [
+      255,
+      255,
+      255
+    ],
+    "silver": [
+      153,
+      153,
+      153
+    ],
+    "olive_green": [
+      167,
+      170,
+      99
+    ],
+    "dark_navy": [
+      3,
+      43,
+      80
+    ]
+  },
+  "outputs": {
+    "binary_layers": [
+      "layers/01_Edge_Cuts.png",
+      "layers/02_Top_Copper.png",
+      "layers/03_Top_SolderMask.png",
+      "layers/04_Top_Silkscreen.png",
+      "layers/05_FR4_Openings.png"
+    ],
+    "composite": "layers/00_Composite.png",
+    "svg_layers": [
+      "svg/01_Edge_Cuts.svg",
+      "svg/02_Top_Copper.svg",
+      "svg/03_Top_SolderMask.svg",
+      "svg/04_Top_Silkscreen.svg",
+      "svg/05_FR4_Openings.svg"
+    ],
+    "dxf_exported": false,
+    "dxf_status": "not exported; ezdxf is unavailable in this environment",
+    "review_montage": "layers_montage.png",
+    "comparison": "comparison.png"
+  },
+  "known_limitations": [
+    "Top copper is the visible silver-gray art proxy; hidden copper connectivity is unknown.",
+    "88 mm is a requested normalization target, not a measured board dimension.",
+    "No 2.5 mm border was added.",
+    "The six LED exclusion rectangles are manual review ROIs and should be checked against fabrication footprints.",
+    "SVG files are filled boundary-loop paths with evenodd holes; no DXF filled entities are claimed.",
+    "This is an artwork-derived review export, not a fabrication-ready DRC-checked PCB design."
+  ],
+  "validation": {
+    "checks": {
+      "dimensions_equal": true,
+      "binary_layer_pngs": true,
+      "board_single_component": true,
+      "board_has_no_holes": true,
+      "copper_subset_of_soldermask_opening": true,
+      "silkscreen_does_not_overlap_opening": true,
+      "fr4_subset_of_soldermask_opening": true,
+      "fixed_wing_gap_samples_pass": true,
+      "composite_alpha_binary": true,
+      "composite_flat_palette": true,
+      "svg_mm_dimensions_and_evenodd_bbox": true
+    },
+    "fixed_wing_gap_samples": [
+      {
+        "name": "left_upper_middle_gap",
+        "x": 245,
+        "y": 605,
+        "inside_board": true,
+        "in_fr4": true,
+        "in_soldermask_opening": true,
+        "passed": true
+      },
+      {
+        "name": "left_middle_lower_gap",
+        "x": 220,
+        "y": 730,
+        "inside_board": true,
+        "in_fr4": true,
+        "in_soldermask_opening": true,
+        "passed": true
+      },
+      {
+        "name": "right_upper_middle_gap",
+        "x": 780,
+        "y": 605,
+        "inside_board": true,
+        "in_fr4": true,
+        "in_soldermask_opening": true,
+        "passed": true
+      },
+      {
+        "name": "right_middle_lower_gap",
+        "x": 800,
+        "y": 735,
+        "inside_board": true,
+        "in_fr4": true,
+        "in_soldermask_opening": true,
+        "passed": true
+      }
+    ],
+    "layer_pixel_counts": {
+      "01_Edge_Cuts": 669351,
+      "02_Top_Copper": 191200,
+      "03_Top_SolderMask": 235351,
+      "04_Top_Silkscreen": 176161,
+      "05_FR4_Openings": 44170
+    },
+    "board_component_count": 1,
+    "board_hole_count": 0,
+    "composite_visible_colors": 5,
+    "speck_cleanup": {
+      "silver": {
+        "small_components_before": 931,
+        "small_components_after": 21,
+        "removed_compact_components": 910,
+        "removed_pixels": 1037
+      },
+      "green": {
+        "small_components_before": 44,
+        "small_components_after": 6,
+        "removed_compact_components": 38,
+        "removed_pixels": 76
+      }
+    },
+    "svg_normalization": {
+      "board_bbox_px": {
+        "x": 86,
+        "y": 5,
+        "width": 852,
+        "height": 1513
+      },
+      "target_height_mm": 88.0,
+      "target_height_status": "normalized, not measured",
+      "scale_mm_per_px": 0.05816259087904825,
+      "width_mm": 49.55452742894911,
+      "height_mm": 88.0
+    }
+  }
+}
