@@ -21,6 +21,7 @@
     "normalization_status": "normalized from artwork board bbox; not a physical measurement"
   },
   "normalization_note": "All dimensions are normalized from the artwork board bbox; they are not physical measurements.",
+  "dxf_note": "DXF exports contain closed boundary loops, not filled copper areas. Import them as regions with holes handled by the target EDA software before use.",
   "layer_semantics": {
     "edge_cuts": "solid board silhouette",
     "top_copper": "visible exposed-metal artwork proxy",
@@ -187,6 +188,15 @@
       "svg/04_Top_Silkscreen.svg",
       "svg/05_FR4_Openings.svg"
     ],
+    "dxf_layers": [
+      "dxf/01_Edge_Cuts.dxf",
+      "dxf/02_Top_Copper.dxf",
+      "dxf/03_Top_SolderMask.dxf",
+      "dxf/04_Top_Silkscreen.dxf",
+      "dxf/05_FR4_Openings.dxf",
+      "dxf/PCB_ART_ALL_LAYERS.dxf"
+    ],
+    "dxf_merged": "dxf/PCB_ART_ALL_LAYERS.dxf",
     "composite": "layers/00_Composite.png",
     "review_montage": "layers_montage.png",
     "component_review": "review.png"

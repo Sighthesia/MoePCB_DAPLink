@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,58 @@ import numpy as np
 PCB_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PCB_ROOT / "tools"))
 import convert
+
+
+def read_dxf_pairs(path: Path) -> list[tuple[str, str]]:
+    lines = path.read_text(encoding="ascii").splitlines()
+    if len(lines) % 2:
+        raise AssertionError(f"odd DXF group-code count: {path}")
+    return list(zip(lines[::2], lines[1::2]))
+
+
+def dxf_handle_report(path: Path) -> tuple[list[str], list[str], int]:
+    pairs = read_dxf_pairs(path)
+    definitions: list[str] = []
+    references: list[str] = []
+    handseed = 0
+    for index, (code, value) in enumerate(pairs):
+        if code == "5":
+            if index and pairs[index - 1] == ("9", "$HANDSEED"):
+                handseed = int(value, 16)
+            else:
+                definitions.append(value.upper())
+        elif code == "330":
+            references.append(value.upper())
+    return definitions, references, handseed
+
+
+def read_lwpolylines(path: Path) -> tuple[list[str], list[dict[str, object]]]:
+    pairs = read_dxf_pairs(path)
+    entities: list[dict[str, object]] = []
+    index = 0
+    while index < len(pairs):
+        code, value = pairs[index]
+        if code != "0" or value != "LWPOLYLINE":
+            index += 1
+            continue
+        entity: dict[str, object] = {"layer": None, "closed": False, "points": []}
+        points: list[tuple[float, float]] = []
+        index += 1
+        while index < len(pairs) and pairs[index][0] != "0":
+            code, value = pairs[index]
+            if code == "8":
+                entity["layer"] = value
+            elif code == "70":
+                entity["closed"] = bool(int(value) & 1)
+            elif code == "10":
+                if index + 1 >= len(pairs) or pairs[index + 1][0] != "20":
+                    raise AssertionError(f"LWPOLYLINE missing Y coordinate: {path}")
+                points.append((float(value), float(pairs[index + 1][1])))
+                index += 1
+            index += 1
+        entity["points"] = points
+        entities.append(entity)
+    return [value for code, value in pairs if code == "9"], entities
 
 
 class ConverterTests(unittest.TestCase):
@@ -59,6 +112,123 @@ class ConverterTests(unittest.TestCase):
         self.assertGreaterEqual(edge_path.count("M "), 2)
         self.assertTrue(all(re.search(r'width="[0-9.]+mm"', text) for text in texts))
         self.assertLessEqual(max(info["width_mm"], info["height_mm"]), 100.0)
+
+    def test_dxf_preserves_nested_closed_loops_and_mm_coordinates(self) -> None:
+        mask = np.zeros((36, 48), dtype=bool)
+        mask[3:33, 4:44] = True
+        mask[8:28, 10:38] = False
+        mask[12:24, 15:33] = True
+        mask[16:20, 20:28] = False
+        bbox_info = convert.normalization(mask, 100.0)
+        layers = {
+            "edge": mask,
+            "copper": mask,
+            "opening": np.zeros_like(mask),
+            "silk": np.zeros_like(mask),
+            "fr4": np.zeros_like(mask),
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            paths = convert.save_dxf(layers, root, bbox_info)
+            edge_path = root / "dxf" / "01_Edge_Cuts.dxf"
+            merged_path = root / paths[-1]
+            headers, edge_entities = read_lwpolylines(edge_path)
+            _, merged_entities = read_lwpolylines(merged_path)
+            text = edge_path.read_text(encoding="ascii")
+            self.assertIn("$INSUNITS\n70\n4", text)
+            self.assertIn("$MEASUREMENT\n70\n1", text)
+            self.assertTrue(
+                {
+                    "$ACADVER", "$DWGCODEPAGE", "$INSUNITS", "$MEASUREMENT",
+                    "$EXTMIN", "$EXTMAX",
+                }.issubset(headers)
+            )
+            self.assertRegex(text, r"\$ACADVER\n1\nAC1015")
+            self.assertRegex(text, r"\$INSUNITS\n70\n4")
+            self.assertRegex(text, r"\$MEASUREMENT\n70\n1")
+            self.assertEqual(len(edge_entities), 4)
+            self.assertEqual(len(merged_entities), 8)
+            self.assertTrue(all(entity["closed"] for entity in merged_entities))
+            self.assertTrue(all(entity["layer"] in convert.LAYER_NAMES for entity in merged_entities))
+
+            points = [point for entity in edge_entities for point in entity["points"]]
+            xs = [point[0] for point in points]
+            ys = [point[1] for point in points]
+            bbox = bbox_info["board_bbox_px"]
+            scale = bbox_info["scale_mm_per_px"]
+            self.assertAlmostEqual(min(xs), 0.0)
+            self.assertAlmostEqual(max(xs), (bbox["width"] - 1) * scale)
+            self.assertAlmostEqual(min(ys), 0.0)
+            self.assertAlmostEqual(max(ys), (bbox["height"] - 1) * scale)
+            self.assertAlmostEqual(max(xs), (bbox["width"] - 1) * scale)
+            self.assertAlmostEqual(max(ys), (bbox["height"] - 1) * scale)
+            self.assertIn((0.0, max(ys)), points)
+            self.assertIn((0.0, min(ys)), points)
+            self.assertLessEqual(max(max(xs), max(ys)), 100.0)
+
+    def test_dxf_handles_are_unique_and_references_resolve(self) -> None:
+        empty_board = np.zeros((24, 24), dtype=bool)
+        empty_board[2:22, 2:22] = True
+        few = np.zeros((24, 24), dtype=bool)
+        few[4:20, 4:20] = True
+        many = np.zeros((88, 88), dtype=bool)
+        for y in range(2, 82, 8):
+            for x in range(2, 82, 8):
+                many[y : y + 3, x : x + 3] = True
+        cases = (
+            ("empty", empty_board, {key: np.zeros_like(empty_board) for key in convert.LAYER_MASK_KEYS.values()}, 0),
+            ("few", few, {"edge": few, "copper": np.zeros_like(few), "opening": np.zeros_like(few), "silk": np.zeros_like(few), "fr4": np.zeros_like(few)}, 1),
+            ("many", many, {"edge": many, "copper": np.zeros_like(many), "opening": np.zeros_like(many), "silk": np.zeros_like(many), "fr4": np.zeros_like(many)}, 100),
+        )
+        for case, board, layers, expected_entities in cases:
+            with self.subTest(case=case):
+                with tempfile.TemporaryDirectory() as temp:
+                    root = Path(temp)
+                    convert.save_dxf(layers, root, convert.normalization(board, 100.0))
+                    path = root / "dxf" / "PCB_ART_ALL_LAYERS.dxf"
+                    definitions, references, handseed = dxf_handle_report(path)
+                    self.assertEqual(len(definitions), len(set(definitions)))
+                    self.assertTrue(all(reference == "0" or reference in definitions for reference in references))
+                    self.assertGreater(handseed, max(int(handle, 16) for handle in definitions))
+                    self.assertEqual(len(read_lwpolylines(path)[1]), expected_entities)
+
+    def test_dxf_imports_in_independent_freecad_parser(self) -> None:
+        freecadcmd = shutil.which("freecadcmd")
+        if not freecadcmd:
+            self.skipTest("FreeCAD CLI is not installed")
+        mask = np.zeros((30, 36), dtype=bool)
+        mask[2:28, 3:33] = True
+        mask[7:23, 8:28] = False
+        mask[11:19, 13:23] = True
+        layers = {
+            "edge": mask,
+            "copper": np.zeros_like(mask),
+            "opening": np.zeros_like(mask),
+            "silk": np.zeros_like(mask),
+            "fr4": np.zeros_like(mask),
+        }
+        info = convert.normalization(mask, 100.0)
+        with tempfile.TemporaryDirectory() as temp:
+            convert.save_dxf(layers, Path(temp), info)
+            dxf_path = Path(temp) / "dxf" / "01_Edge_Cuts.dxf"
+            draft_path = Path(freecadcmd).resolve().parents[1] / "Mod" / "Draft"
+            script = (
+                "import sys; sys.path.append(" + repr(str(draft_path)) + "); "
+                "import importDXF; doc = importDXF.open(" + repr(str(dxf_path)) + "); "
+                "print('DXF_TEST_OBJECTS', len(doc.Objects))"
+            )
+            result = subprocess.run(
+                [freecadcmd, "-c", script],
+                cwd=temp,
+                text=True,
+                capture_output=True,
+                check=True,
+                timeout=60,
+            )
+        self.assertIn("File units: Millimeters", result.stdout)
+        self.assertIn("LWPOLYLINE: 3", result.stdout)
+        self.assertIn("DXF_TEST_OBJECTS 3", result.stdout)
+        self.assertIn("Unsupported features:\n  (none)", result.stdout)
 
     def test_cirno_fixed_wing_gaps_and_led_rois(self) -> None:
         board = self.layer("cirno", "01_Edge_Cuts")
@@ -167,7 +337,7 @@ class ConverterTests(unittest.TestCase):
         self.assertTrue(np.all(rgb[visible_dark] == np.array([0, 0, 0], dtype=np.uint8)))
 
     def test_role_exports_are_deterministic(self) -> None:
-        selected = ("layers/00_Composite.png", "layers/02_Top_Copper.png", "layers/05_FR4_Openings.png", "svg/02_Top_Copper.svg", "metadata.json")
+        selected = ("layers/00_Composite.png", "layers/02_Top_Copper.png", "layers/05_FR4_Openings.png", "svg/02_Top_Copper.svg", "dxf/02_Top_Copper.dxf", "dxf/PCB_ART_ALL_LAYERS.dxf", "metadata.json")
         for role in convert.ROLE_NAMES:
             output = self.output(role)
             first = {name: hashlib.sha256((output / name).read_bytes()).hexdigest() for name in selected}
@@ -175,19 +345,56 @@ class ConverterTests(unittest.TestCase):
             second = {name: hashlib.sha256((output / name).read_bytes()).hexdigest() for name in selected}
             self.assertEqual(first, second, role)
 
+    def test_role_dxf_layers_match_merged_file_and_normalization(self) -> None:
+        for role in convert.ROLE_NAMES:
+            output = self.output(role) / "dxf"
+            single_paths = [output / f"{name}.dxf" for name in convert.LAYER_NAMES]
+            merged_path = output / "PCB_ART_ALL_LAYERS.dxf"
+            singles = [read_lwpolylines(path)[1] for path in single_paths]
+            merged = read_lwpolylines(merged_path)[1]
+            self.assertEqual(len(merged), sum(map(len, singles)), role)
+            self.assertEqual(
+                [entity["layer"] for group in singles for entity in group],
+                [entity["layer"] for entity in merged],
+                role,
+            )
+            offset = 0
+            for single_group in singles:
+                merged_group = merged[offset : offset + len(single_group)]
+                self.assertEqual(single_group, merged_group, role)
+                offset += len(single_group)
+            normalization = json.loads((self.output(role) / "metadata.json").read_text())["normalization"]
+            for path in [*single_paths, merged_path]:
+                text = path.read_text(encoding="ascii")
+                self.assertIn("$INSUNITS\n70\n4", text)
+                self.assertIn("$MEASUREMENT\n70\n1", text)
+                entities = read_lwpolylines(path)[1]
+                coords = [point for entity in entities for point in entity["points"]]
+                self.assertTrue(all(entity["closed"] for entity in entities), role)
+                self.assertLessEqual(max(max(x, y) for x, y in coords), 100.0, role)
+                if path.name == "01_Edge_Cuts.dxf":
+                    self.assertAlmostEqual(max(x for x, _ in coords), (normalization["board_bbox_px"]["width"] - 1) * normalization["scale_mm_per_px"], places=7)
+                    self.assertAlmostEqual(max(y for _, y in coords), (normalization["board_bbox_px"]["height"] - 1) * normalization["scale_mm_per_px"], places=7)
+            metadata = json.loads((self.output(role) / "metadata.json").read_text())
+            self.assertIn("closed boundary loops", metadata["dxf_note"])
+            self.assertEqual(len(metadata["outputs"]["dxf_layers"]), 6)
+
     def test_size_argument_rejects_above_limit(self) -> None:
         with self.assertRaises(SystemExit):
             convert.parse_args(["--role", "cirno", "--max-size-mm", "100.01"])
 
     def test_cli_works_from_an_unrelated_working_directory(self) -> None:
         result = subprocess.run(
-            [sys.executable, str(PCB_ROOT / "tools" / "convert.py"), "--role", "cirno"],
+            [sys.executable, str(PCB_ROOT / "tools" / "convert.py"), "--all"],
             cwd="/tmp",
             text=True,
             capture_output=True,
             check=True,
         )
-        self.assertIn("cirno: cirno/output validation PASS", result.stdout)
+        for role in convert.ROLE_NAMES:
+            self.assertIn(f"{role}: {role}/output validation PASS", result.stdout)
+            dxf_dir = self.output(role) / "dxf"
+            self.assertEqual(len(list(dxf_dir.glob("*.dxf"))), 6)
 
 
 if __name__ == "__main__":

@@ -11,7 +11,9 @@ python3 /abs/path/to/PCB/tools/convert.py --all --max-size-mm 90
 python3 -m unittest discover -s /abs/path/to/PCB/tests -v
 ```
 
-`--max-size-mm` 必须满足 `0 < 值 <= 100`。默认将源图中提取出的 board bbox 最长边归一到 100 mm；这是导出归一化，不是实测尺寸。每角色的 `output/` 含五层二值 PNG、五层 SVG、合成图、图层拼图和 `metadata.json`；Cirno 另有 LED ROI 前后对照 `review.png`。SVG 使用 mm 尺寸、统一 bbox/viewBox 和 even-odd 填充保留嵌套孔洞。
+`--max-size-mm` 必须满足 `0 < 值 <= 100`。默认将源图中提取出的 board bbox 最长边归一到 100 mm；这是导出归一化，不是实测尺寸。每角色的 `output/` 含五层二值 PNG、五层 SVG、五层独立 DXF、五层合并 DXF `dxf/PCB_ART_ALL_LAYERS.dxf`、合成图、图层拼图和 `metadata.json`；Cirno 另有 LED ROI 前后对照 `review.png`。SVG 与 DXF 共享图层轮廓和 board bbox/比例；DXF 使用 mm、板框左下为原点、Y 轴向上，并将孔洞作为独立闭合边界环保留。
+
+DXF 表示的是轮廓环，不是自动填充的铜皮。导入 EDA 后，应按目标软件的方式将外环和孔洞边界构造成区域；不要把孔洞单独当作填充区域。
 
 ## 图层语义
 

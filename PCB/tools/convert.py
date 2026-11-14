@@ -26,6 +26,13 @@ LAYER_NAMES = (
     "04_Top_Silkscreen",
     "05_FR4_Openings",
 )
+LAYER_MASK_KEYS = {
+    "01_Edge_Cuts": "edge",
+    "02_Top_Copper": "copper",
+    "03_Top_SolderMask": "opening",
+    "04_Top_Silkscreen": "silk",
+    "05_FR4_Openings": "fr4",
+}
 
 
 class ConversionError(RuntimeError):
@@ -312,21 +319,30 @@ def apply_profile_overrides(
     }
 
 
-def contour_path_data(mask: np.ndarray, offset_x: int, offset_y: int) -> str:
-    """Serialize all boundary loops; even-odd fill preserves nested holes."""
+def contour_loops(
+    mask: np.ndarray, offset_x: int, offset_y: int
+) -> list[list[tuple[int, int]]]:
+    """Return every closed mask boundary, including holes and nested islands."""
     contours, _ = cv2.findContours(
         (mask.astype(np.uint8) * 255), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE
     )
+    return [
+        [(int(x) - offset_x, int(y) - offset_y) for x, y in contour.reshape(-1, 2)]
+        for contour in contours
+        if len(contour) >= 3
+    ]
+
+
+def layer_masks_by_name(layer_masks: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+    return {name: layer_masks[key] for name, key in LAYER_MASK_KEYS.items()}
+
+
+def contour_path_data(mask: np.ndarray, offset_x: int, offset_y: int) -> str:
+    """Serialize all boundary loops; even-odd fill preserves nested holes."""
     chunks: list[str] = []
-    for contour in contours:
-        points = contour.reshape(-1, 2)
-        if len(points) < 3:
-            continue
-        first_x, first_y = points[0]
-        commands = [f"M {int(first_x) - offset_x} {int(first_y) - offset_y}"]
-        commands.extend(
-            f"L {int(x) - offset_x} {int(y) - offset_y}" for x, y in points[1:]
-        )
+    for points in contour_loops(mask, offset_x, offset_y):
+        commands = [f"M {points[0][0]} {points[0][1]}"]
+        commands.extend(f"L {x} {y}" for x, y in points[1:])
         commands.append("Z")
         chunks.append(" ".join(commands))
     return " ".join(chunks)
@@ -357,17 +373,7 @@ def save_svgs(
     bbox = svg_info["board_bbox_px"]
     viewbox = svg_info["viewbox"]
     paths: list[str] = []
-    for name in LAYER_NAMES:
-        if name == "01_Edge_Cuts":
-            mask = layer_masks["edge"]
-        elif name == "02_Top_Copper":
-            mask = layer_masks["copper"]
-        elif name == "03_Top_SolderMask":
-            mask = layer_masks["opening"]
-        elif name == "04_Top_Silkscreen":
-            mask = layer_masks["silk"]
-        else:
-            mask = layer_masks["fr4"]
+    for name, mask in layer_masks_by_name(layer_masks).items():
         d = contour_path_data(mask, bbox["x"], bbox["y"])
         svg = (
             '<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -385,16 +391,129 @@ def save_svgs(
     return paths
 
 
+def dxf_document(
+    layers: dict[str, list[list[tuple[int, int]]]], svg_info: dict[str, Any]
+) -> str:
+    """Build a deterministic ASCII R2000 DXF containing closed boundary loops."""
+    scale = svg_info["scale_mm_per_px"]
+    bbox = svg_info["board_bbox_px"]
+    height = bbox["height"]
+    minimum_x = 0.0
+    minimum_y = 0.0
+    maximum_x = (bbox["width"] - 1) * scale
+    maximum_y = (bbox["height"] - 1) * scale
+    entity_count = sum(len(loop) >= 3 for loops in layers.values() for loop in loops)
+    reserved_handles = {
+        0x02, 0x05, 0x09,
+        0x14, 0x15, 0x16,
+        0x1F, 0x20, 0x23, 0x24, 0x25, 0x26,
+        *range(0x30, 0x31 + len(layers)),
+    }
+    entity_handle_start = 0x100
+    max_entity_handle = entity_handle_start + entity_count - 1 if entity_count else 0
+    max_handle = max(max(reserved_handles), max_entity_handle)
+    handseed = max_handle + 1
+    lines = [
+        "0", "SECTION", "2", "HEADER",
+        "9", "$ACADVER", "1", "AC1015",
+        "9", "$HANDSEED", "5", f"{handseed:X}",
+        "9", "$DWGCODEPAGE", "3", "UTF-8",
+        "9", "$INSUNITS", "70", "4",
+        "9", "$MEASUREMENT", "70", "1",
+        "9", "$EXTMIN", "10", f"{minimum_x:.9f}", "20", f"{minimum_y:.9f}", "30", "0.0",
+        "9", "$EXTMAX", "10", f"{maximum_x:.9f}", "20", f"{maximum_y:.9f}", "30", "0.0",
+        "0", "ENDSEC",
+        "0", "SECTION", "2", "TABLES",
+        "0", "TABLE", "2", "LTYPE", "5", "5", "330", "0", "100", "AcDbSymbolTable", "70", "3",
+    ]
+    for handle, (name, description) in enumerate(
+        (("BYBLOCK", ""), ("BYLAYER", ""), ("CONTINUOUS", "Solid line")), start=0x14
+    ):
+        lines.extend((
+            "0", "LTYPE", "5", f"{handle:X}", "330", "5",
+            "100", "AcDbSymbolTableRecord", "100", "AcDbLinetypeTableRecord",
+            "2", name, "70", "0", "3", description, "72", "65", "73", "0", "40", "0.0",
+        ))
+    lines.extend((
+        "0", "ENDTAB", "0", "TABLE", "2", "LAYER", "5", "2", "330", "0",
+        "100", "AcDbSymbolTable", "70", str(len(layers) + 1),
+        "0", "LAYER", "5", "30", "330", "2",
+        "100", "AcDbSymbolTableRecord", "100", "AcDbLayerTableRecord",
+        "2", "0", "70", "0", "62", "7", "6", "CONTINUOUS",
+    ))
+    for index, name in enumerate(layers, start=1):
+        lines.extend((
+            "0", "LAYER", "5", f"{0x30 + index:X}", "330", "2",
+            "100", "AcDbSymbolTableRecord", "100", "AcDbLayerTableRecord",
+            "2", name, "70", "0", "62", str(index), "6", "CONTINUOUS",
+        ))
+    lines.extend((
+        "0", "ENDTAB",
+        "0", "TABLE", "2", "BLOCK_RECORD", "5", "9", "330", "0",
+        "100", "AcDbSymbolTable", "70", "2",
+        "0", "BLOCK_RECORD", "5", "1F", "330", "9", "100", "AcDbSymbolTableRecord",
+        "100", "AcDbBlockTableRecord", "2", "*Model_Space", "70", "0", "280", "1", "281", "0",
+        "0", "BLOCK_RECORD", "5", "20", "330", "9", "100", "AcDbSymbolTableRecord",
+        "100", "AcDbBlockTableRecord", "2", "*Paper_Space", "70", "0", "280", "1", "281", "0",
+        "0", "ENDTAB",
+        "0", "ENDSEC",
+        "0", "SECTION", "2", "BLOCKS",
+        "0", "BLOCK", "5", "23", "330", "1F", "100", "AcDbEntity", "8", "0",
+        "100", "AcDbBlockBegin", "2", "*Model_Space", "70", "0", "10", "0.0", "20", "0.0", "30", "0.0",
+        "3", "*Model_Space", "1", "",
+        "0", "ENDBLK", "5", "24", "330", "1F", "100", "AcDbEntity", "8", "0", "100", "AcDbBlockEnd",
+        "0", "BLOCK", "5", "25", "330", "20", "100", "AcDbEntity", "8", "0",
+        "100", "AcDbBlockBegin", "2", "*Paper_Space", "70", "0", "10", "0.0", "20", "0.0", "30", "0.0",
+        "3", "*Paper_Space", "1", "",
+        "0", "ENDBLK", "5", "26", "330", "20", "100", "AcDbEntity", "8", "0", "100", "AcDbBlockEnd",
+        "0", "ENDSEC",
+        "0", "SECTION", "2", "ENTITIES",
+    ))
+    handle = entity_handle_start - 1
+    for name, loops in layers.items():
+        for loop in loops:
+            if len(loop) < 3:
+                continue
+            handle += 1
+            lines.extend((
+                "0", "LWPOLYLINE", "5", f"{handle:X}", "330", "1F",
+                "100", "AcDbEntity", "8", name, "100", "AcDbPolyline",
+                "90", str(len(loop)), "70", "1",
+            ))
+            for x, y in loop:
+                lines.extend((
+                    "10", f"{x * scale:.9f}",
+                    "20", f"{(height - 1 - y) * scale:.9f}",
+                ))
+    lines.extend(("0", "ENDSEC", "0", "EOF", ""))
+    return "\n".join(lines)
+
+
+def save_dxf(
+    layer_masks: dict[str, np.ndarray], output_dir: Path, svg_info: dict[str, Any]
+) -> list[str]:
+    dxf_dir = output_dir / "dxf"
+    dxf_dir.mkdir(parents=True, exist_ok=True)
+    bbox = svg_info["board_bbox_px"]
+    loops = {
+        name: contour_loops(mask, bbox["x"], bbox["y"])
+        for name, mask in layer_masks_by_name(layer_masks).items()
+    }
+    paths: list[str] = []
+    for name, layer_loops in loops.items():
+        path = dxf_dir / f"{name}.dxf"
+        path.write_text(dxf_document({name: layer_loops}, svg_info), encoding="ascii", newline="\n")
+        paths.append(f"dxf/{path.name}")
+    merged = dxf_dir / "PCB_ART_ALL_LAYERS.dxf"
+    merged.write_text(dxf_document(loops, svg_info), encoding="ascii", newline="\n")
+    paths.append(f"dxf/{merged.name}")
+    return paths
+
+
 def save_binary_layers(layer_masks: dict[str, np.ndarray], output_dir: Path) -> list[str]:
     layer_dir = output_dir / "layers"
     layer_dir.mkdir(parents=True, exist_ok=True)
-    by_name = {
-        "01_Edge_Cuts": layer_masks["edge"],
-        "02_Top_Copper": layer_masks["copper"],
-        "03_Top_SolderMask": layer_masks["opening"],
-        "04_Top_Silkscreen": layer_masks["silk"],
-        "05_FR4_Openings": layer_masks["fr4"],
-    }
+    by_name = layer_masks_by_name(layer_masks)
     paths: list[str] = []
     for name, mask in by_name.items():
         path = layer_dir / f"{name}.png"
@@ -560,7 +679,8 @@ def validate(
 
 def write_metadata(
     profile: dict[str, Any], output_dir: Path, source: Path, image: np.ndarray,
-    svg_paths: list[str], png_paths: list[str], montage: str, review: str | None,
+    svg_paths: list[str], dxf_paths: list[str], png_paths: list[str],
+    montage: str, review: str | None,
     validation: dict[str, Any], cleanup: dict[str, Any], roi_info: dict[str, Any],
 ) -> None:
     role_root = PCB_ROOT / profile["role"]
@@ -571,6 +691,7 @@ def write_metadata(
         "profile": f"../../profiles/{profile['role']}.json",
         "normalization": validation["svg_normalization"],
         "normalization_note": "All dimensions are normalized from the artwork board bbox; they are not physical measurements.",
+        "dxf_note": "DXF exports contain closed boundary loops, not filled copper areas. Import them as regions with holes handled by the target EDA software before use.",
         "layer_semantics": {
             "edge_cuts": "solid board silhouette",
             "top_copper": "visible exposed-metal artwork proxy",
@@ -597,6 +718,8 @@ def write_metadata(
         "outputs": {
             "png_layers": png_paths,
             "svg_layers": svg_paths,
+            "dxf_layers": dxf_paths,
+            "dxf_merged": dxf_paths[-1],
             "composite": "layers/00_Composite.png",
             "review_montage": montage,
             "component_review": review,
@@ -630,6 +753,7 @@ def convert_role(role: str, max_size_mm: float) -> dict[str, Any]:
     layers["edge"] = board
     svg_info = normalization(board, max_size_mm)
     svg_paths = save_svgs(layers, output_dir, svg_info)
+    dxf_paths = save_dxf(layers, output_dir, svg_info)
     png_paths = save_binary_layers(layers, output_dir)
     rgba = composite_image(layers, profile)
     composite_path = output_dir / "layers" / "00_Composite.png"
@@ -638,7 +762,10 @@ def convert_role(role: str, max_size_mm: float) -> dict[str, Any]:
     montage = save_montage(layers, rgba, profile, output_dir)
     review = save_cirno_review(image, rgba, profile, output_dir)
     validation = validate(layers, profile, svg_info, roi_info)
-    write_metadata(profile, output_dir, source, image, svg_paths, png_paths, montage, review, validation, cleanup_stats, roi_info)
+    write_metadata(
+        profile, output_dir, source, image, svg_paths, dxf_paths, png_paths,
+        montage, review, validation, cleanup_stats, roi_info,
+    )
     return {
         "role": role,
         "source": str(source.relative_to(PCB_ROOT)),
