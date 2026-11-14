@@ -11,6 +11,8 @@ import argparse
 import json
 from pathlib import Path
 import shutil
+import subprocess
+import tempfile
 from typing import Any
 
 import cv2
@@ -319,30 +321,94 @@ def apply_profile_overrides(
     }
 
 
-def contour_loops(
-    mask: np.ndarray, offset_x: int, offset_y: int
-) -> list[list[tuple[int, int]]]:
-    """Return every closed mask boundary, including holes and nested islands."""
-    contours, _ = cv2.findContours(
-        (mask.astype(np.uint8) * 255), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE
-    )
-    return [
-        [(int(x) - offset_x, int(y) - offset_y) for x, y in contour.reshape(-1, 2)]
-        for contour in contours
-        if len(contour) >= 3
-    ]
-
-
 def layer_masks_by_name(layer_masks: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
     return {name: layer_masks[key] for name, key in LAYER_MASK_KEYS.items()}
 
 
+VECTOR_TRACE = {
+    "engine": "Potrace",
+    "source": "https://potrace.sourceforge.net/potrace.pdf (Peter Selinger, Potrace: a polygon-based tracing algorithm)",
+    "version": "1.16",
+    "turdsize": 0,
+    "alphamax": 0.8,
+    "opttolerance_px": 0.2,
+    "turnpolicy": "black",
+    "backend": "geojson",
+    "coordinate_system": "mask pixel edges, origin at mask top-left, x right, y down",
+    "turnpolicy_note": (
+        "--turnpolicy black resolves ambiguous diagonal connections toward foreground. The default "
+        "(minority) splits a diagonally-connected silhouette into stray sliver rings that do not "
+        "exist in the mask: reimu 01_Edge_Cuts went from 1 mask component to 10 rings."
+    ),
+    "dxf_polyline_note": (
+        "DXF is written as LWPOLYLINE through the same GeoJSON ring vertices as the SVG path; "
+        "the only loss is Potrace's fixed output tessellation, not a chosen chord tolerance."
+    ),
+    "tessellation_note": (
+        "The GeoJSON backend emits Potrace's fitted curves as a fixed polygon at 1/10 px "
+        "coordinate quantization (--unit default 10). --opttolerance 0.2 px is the curve "
+        "optimization threshold inside the fit, not a geometric error guarantee for the "
+        "exported polyline. No sub-pixel shape recovery is claimed."
+    ),
+}
+
+POTRACE_UNIT_DIVISOR = 10.0
+
+
+def vector_loops(mask: np.ndarray, offset_x: int, offset_y: int) -> list[list[tuple[float, float]]]:
+    """Fit closed boundaries with Potrace, returned in mask pixel-edge coordinates.
+
+    Potrace's GeoJSON backend reports x at pixel edges and y as ``height - y_image``
+    (Y grows upward). Both are converted back here so callers receive coordinates in
+    the mask's own pixel space: x in ``[0, width]``, y in ``[0, height]``.
+    """
+    executable = shutil.which("potrace")
+    if executable is None:
+        raise ConversionError("Potrace is required for smooth vector export (install potrace)")
+    height, width = mask.shape
+    with tempfile.TemporaryDirectory(prefix="pcb-vector-") as temp:
+        root = Path(temp)
+        bitmap = root / "mask.pgm"
+        output = root / "loops.geojson"
+        pixels = np.where(mask, 0, 255).astype(np.uint8)
+        with bitmap.open("wb") as stream:
+            stream.write(f"P5\n{width} {height}\n255\n".encode("ascii"))
+            stream.write(pixels.tobytes())
+        command = [
+            executable, "--backend", "geojson",
+            "--turdsize", str(VECTOR_TRACE["turdsize"]),
+            "--alphamax", str(VECTOR_TRACE["alphamax"]),
+            "--opttolerance", str(VECTOR_TRACE["opttolerance_px"]),
+            "--turnpolicy", str(VECTOR_TRACE["turnpolicy"]),
+            "--output", str(output), str(bitmap),
+        ]
+        try:
+            subprocess.run(command, check=True, capture_output=True, text=True)
+            data = json.loads(output.read_text(encoding="utf-8"))
+        except (subprocess.CalledProcessError, OSError, json.JSONDecodeError) as exc:
+            raise ConversionError(f"Potrace vectorization failed: {exc}") from exc
+    loops: list[list[tuple[float, float]]] = []
+    for feature in data.get("features", []):
+        geometry = feature.get("geometry", {})
+        polygons = geometry.get("coordinates", []) if geometry.get("type") == "Polygon" else []
+        for ring in polygons:
+            points = [
+                (float(x) - offset_x, height - float(y) - offset_y)
+                for x, y in ring
+            ]
+            if len(points) >= 4:
+                if points[-1] == points[0]:
+                    points.pop()
+                loops.append(points)
+    return loops
+
+
 def contour_path_data(mask: np.ndarray, offset_x: int, offset_y: int) -> str:
-    """Serialize all boundary loops; even-odd fill preserves nested holes."""
+    """Serialize fitted loops; even-odd fill preserves nested holes."""
     chunks: list[str] = []
-    for points in contour_loops(mask, offset_x, offset_y):
-        commands = [f"M {points[0][0]} {points[0][1]}"]
-        commands.extend(f"L {x} {y}" for x, y in points[1:])
+    for points in vector_loops(mask, offset_x, offset_y):
+        commands = [f"M {points[0][0]:.4f} {points[0][1]:.4f}"]
+        commands.extend(f"L {x:.4f} {y:.4f}" for x, y in points[1:])
         commands.append("Z")
         chunks.append(" ".join(commands))
     return " ".join(chunks)
@@ -359,7 +425,7 @@ def normalization(board: np.ndarray, max_size_mm: float) -> dict[str, Any]:
         "viewbox": f"0 0 {width} {height}",
         "width_mm": width * scale,
         "height_mm": height * scale,
-        "scale_mm_per_px": scale,
+        "scale_mm_per_px": max_size_mm / float(max(width, height)),
         "max_size_mm": max_size_mm,
         "normalization_status": "normalized from artwork board bbox; not a physical measurement",
     }
@@ -392,7 +458,7 @@ def save_svgs(
 
 
 def dxf_document(
-    layers: dict[str, list[list[tuple[int, int]]]], svg_info: dict[str, Any]
+    layers: dict[str, list[list[tuple[float, float]]]], svg_info: dict[str, Any]
 ) -> str:
     """Build a deterministic ASCII R2000 DXF containing closed boundary loops."""
     scale = svg_info["scale_mm_per_px"]
@@ -400,8 +466,8 @@ def dxf_document(
     height = bbox["height"]
     minimum_x = 0.0
     minimum_y = 0.0
-    maximum_x = (bbox["width"] - 1) * scale
-    maximum_y = (bbox["height"] - 1) * scale
+    maximum_x = bbox["width"] * scale
+    maximum_y = bbox["height"] * scale
     entity_count = sum(len(loop) >= 3 for loops in layers.values() for loop in loops)
     reserved_handles = {
         0x02, 0x05, 0x09,
@@ -483,7 +549,7 @@ def dxf_document(
             for x, y in loop:
                 lines.extend((
                     "10", f"{x * scale:.9f}",
-                    "20", f"{(height - 1 - y) * scale:.9f}",
+                    "20", f"{(height - y) * scale:.9f}",
                 ))
     lines.extend(("0", "ENDSEC", "0", "EOF", ""))
     return "\n".join(lines)
@@ -496,7 +562,7 @@ def save_dxf(
     dxf_dir.mkdir(parents=True, exist_ok=True)
     bbox = svg_info["board_bbox_px"]
     loops = {
-        name: contour_loops(mask, bbox["x"], bbox["y"])
+        name: vector_loops(mask, bbox["x"], bbox["y"])
         for name, mask in layer_masks_by_name(layer_masks).items()
     }
     paths: list[str] = []
@@ -592,6 +658,162 @@ def save_montage(layer_masks: dict[str, np.ndarray], rgba: np.ndarray, profile: 
     return "layers_montage.png"
 
 
+VECTOR_REVIEW_PANEL_PX = 200
+VECTOR_REVIEW_SCALE = 3
+VECTOR_REVIEW_MAX_REGIONS = 4
+VECTOR_REVIEW_LINE_PX = 2
+VECTOR_REVIEW_RED = (60, 60, 235)
+VECTOR_REVIEW_BLUE = (235, 130, 20)
+
+
+def circular_landmarks(mask: np.ndarray, min_area: float) -> list[tuple[int, int]]:
+    """Centres of near-circular features, largest first (curved-boundary test targets)."""
+    contours, _ = cv2.findContours(mask.astype(np.uint8), cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    found: list[tuple[float, int, int]] = []
+    for contour in contours:
+        area = cv2.contourArea(contour)
+        if area < min_area:
+            continue
+        perimeter = cv2.arcLength(contour, True)
+        circularity = 4.0 * np.pi * area / (perimeter * perimeter) if perimeter else 0.0
+        if circularity >= 0.70:
+            x, y, width, height = cv2.boundingRect(contour)
+            found.append((area, x + width // 2, y + height // 2))
+    found.sort(reverse=True)
+    return [(x, y) for _, x, y in found]
+
+
+def extreme_landmarks(mask: np.ndarray) -> list[tuple[int, int]]:
+    """Points at the outermost extent of the artwork (sharp-corner test targets)."""
+    rows, columns = np.nonzero(mask)
+    if rows.size == 0:
+        return []
+    points = [
+        (int(columns[rows == rows.min()].mean()), int(rows.min())),
+        (int(columns[rows == rows.max()].mean()), int(rows.max())),
+        (int(columns.min()), int(rows[columns == columns.min()].mean())),
+        (int(columns.max()), int(rows[columns == columns.max()].mean())),
+    ]
+    return points
+
+
+def review_regions(
+    layer_masks: dict[str, np.ndarray], bbox: dict[str, int], limit: int
+) -> list[tuple[str, int, int, int, int]]:
+    """Collect crops that contain real boundaries: detected circular features and outer extrema.
+
+    Every candidate is validated to contain both foreground and background plus enough boundary
+    pixels, so a crop can never land on solid fills (a blank review panel).
+    """
+    width, height = bbox["width"], bbox["height"]
+    side = min(VECTOR_REVIEW_PANEL_PX, width, height)
+    regions: list[tuple[str, int, int, int, int]] = []
+    for name in LAYER_NAMES:
+        if len(regions) >= limit:
+            break
+        mask = layer_masks[LAYER_MASK_KEYS[name]]
+        board_mask = mask[bbox["y"] : bbox["y"] + height, bbox["x"] : bbox["x"] + width]
+        if not np.any(board_mask):
+            continue
+        taken = 0
+        points = circular_landmarks(board_mask, min_area=max(120.0, width * height * 0.0006))[:2]
+        points += extreme_landmarks(board_mask)[:2]
+        for cx, cy in points:
+            if len(regions) >= limit or taken >= 2:
+                break
+            x0 = int(np.clip(cx - side // 2, 0, max(0, width - side)))
+            y0 = int(np.clip(cy - side // 2, 0, max(0, height - side)))
+            x1, y1 = min(width, x0 + side), min(height, y0 + side)
+            if any(
+                abs((x0 + x1) / 2 - (e[1] + e[3]) / 2) < side * 0.6
+                and abs((y0 + y1) / 2 - (e[2] + e[4]) / 2) < side * 0.6
+                for e in regions
+            ):
+                continue
+            crop = mask[bbox["y"] + y0 : bbox["y"] + y1, bbox["x"] + x0 : bbox["x"] + x1]
+            coverage = float(np.count_nonzero(crop)) / crop.size
+            if not 0.10 <= coverage <= 0.90:
+                continue
+            edges = cv2.Canny(crop.astype(np.uint8) * 255, 50, 150) > 0
+            if float(np.count_nonzero(edges)) / crop.size < 0.015:
+                continue
+            regions.append((name, x0, y0, x1, y1))
+            taken += 1
+    return regions
+
+
+def review_panel(
+    mask: np.ndarray, region: tuple[str, int, int, int, int]
+) -> tuple[np.ndarray, int, int]:
+    """Render one crop: raster base, raw pixel contours in red, Potrace loops in blue."""
+    _, x0, y0, x1, y1 = region
+    crop = mask[y0:y1, x0:x1].astype(np.uint8)
+    canvas = cv2.cvtColor((crop * 90 + 40).astype(np.uint8), cv2.COLOR_GRAY2BGR)
+    canvas = cv2.resize(
+        canvas, None, fx=VECTOR_REVIEW_SCALE, fy=VECTOR_REVIEW_SCALE, interpolation=cv2.INTER_NEAREST
+    )
+    # cv2 contour vertices sit on pixel centres; Potrace reports pixel edges. The half-pixel
+    # shift makes the red/blue overlay compare the same boundary instead of a fixed offset.
+    raw, _ = cv2.findContours(crop, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    red_points = 0
+    for contour in raw:
+        points = (contour.reshape(-1, 2).astype(np.float64) + 0.5) * VECTOR_REVIEW_SCALE
+        red_points += len(points)
+        cv2.polylines(canvas, [np.round(points).astype(np.int32)], True, VECTOR_REVIEW_RED, VECTOR_REVIEW_LINE_PX, cv2.LINE_8)
+    blue_points = 0
+    for loop in vector_loops(mask[y0:y1, x0:x1], 0, 0):
+        points = np.asarray(loop, dtype=np.float64) * VECTOR_REVIEW_SCALE
+        blue_points += len(points)
+        cv2.polylines(canvas, [np.round(points).astype(np.int32)], True, VECTOR_REVIEW_BLUE, VECTOR_REVIEW_LINE_PX, cv2.LINE_8)
+    return canvas, red_points, blue_points
+
+
+def save_vector_review(
+    layer_masks: dict[str, np.ndarray], profile: dict[str, Any], output_dir: Path, svg_info: dict[str, Any]
+) -> str:
+    """Write a real contour comparison: raster staircase (red) vs Potrace loops (blue)."""
+    bbox = svg_info["board_bbox_px"]
+    panels: list[tuple[tuple[str, int, int, int, int], np.ndarray]] = []
+    for region in review_regions(layer_masks, bbox, VECTOR_REVIEW_MAX_REGIONS):
+        name, x0, y0, x1, y1 = region
+        mask = layer_masks[LAYER_MASK_KEYS[name]][bbox["y"] : bbox["y"] + bbox["height"], bbox["x"] : bbox["x"] + bbox["width"]]
+        panel, red_points, blue_points = review_panel(mask, region)
+        if red_points < 40 or blue_points < 20:
+            continue
+        panels.append((region, panel))
+    if not panels:
+        raise ConversionError("vector review found no boundary region to render")
+    width = panels[0][1].shape[1]
+    height = panels[0][1].shape[0]
+    columns = min(2, len(panels))
+    rows = (len(panels) + columns - 1) // columns
+    header = 52
+    canvas = np.full(
+        (rows * (height + 36) + header, columns * (width + 14) + 14, 3), 245, dtype=np.uint8
+    )
+    cv2.putText(
+        canvas,
+        f"RED = raw pixel contour (cv2)   BLUE = Potrace GeoJSON loop   same crop, x{VECTOR_REVIEW_SCALE} zoom",
+        (14, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (25, 25, 25), 1, cv2.LINE_AA,
+    )
+    for index, (region, panel) in enumerate(panels):
+        row, column = divmod(index, columns)
+        x = 14 + column * (width + 14)
+        y = header + row * (height + 36)
+        canvas[y : y + height, x : x + width] = panel
+        name, x0, y0, x1, y1 = region
+        cv2.putText(
+            canvas, f"{name}  crop x{x0} y{y0}  {x1 - x0}x{y1 - y0}px",
+            (x + 2, y - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (25, 25, 25), 1, cv2.LINE_AA,
+        )
+    path = output_dir / "vector_review.png"
+    if not cv2.imwrite(str(path), canvas):
+        raise ConversionError(f"failed to write {path}")
+    return "vector_review.png"
+
+
+
+
 def save_cirno_review(source: np.ndarray, rgba: np.ndarray, profile: dict[str, Any], output_dir: Path) -> str | None:
     if profile["role"] != "cirno" or not profile.get("component_rois"):
         return None
@@ -668,6 +890,16 @@ def validate(
         raise ConversionError("validation failed: " + ", ".join(failed))
     return {
         "checks": checks,
+        "vectorization": {
+            **VECTOR_TRACE,
+            "layer_loops": {
+                name: len(loops)
+                for name, loops in (
+                    (name, vector_loops(mask, 0, 0))
+                    for name, mask in layer_masks_by_name(layer_masks).items()
+                )
+            },
+        },
         "component_roi_validation": roi_report,
         "fixed_samples": fixed,
         "board_component_count": count - 1,
@@ -691,7 +923,8 @@ def write_metadata(
         "profile": f"../../profiles/{profile['role']}.json",
         "normalization": validation["svg_normalization"],
         "normalization_note": "All dimensions are normalized from the artwork board bbox; they are not physical measurements.",
-        "dxf_note": "DXF exports contain closed boundary loops, not filled copper areas. Import them as regions with holes handled by the target EDA software before use.",
+        "dxf_note": "DXF exports contain fitted closed boundary loops flattened to polylines, not filled copper areas. Import them as regions with holes handled by the target EDA software before use.",
+        "vectorization": validation["vectorization"],
         "layer_semantics": {
             "edge_cuts": "solid board silhouette",
             "top_copper": "visible exposed-metal artwork proxy",
@@ -723,6 +956,7 @@ def write_metadata(
             "composite": "layers/00_Composite.png",
             "review_montage": montage,
             "component_review": review,
+            "vector_review": "vector_review.png",
         },
         "unverifiable_fabrication_details": [
             "Hidden copper routing, layer stack, impedance, drill data and electrical connectivity are unknown from artwork.",
@@ -761,6 +995,7 @@ def convert_role(role: str, max_size_mm: float) -> dict[str, Any]:
         raise ConversionError(f"failed to write {composite_path}")
     montage = save_montage(layers, rgba, profile, output_dir)
     review = save_cirno_review(image, rgba, profile, output_dir)
+    vector_review = save_vector_review(layers, profile, output_dir, svg_info)
     validation = validate(layers, profile, svg_info, roi_info)
     write_metadata(
         profile, output_dir, source, image, svg_paths, dxf_paths, png_paths,

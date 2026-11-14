@@ -21,7 +21,28 @@
     "normalization_status": "normalized from artwork board bbox; not a physical measurement"
   },
   "normalization_note": "All dimensions are normalized from the artwork board bbox; they are not physical measurements.",
-  "dxf_note": "DXF exports contain closed boundary loops, not filled copper areas. Import them as regions with holes handled by the target EDA software before use.",
+  "dxf_note": "DXF exports contain fitted closed boundary loops flattened to polylines, not filled copper areas. Import them as regions with holes handled by the target EDA software before use.",
+  "vectorization": {
+    "engine": "Potrace",
+    "source": "https://potrace.sourceforge.net/potrace.pdf (Peter Selinger, Potrace: a polygon-based tracing algorithm)",
+    "version": "1.16",
+    "turdsize": 0,
+    "alphamax": 0.8,
+    "opttolerance_px": 0.2,
+    "turnpolicy": "black",
+    "backend": "geojson",
+    "coordinate_system": "mask pixel edges, origin at mask top-left, x right, y down",
+    "turnpolicy_note": "--turnpolicy black resolves ambiguous diagonal connections toward foreground. The default (minority) splits a diagonally-connected silhouette into stray sliver rings that do not exist in the mask: reimu 01_Edge_Cuts went from 1 mask component to 10 rings.",
+    "dxf_polyline_note": "DXF is written as LWPOLYLINE through the same GeoJSON ring vertices as the SVG path; the only loss is Potrace's fixed output tessellation, not a chosen chord tolerance.",
+    "tessellation_note": "The GeoJSON backend emits Potrace's fitted curves as a fixed polygon at 1/10 px coordinate quantization (--unit default 10). --opttolerance 0.2 px is the curve optimization threshold inside the fit, not a geometric error guarantee for the exported polyline. No sub-pixel shape recovery is claimed.",
+    "layer_loops": {
+      "01_Edge_Cuts": 1,
+      "02_Top_Copper": 267,
+      "03_Top_SolderMask": 483,
+      "04_Top_Silkscreen": 944,
+      "05_FR4_Openings": 214
+    }
+  },
   "layer_semantics": {
     "edge_cuts": "solid board silhouette",
     "top_copper": "visible exposed-metal artwork proxy",
@@ -92,7 +113,8 @@
     "dxf_merged": "dxf/PCB_ART_ALL_LAYERS.dxf",
     "composite": "layers/00_Composite.png",
     "review_montage": "layers_montage.png",
-    "component_review": null
+    "component_review": null,
+    "vector_review": "vector_review.png"
   },
   "unverifiable_fabrication_details": [
     "Hidden copper routing, layer stack, impedance, drill data and electrical connectivity are unknown from artwork.",
@@ -109,6 +131,27 @@
       "fr4_subset_of_opening": true,
       "silk_does_not_overlap_opening": true,
       "svg_max_dimension_bounded": true
+    },
+    "vectorization": {
+      "engine": "Potrace",
+      "source": "https://potrace.sourceforge.net/potrace.pdf (Peter Selinger, Potrace: a polygon-based tracing algorithm)",
+      "version": "1.16",
+      "turdsize": 0,
+      "alphamax": 0.8,
+      "opttolerance_px": 0.2,
+      "turnpolicy": "black",
+      "backend": "geojson",
+      "coordinate_system": "mask pixel edges, origin at mask top-left, x right, y down",
+      "turnpolicy_note": "--turnpolicy black resolves ambiguous diagonal connections toward foreground. The default (minority) splits a diagonally-connected silhouette into stray sliver rings that do not exist in the mask: reimu 01_Edge_Cuts went from 1 mask component to 10 rings.",
+      "dxf_polyline_note": "DXF is written as LWPOLYLINE through the same GeoJSON ring vertices as the SVG path; the only loss is Potrace's fixed output tessellation, not a chosen chord tolerance.",
+      "tessellation_note": "The GeoJSON backend emits Potrace's fitted curves as a fixed polygon at 1/10 px coordinate quantization (--unit default 10). --opttolerance 0.2 px is the curve optimization threshold inside the fit, not a geometric error guarantee for the exported polyline. No sub-pixel shape recovery is claimed.",
+      "layer_loops": {
+        "01_Edge_Cuts": 1,
+        "02_Top_Copper": 267,
+        "03_Top_SolderMask": 483,
+        "04_Top_Silkscreen": 944,
+        "05_FR4_Openings": 214
+      }
     },
     "component_roi_validation": {
       "component_roi_count": 0,

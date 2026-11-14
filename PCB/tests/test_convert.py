@@ -97,6 +97,75 @@ class ConverterTests(unittest.TestCase):
         self.assertLessEqual(portrait_info["width_mm"], 100.0)
         self.assertLessEqual(landscape_info["height_mm"], 100.0)
 
+    def test_potrace_smooths_curves_and_preserves_thin_nested_details(self) -> None:
+        circle = np.zeros((120, 120), dtype=bool)
+        cv2.circle(circle.view(np.uint8), (60, 60), 42, 1, thickness=-1)
+        smooth = convert.vector_loops(circle, 0, 0)
+        raw, _ = cv2.findContours(circle.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        self.assertEqual(len(smooth), 1)
+        self.assertLess(len(smooth[0]), len(raw[0]) // 2)
+
+        # Smoothing must reduce direction changes, not merely shed vertices: the raw pixel
+        # contour turns up to 90 deg at every stair step, the fitted loop stays near-tangent.
+        def deflections(points: np.ndarray) -> np.ndarray:
+            incoming = points - np.roll(points, 1, axis=0)
+            outgoing = np.roll(points, -1, axis=0) - points
+            norms = np.linalg.norm(incoming, axis=1) * np.linalg.norm(outgoing, axis=1)
+            keep = norms > 1e-12
+            cosine = np.einsum("ij,ij->i", incoming, outgoing)[keep] / norms[keep]
+            return np.degrees(np.arccos(np.clip(cosine, -1.0, 1.0)))
+
+        raw_points = raw[0].reshape(-1, 2).astype(np.float64)
+        smooth_turns = deflections(np.asarray(smooth[0], dtype=np.float64))
+        raw_turns = deflections(raw_points)
+        self.assertLess(float(smooth_turns.max()), 0.5 * float(raw_turns.max()))
+        self.assertLess(float(np.percentile(smooth_turns, 95)), 0.5 * float(np.percentile(raw_turns, 95)))
+
+        # A 2 px diagonal must come out as a smooth polyline, without single-pixel stair steps.
+        diagonal = np.zeros((80, 80), dtype=bool)
+        for step in range(70):
+            diagonal[5 + step, 5 + step] = True
+            diagonal[5 + step, 6 + step] = True
+        traced = convert.vector_loops(diagonal, 0, 0)[0]
+        steps = np.abs(np.diff(np.asarray(traced, dtype=np.float64), axis=0))
+        single_pixel_axis_steps = int(np.count_nonzero((steps < 1e-6).sum(axis=1) == 1))
+        self.assertEqual(single_pixel_axis_steps, 0)
+
+        # Sharp corners must survive: a filled triangle keeps vertices within 1 px of its apex.
+        triangle = np.zeros((60, 60), dtype=bool)
+        cv2.fillPoly(triangle.view(np.uint8), [np.array([[30, 5], [55, 52], [5, 52]], np.int32)], 1)
+        corner_loop = np.asarray(convert.vector_loops(triangle, 0, 0)[0], dtype=np.float64)
+        for corner in ((30.0, 5.0), (55.0, 52.5), (5.0, 52.5)):
+            distance = np.min(np.linalg.norm(corner_loop - np.array(corner), axis=1))
+            self.assertLess(distance, 1.5, corner)
+
+        # turdsize 0 must keep every tiny ring: nested island plus a 2 px slot hole.
+        nested = np.zeros((80, 80), dtype=bool)
+        nested[5:75, 5:75] = True
+        nested[15:65, 15:65] = False
+        nested[25:55, 25:55] = True
+        nested[39:41, 30:50] = False
+        loops = convert.vector_loops(nested, 0, 0)
+        self.assertEqual(len(loops), 4)
+        self.assertTrue(all(len(loop) >= 4 for loop in loops))
+        areas = sorted(abs(cv2.contourArea(np.asarray(loop, dtype=np.float32))) for loop in loops)
+        self.assertLess(areas[0], 60.0)
+        self.assertGreater(areas[-1], 3000.0)
+
+    def test_vector_loops_use_pixel_edges_and_flip_potrace_y(self) -> None:
+        mask = np.zeros((40, 40), dtype=bool)
+        mask[5:26, 5:12] = True
+        loop = np.asarray(convert.vector_loops(mask, 0, 0)[0], dtype=np.float64)
+        # Potrace reports y as height - y_image; the converter must hand back image coordinates.
+        self.assertAlmostEqual(loop[:, 0].min(), 5.0, places=3)
+        self.assertAlmostEqual(loop[:, 0].max(), 12.0, places=3)
+        self.assertAlmostEqual(loop[:, 1].min(), 5.0, places=3)
+        self.assertAlmostEqual(loop[:, 1].max(), 26.0, places=3)
+        # Offsets shift the loop; coordinates stay in the mask's pixel-edge space.
+        shifted = np.asarray(convert.vector_loops(mask, 3, 7)[0], dtype=np.float64)
+        self.assertAlmostEqual(shifted[:, 0].min(), 2.0, places=3)
+        self.assertAlmostEqual(shifted[:, 1].min(), -2.0, places=3)
+
     def test_svg_layers_share_viewbox_and_evenodd_holes(self) -> None:
         mask = np.zeros((40, 60), dtype=bool)
         mask[4:36, 5:55] = True
@@ -156,14 +225,14 @@ class ConverterTests(unittest.TestCase):
             ys = [point[1] for point in points]
             bbox = bbox_info["board_bbox_px"]
             scale = bbox_info["scale_mm_per_px"]
-            self.assertAlmostEqual(min(xs), 0.0)
-            self.assertAlmostEqual(max(xs), (bbox["width"] - 1) * scale)
-            self.assertAlmostEqual(min(ys), 0.0)
-            self.assertAlmostEqual(max(ys), (bbox["height"] - 1) * scale)
-            self.assertAlmostEqual(max(xs), (bbox["width"] - 1) * scale)
-            self.assertAlmostEqual(max(ys), (bbox["height"] - 1) * scale)
-            self.assertIn((0.0, max(ys)), points)
-            self.assertIn((0.0, min(ys)), points)
+            # Pixel-edge coordinates: the mask spans [0, width] x [0, height], and DXF flips Y.
+            # Potrace's fitted corners land within 1 px of the exact rectangle edges.
+            self.assertAlmostEqual(min(xs), 0.0, delta=scale)
+            self.assertAlmostEqual(max(xs), bbox["width"] * scale, delta=scale)
+            self.assertAlmostEqual(min(ys), 0.0, delta=scale)
+            self.assertAlmostEqual(max(ys), bbox["height"] * scale, delta=scale)
+            self.assertTrue(any(abs(x) < scale for x, _ in points))
+            self.assertTrue(any(abs(y - max(ys)) < scale for _, y in points))
             self.assertLessEqual(max(max(xs), max(ys)), 100.0)
 
     def test_dxf_handles_are_unique_and_references_resolve(self) -> None:
@@ -226,6 +295,7 @@ class ConverterTests(unittest.TestCase):
                 timeout=60,
             )
         self.assertIn("File units: Millimeters", result.stdout)
+        # This synthetic mask has three nested rings (outer, hole, island); Potrace keeps all three.
         self.assertIn("LWPOLYLINE: 3", result.stdout)
         self.assertIn("DXF_TEST_OBJECTS 3", result.stdout)
         self.assertIn("Unsupported features:\n  (none)", result.stdout)
@@ -373,11 +443,121 @@ class ConverterTests(unittest.TestCase):
                 self.assertTrue(all(entity["closed"] for entity in entities), role)
                 self.assertLessEqual(max(max(x, y) for x, y in coords), 100.0, role)
                 if path.name == "01_Edge_Cuts.dxf":
-                    self.assertAlmostEqual(max(x for x, _ in coords), (normalization["board_bbox_px"]["width"] - 1) * normalization["scale_mm_per_px"], places=7)
-                    self.assertAlmostEqual(max(y for _, y in coords), (normalization["board_bbox_px"]["height"] - 1) * normalization["scale_mm_per_px"], places=7)
+                    bbox = normalization["board_bbox_px"]
+                    scale = normalization["scale_mm_per_px"]
+                    # Pixel-edge extent: Potrace fitted corners stay within 1 px of the board box.
+                    self.assertAlmostEqual(max(x for x, _ in coords), bbox["width"] * scale, delta=scale)
+                    self.assertAlmostEqual(max(y for _, y in coords), bbox["height"] * scale, delta=scale)
             metadata = json.loads((self.output(role) / "metadata.json").read_text())
             self.assertIn("closed boundary loops", metadata["dxf_note"])
             self.assertEqual(len(metadata["outputs"]["dxf_layers"]), 6)
+
+    def test_vector_review_renders_non_empty_contour_overlay(self) -> None:
+        for role in convert.ROLE_NAMES:
+            image = cv2.imread(str(self.output(role) / "vector_review.png"), cv2.IMREAD_COLOR)
+            self.assertIsNotNone(image, role)
+            red = (image[:, :, 2] > 150) & (image[:, :, 1] < 120) & (image[:, :, 0] < 120)
+            blue = (image[:, :, 0] > 150) & (image[:, :, 1] < 170) & (image[:, :, 2] < 120)
+            self.assertGreater(int(np.count_nonzero(red)), 2000, role)
+            self.assertGreater(int(np.count_nonzero(blue)), 1000, role)
+            self.assertGreater(len(np.unique(image.reshape(-1, 3), axis=0)), 200, role)
+
+    def test_vector_review_regions_hold_real_boundaries(self) -> None:
+        profile = convert.load_profile("cirno")
+        image = convert.read_source(PCB_ROOT / "cirno" / profile["source"])
+        board = convert.detect_board(image, profile)
+        materials = convert.classify_materials(image, board, profile)
+        for name in ("copper", "fr4"):
+            materials[name], _ = convert.remove_compact_specks(materials[name], profile)
+        layers, _ = convert.apply_profile_overrides(materials, board, profile)
+        layers["edge"] = board
+        info = convert.normalization(board, 100.0)
+        regions = convert.review_regions(layers, info["board_bbox_px"], 4)
+        self.assertTrue(regions)
+        for name, x0, y0, x1, y1 in regions:
+            crop = layers[convert.LAYER_MASK_KEYS[name]][info["board_bbox_px"]["y"] + y0 : info["board_bbox_px"]["y"] + y1, info["board_bbox_px"]["x"] + x0 : info["board_bbox_px"]["x"] + x1]
+            coverage = float(np.count_nonzero(crop)) / crop.size
+            # A solid interior or a fully empty crop would render one meaningless rectangle.
+            self.assertGreater(coverage, 0.10, (name, x0, y0))
+            self.assertLess(coverage, 0.90, (name, x0, y0))
+            self.assertTrue(convert.vector_loops(crop, 0, 0), (name, x0, y0))
+
+    def test_metadata_reports_real_vectorization_parameters(self) -> None:
+        for role in convert.ROLE_NAMES:
+            metadata = json.loads((self.output(role) / "metadata.json").read_text())
+            vectorization = metadata["vectorization"]
+            self.assertEqual(vectorization["engine"], "Potrace")
+            self.assertEqual(vectorization["turdsize"], 0)
+            self.assertEqual(vectorization["alphamax"], 0.8)
+            self.assertEqual(vectorization["backend"], "geojson")
+            self.assertIn("potrace.sourceforge.net", vectorization["source"])
+            self.assertNotIn("dxf_flatten_chord_tolerance_mm", vectorization)
+            self.assertIn("not a geometric error guarantee", vectorization["tessellation_note"])
+            self.assertEqual(set(vectorization["layer_loops"]), set(convert.LAYER_NAMES))
+            self.assertTrue(all(count > 0 for count in vectorization["layer_loops"].values()), role)
+
+    def test_diagonal_silhouette_does_not_split_into_sliver_rings(self) -> None:
+        # A silhouette that only connects diagonally at its stair corners must stay one ring.
+        # Potrace's default --turnpolicy minority splits it into stray sliver rings that do not
+        # exist in the mask (reimu 01_Edge_Cuts produced 10 rings for 1 connected component).
+        mask = np.zeros((60, 60), dtype=bool)
+        for step in range(50):
+            mask[5 + step, 5 + step] = True
+            mask[5 + step, 6 + step] = True
+        components, _ = cv2.connectedComponents(mask.astype(np.uint8), connectivity=8)
+        self.assertEqual(components - 1, 1)
+        loops = convert.vector_loops(mask, 0, 0)
+        self.assertEqual(len(loops), 1)
+        self.assertGreater(len(loops[0]), 8)
+
+    def test_real_edge_cut_layers_stay_single_component(self) -> None:
+        for role in convert.ROLE_NAMES:
+            edge = convert.vector_loops(self.layer(role, "01_Edge_Cuts"), 0, 0)
+            self.assertGreaterEqual(len(edge), 1, role)
+            # Solid silhouette plus at most Potrace's own smoothing artifacts; never sliver rings.
+            slivers = [loop for loop in edge if abs(cv2.contourArea(np.asarray(loop, np.float32))) < 20.0]
+            self.assertLessEqual(len(slivers), 2, role)
+
+    def test_loop_topology_counts_match_mask(self) -> None:
+        # Rasterisation-independent fidelity check: a set of simple closed rings describing a
+        # binary mask must have exactly one ring per connected component plus one per hole.
+        # This catches merged, split or invented boundaries without depending on any particular
+        # fill/resample method (cv2.fillPoly on pixel-edge coords biases by half a pixel).
+        for role in convert.ROLE_NAMES:
+            for name in convert.LAYER_NAMES:
+                mask = self.layer(role, name)
+                rings = convert.vector_loops(mask, 0, 0)
+                components = cv2.connectedComponents(mask.astype(np.uint8), connectivity=8)[0] - 1
+                _, hierarchy = cv2.findContours(
+                    mask.astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE
+                )
+                holes = 0 if hierarchy is None else int(np.count_nonzero(hierarchy[0][:, 3] >= 0))
+                self.assertEqual(len(rings), components + holes, f"{role}/{name}")
+
+    def test_cirno_wing_gaps_open_after_vectorization(self) -> None:
+        # The four wing-gap samples must stay open in the reconstructed region, not only in the
+        # PNG masks: an eroded gap would silently close a real soldermask opening.
+        def evenodd(rings: list[list[tuple[float, float]]], shape: tuple[int, int], ss: int = 8) -> np.ndarray:
+            """Fill rings given in pixel-EDGE coords, sampling pixel centres (x + 0.5)."""
+            height, width = shape
+            big = np.zeros((height * ss, width * ss), np.uint8)
+            for ring in rings:
+                one = np.zeros_like(big)
+                cv2.fillPoly(one, [np.round(np.asarray(ring, float) * ss).astype(np.int32)], 1)
+                big = np.logical_xor(big, one).astype(np.uint8)
+            return big[ss // 2 :: ss, ss // 2 :: ss].astype(bool)
+
+        profile = convert.load_profile("cirno")
+        board = self.layer("cirno", "01_Edge_Cuts")
+        opening = self.layer("cirno", "03_Top_SolderMask")
+        copper = self.layer("cirno", "02_Top_Copper")
+        reconstructed = evenodd(convert.vector_loops(opening, 0, 0), board.shape)
+        self.assertTrue(reconstructed.any())
+        for x, y in profile["fixed_samples_px"]:
+            # 3x3 local share tolerates Potrace's sub-pixel edge shift without hiding a closure.
+            share = float(reconstructed[max(0, y - 1) : y + 2, max(0, x - 1) : x + 2].mean())
+            self.assertGreaterEqual(share, 0.5, (x, y))
+            self.assertFalse(bool(copper[y, x]), (x, y))
 
     def test_size_argument_rejects_above_limit(self) -> None:
         with self.assertRaises(SystemExit):

@@ -11,7 +11,35 @@ python3 /abs/path/to/PCB/tools/convert.py --all --max-size-mm 90
 python3 -m unittest discover -s /abs/path/to/PCB/tests -v
 ```
 
-`--max-size-mm` 必须满足 `0 < 值 <= 100`。默认将源图中提取出的 board bbox 最长边归一到 100 mm；这是导出归一化，不是实测尺寸。每角色的 `output/` 含五层二值 PNG、五层 SVG、五层独立 DXF、五层合并 DXF `dxf/PCB_ART_ALL_LAYERS.dxf`、合成图、图层拼图和 `metadata.json`；Cirno 另有 LED ROI 前后对照 `review.png`。SVG 与 DXF 共享图层轮廓和 board bbox/比例；DXF 使用 mm、板框左下为原点、Y 轴向上，并将孔洞作为独立闭合边界环保留。
+依赖：`opencv-python`（`cv2`）、`numpy`，以及 **`potrace` 1.16 CLI 必须在 `PATH` 上**（`--backend geojson`；缺失时 `vector_loops()` 直接报错，不会退回像素阶梯轮廓）。
+
+`--max-size-mm` 必须满足 `0 < 值 <= 100`。默认将源图中提取出的 board bbox 最长边归一到 100 mm；这是导出归一化，不是实测尺寸。每角色的 `output/` 含五层二值 PNG、五层 SVG、五层独立 DXF、五层合并 DXF `dxf/PCB_ART_ALL_LAYERS.dxf`、合成图、图层拼图和 `metadata.json`；Cirno 另有 LED ROI 前后对照 `review.png`。SVG 与 DXF 共享图层轮廓和 board bbox/比例；DXF 使用 mm、板框左下为原点、Y 轴向上，并将孔洞作为独立闭合边界环保留。三个角色各有一张 `vector_review.png`：按检测到的圆形特征与轮廓极值取真实图块，同一图块内红色是原像素轮廓（cv2）、蓝色是 Potrace 平滑环，x3 放大叠加，用于肉眼核对平滑效果。
+
+SVG 与 DXF 共用同一组 Potrace 轮廓顶点（`dxf_document()` 只做坐标系与缩放换算），所以两者形状逐点一致，不存在 DXF 单独重采样。
+
+## 矢量描画（Potrace）
+
+轮廓来自 [Potrace](https://potrace.sourceforge.net/) 1.16（算法见 Peter Selinger, *Potrace: a polygon-based tracing algorithm*, <https://potrace.sourceforge.net/potrace.pdf>），CLI 后端 `--backend geojson`，参数固定在 `convert.py` 的 `VECTOR_TRACE` 里，并原样写进每份 `metadata.json`：
+
+| 参数 | 值 | 作用 |
+|---|---|---|
+| `--turdsize` | `0` | 关闭 Potrace 的额外小区域删除；小孔、薄线与嵌套岛仍需回归检查 |
+| `--alphamax` | `0.8` | 角点阈值。偏低偏尖（星芒、冰翼），偏高更圆钝；0.8 保留尖角同时平滑曲线 |
+| `--opttolerance` | `0.2` px | 拟合内部的曲线优化阈值，**不是**导出折线的几何误差承诺 |
+| `--turnpolicy` | `black` | 对角歧义朝前景解。默认 `minority` 会把只在台阶角上对角相连的轮廓拆成一堆掩码里并不存在的碎片环（reimu `01_Edge_Cuts`：1 个连通域→ 10 个环） |
+
+坐标约定：Potrace GeoJSON 后端以像素**边界**给出 x，y 是 `height - y_image`（Y 向上）。`vector_loops()` 立刻翻回掩码像素坐标（`y = height - y_geojson`），因此轮廓覆盖 `[0, width] × [0, height]`，板框最长边正好落在 bbox 边上；DXF 侧再用 `height - y` 变回 Y 向上的 CAD 坐标系。
+
+⚠️ **拟合局限（不在别处声称更好）**：
+
+- GeoJSON 后端输出的是 Potrace 拟合曲线的**固定细分**多边形（顶点由曲线角点/直段决定），坐标受 `--unit` 默认 `10` 限制量化到 0.1 px。它不是“按某个弦容差自适应细分”，所以 `metadata.json` 不记录弦公差，也不提供该承诺。
+- 在 852–1062 px 的板框尺度上实测（circle r=42 与真实图层曲线对其自身 Bézier 的偏差）：曲线到折线最大偏差约 0.15–0.33 px（cirno edge 0.152 px / copper 0.328 px），即约 0.01–0.02 mm。
+- 二值化输入没有抗锯齿信息，Potrace 对阶梯边界做拟合，不能恢复原图未记录的形状。验收结合 `vector_review.png`、几何回归与下游软件导入结果。
+- 回归检查要求输出闭合环数等于原掩膜的连通分量数与孔洞数之和，并检查嵌套小孔、尖角及翼间开窗。**环数一致是必要检查，不能单独证明所有区域的拓扑、包含关系或自交情况完全不变。**
+- 面积重合应使用像素中心对齐的超采样回填测量，不能仅由边缘像素差异推断细线消失。当前三套输出经 8x 回填测得 IoU 均值约 0.9847、最低约 0.9514；这些数值衡量整体形状接近程度，不保证逐个细结构完全相同。
+- ⚠️ **不要用 `cv2.fillPoly` 直接填像素边界坐标来测 IoU**：`fillPoly` 把顶点当像素角点，坐标 0..W 的像素边界数据会被整体偏移半个像素，细结构上会把误差放大成假结论（同一份数据会测出均值 0.944/最低 0.839）。正确做法是在 ≥8x 超采样上 fill 再取像素中心（`x+0.5`）降采样。
+- 拟合可能使窄缝两侧的非相邻边界相切。没有横穿式线段相交，并不代表多边形严格简单或能被所有布尔引擎接受。当前 Reimu 板框存在此类相切，尚未在 KiCad 中验证；用于制造前需要在目标 EDA 检查相切处的有效性及间距。
+- Cirno 四翼间开窗（profile 的 4 个 `fixed_samples_px`）在重建栅格上 **4/4 保持开启**（局部 3×3 占比 ≥0.89），LED ROI 清除也不回退。
 
 DXF 表示的是轮廓环，不是自动填充的铜皮。导入 EDA 后，应按目标软件的方式将外环和孔洞边界构造成区域；不要把孔洞单独当作填充区域。
 
