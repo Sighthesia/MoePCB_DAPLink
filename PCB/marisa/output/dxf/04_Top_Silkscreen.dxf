@@ -135,7 +135,7 @@ LAYER
 100
 AcDbSymbolTable
 70
-2
+3
 0
 LAYER
 5
@@ -170,6 +170,24 @@ AcDbLayerTableRecord
 0
 62
 1
+6
+CONTINUOUS
+0
+LAYER
+5
+32
+330
+2
+100
+AcDbSymbolTableRecord
+100
+AcDbLayerTableRecord
+2
+04_Top_Silkscreen_HOLES
+70
+0
+62
+2
 6
 CONTINUOUS
 0
@@ -1057,7 +1075,7 @@ LWPOLYLINE
 100
 AcDbEntity
 8
-04_Top_Silkscreen
+04_Top_Silkscreen_HOLES
 100
 AcDbPolyline
 90
@@ -4305,7 +4323,7 @@ LWPOLYLINE
 100
 AcDbEntity
 8
-04_Top_Silkscreen
+04_Top_Silkscreen_HOLES
 100
 AcDbPolyline
 90
@@ -7569,7 +7587,7 @@ LWPOLYLINE
 100
 AcDbEntity
 8
-04_Top_Silkscreen
+04_Top_Silkscreen_HOLES
 100
 AcDbPolyline
 90
@@ -7865,7 +7883,7 @@ LWPOLYLINE
 100
 AcDbEntity
 8
-04_Top_Silkscreen
+04_Top_Silkscreen_HOLES
 100
 AcDbPolyline
 90
@@ -8009,7 +8027,7 @@ LWPOLYLINE
 100
 AcDbEntity
 8
-04_Top_Silkscreen
+04_Top_Silkscreen_HOLES
 100
 AcDbPolyline
 90
@@ -8121,7 +8139,7 @@ LWPOLYLINE
 100
 AcDbEntity
 8
-04_Top_Silkscreen
+04_Top_Silkscreen_HOLES
 100
 AcDbPolyline
 90
@@ -8241,7 +8259,7 @@ LWPOLYLINE
 100
 AcDbEntity
 8
-04_Top_Silkscreen
+04_Top_Silkscreen_HOLES
 100
 AcDbPolyline
 90
@@ -8385,7 +8403,7 @@ LWPOLYLINE
 100
 AcDbEntity
 8
-04_Top_Silkscreen
+04_Top_Silkscreen_HOLES
 100
 AcDbPolyline
 90
@@ -8529,7 +8547,7 @@ LWPOLYLINE
 100
 AcDbEntity
 8
-04_Top_Silkscreen
+04_Top_Silkscreen_HOLES
 100
 AcDbPolyline
 90
@@ -8641,7 +8659,7 @@ LWPOLYLINE
 100
 AcDbEntity
 8
-04_Top_Silkscreen
+04_Top_Silkscreen_HOLES
 100
 AcDbPolyline
 90
@@ -8785,7 +8803,7 @@ LWPOLYLINE
 100
 AcDbEntity
 8
-04_Top_Silkscreen
+04_Top_Silkscreen_HOLES
 100
 AcDbPolyline
 90
@@ -10769,7 +10787,7 @@ LWPOLYLINE
 100
 AcDbEntity
 8
-04_Top_Silkscreen
+04_Top_Silkscreen_HOLES
 100
 AcDbPolyline
 90
@@ -15505,7 +15523,7 @@ LWPOLYLINE
 100
 AcDbEntity
 8
-04_Top_Silkscreen
+04_Top_Silkscreen_HOLES
 100
 AcDbPolyline
 90
@@ -15649,7 +15667,7 @@ LWPOLYLINE
 100
 AcDbEntity
 8
-04_Top_Silkscreen
+04_Top_Silkscreen_HOLES
 100
 AcDbPolyline
 90
@@ -15793,7 +15811,7 @@ LWPOLYLINE
 100
 AcDbEntity
 8
-04_Top_Silkscreen
+04_Top_Silkscreen_HOLES
 100
 AcDbPolyline
 90
@@ -18457,7 +18475,7 @@ LWPOLYLINE
 100
 AcDbEntity
 8
-04_Top_Silkscreen
+04_Top_Silkscreen_HOLES
 100
 AcDbPolyline
 90
@@ -18713,7 +18731,7 @@ LWPOLYLINE
 100
 AcDbEntity
 8
-04_Top_Silkscreen
+04_Top_Silkscreen_HOLES
 100
 AcDbPolyline
 90
@@ -18961,7 +18979,7 @@ LWPOLYLINE
 100
 AcDbEntity
 8
-04_Top_Silkscreen
+04_Top_Silkscreen_HOLES
 100
 AcDbPolyline
 90
@@ -20849,7 +20867,7 @@ LWPOLYLINE
 100
 AcDbEntity
 8
-04_Top_Silkscreen
+04_Top_Silkscreen_HOLES
 100
 AcDbPolyline
 90
@@ -22321,7 +22339,7 @@ LWPOLYLINE
 100
 AcDbEntity
 8
-04_Top_Silkscreen
+04_Top_Silkscreen_HOLES
 100
 AcDbPolyline
 90
@@ -22529,7 +22547,7 @@ LWPOLYLINE
 100
 AcDbEntity
 8
-04_Top_Silkscreen
+04_Top_Silkscreen_HOLES
 100
 AcDbPolyline
 90
@@ -27305,7 +27323,7 @@ LWPOLYLINE
 100
 AcDbEntity
 8
-04_Top_Silkscreen
+04_Top_Silkscreen_HOLES
 100
 AcDbPolyline
 90
@@ -27873,7 +27891,7 @@ LWPOLYLINE
 100
 AcDbEntity
 8
-04_Top_Silkscreen
+04_Top_Silkscreen_HOLES
 100
 AcDbPolyline
 90
@@ -34609,7 +34627,7 @@ LWPOLYLINE
 100
 AcDbEntity
 8
-04_Top_Silkscreen
+04_Top_Silkscreen_HOLES
 100
 AcDbPolyline
 90
@@ -34881,7 +34899,7 @@ LWPOLYLINE
 100
 AcDbEntity
 8
-04_Top_Silkscreen
+04_Top_Silkscreen_HOLES
 100
 AcDbPolyline
 90
@@ -35025,7 +35043,7 @@ LWPOLYLINE
 100
 AcDbEntity
 8
-04_Top_Silkscreen
+04_Top_Silkscreen_HOLES
 100
 AcDbPolyline
 90
@@ -35265,7 +35283,7 @@ LWPOLYLINE
 100
 AcDbEntity
 8
-04_Top_Silkscreen
+04_Top_Silkscreen_HOLES
 100
 AcDbPolyline
 90
@@ -36553,7 +36571,7 @@ LWPOLYLINE
 100
 AcDbEntity
 8
-04_Top_Silkscreen
+04_Top_Silkscreen_HOLES
 100
 AcDbPolyline
 90

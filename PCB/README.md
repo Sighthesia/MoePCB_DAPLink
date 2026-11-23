@@ -13,7 +13,7 @@ python3 -m unittest discover -s /abs/path/to/PCB/tests -v
 
 依赖：`opencv-python`（`cv2`）、`numpy`，以及 **`potrace` 1.16 CLI 必须在 `PATH` 上**（`--backend geojson`；缺失时 `vector_loops()` 直接报错，不会退回像素阶梯轮廓）。
 
-`--max-size-mm` 必须满足 `0 < 值 <= 100`。默认将源图中提取出的 board bbox 最长边归一到 100 mm；这是导出归一化，不是实测尺寸。每角色的 `output/` 含五层二值 PNG、五层 SVG、五层独立 DXF、五层合并 DXF `dxf/PCB_ART_ALL_LAYERS.dxf`、合成图、图层拼图和 `metadata.json`；Cirno 另有 LED ROI 前后对照 `review.png`。SVG 与 DXF 共享图层轮廓和 board bbox/比例；DXF 使用 mm、板框左下为原点、Y 轴向上，并将孔洞作为独立闭合边界环保留。三个角色各有一张 `vector_review.png`：按检测到的圆形特征与轮廓极值取真实图块，同一图块内红色是原像素轮廓（cv2）、蓝色是 Potrace 平滑环，x3 放大叠加，用于肉眼核对平滑效果。
+`--max-size-mm` 必须满足 `0 < 值 <= 100`。默认将源图中提取出的 board bbox 最长边归一到 100 mm；这是导出归一化，不是实测尺寸。每角色的 `output/` 含五层二值 PNG、五层 SVG、五层独立 DXF、五层合并 DXF `dxf/PCB_ART_ALL_LAYERS.dxf`、合成图、图层拼图和 `metadata.json`；Cirno 另有 LED ROI 前后对照 `review.png`。SVG 与 DXF 共享图层轮廓和 board bbox/比例；DXF 使用 mm、板框左下为原点、Y 轴向上，并将孔洞环拆到 `<层名>_HOLES` 图层。三个角色各有一张 `vector_review.png`：按检测到的圆形特征与轮廓极值取真实图块，同一图块内红色是原像素轮廓（cv2）、蓝色是 Potrace 平滑环，x3 放大叠加，用于肉眼核对平滑效果。
 
 SVG 与 DXF 共用同一组 Potrace 轮廓顶点（`dxf_document()` 只做坐标系与缩放换算），所以两者形状逐点一致，不存在 DXF 单独重采样。
 
@@ -41,7 +41,7 @@ SVG 与 DXF 共用同一组 Potrace 轮廓顶点（`dxf_document()` 只做坐标
 - 拟合可能使窄缝两侧的非相邻边界相切。没有横穿式线段相交，并不代表多边形严格简单或能被所有布尔引擎接受。当前 Reimu 板框存在此类相切，尚未在 KiCad 中验证；用于制造前需要在目标 EDA 检查相切处的有效性及间距。
 - Cirno 四翼间开窗（profile 的 4 个 `fixed_samples_px`）在重建栅格上 **4/4 保持开启**（局部 3×3 占比 ≥0.89），LED ROI 清除也不回退。
 
-DXF 表示的是轮廓环，不是自动填充的铜皮。导入 EDA 后，应按目标软件的方式将外环和孔洞边界构造成区域；不要把孔洞单独当作填充区域。
+DXF 表示的是轮廓环，不是自动填充的铜皮。每个角色的 DXF 把外环与内环拆到两个图层：外环写在 `<层名>`（如 `04_Top_Silkscreen`），孔洞内环写在 `<层名>_HOLES`（如 `04_Top_Silkscreen_HOLES`）；某层没有孔就不创建空的 `_HOLES` 图层。这样导入立创EDA 后可以整层一次选中内环做挖空或删除，不用逐个挑环；外环图层本身每个环都是简单闭合多边形。这是为立创EDA 的导入行为做的取舍，SVG 仍用 even-odd 一次表示孔洞、不拆图层。孔里再套岛的极端情况（孔内又有一个独立连通域）需要先挖孔再画岛，顺序由使用者在 EDA 里决定。
 
 ## 图层语义
 

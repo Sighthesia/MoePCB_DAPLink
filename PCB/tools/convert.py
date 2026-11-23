@@ -379,12 +379,13 @@ VECTOR_TRACE = {
 POTRACE_UNIT_DIVISOR = 10.0
 
 
-def vector_loops(mask: np.ndarray, offset_x: int, offset_y: int) -> list[list[tuple[float, float]]]:
-    """Fit closed boundaries with Potrace, returned in mask pixel-edge coordinates.
+def potrace_polygons(mask: np.ndarray) -> list[list[list[tuple[float, float]]]]:
+    """Run Potrace and return its GeoJSON polygons in native pixel-edge coordinates.
 
-    Potrace's GeoJSON backend reports x at pixel edges and y as ``height - y_image``
-    (Y grows upward). Both are converted back here so callers receive coordinates in
-    the mask's own pixel space: x in ``[0, width]``, y in ``[0, height]``.
+    Each GeoJSON feature is one connected region: ``polygon[0]`` is its exterior ring
+    and ``polygon[1:]`` are its holes. Coordinates stay in Potrace's own space (x at
+    pixel edges, y growing upward); ``vector_regions()`` applies the mask offset and
+    Y flip.
     """
     executable = shutil.which("potrace")
     if executable is None:
@@ -411,11 +412,37 @@ def vector_loops(mask: np.ndarray, offset_x: int, offset_y: int) -> list[list[tu
             data = json.loads(output.read_text(encoding="utf-8"))
         except (subprocess.CalledProcessError, OSError, json.JSONDecodeError) as exc:
             raise ConversionError(f"Potrace vectorization failed: {exc}") from exc
-    loops: list[list[tuple[float, float]]] = []
+    polygons: list[list[list[tuple[float, float]]]] = []
     for feature in data.get("features", []):
         geometry = feature.get("geometry", {})
-        polygons = geometry.get("coordinates", []) if geometry.get("type") == "Polygon" else []
-        for ring in polygons:
+        if geometry.get("type") != "Polygon":
+            continue
+        rings = [
+            [(float(x), float(y)) for x, y in ring]
+            for ring in geometry.get("coordinates", [])
+        ]
+        if rings:
+            polygons.append(rings)
+    return polygons
+
+
+def vector_regions(
+    mask: np.ndarray, offset_x: int, offset_y: int
+) -> list[list[list[tuple[float, float]]]]:
+    """Fit closed boundaries with Potrace, grouped by connected region.
+
+    Returns ``[exterior, hole1, hole2, ...]`` per region. Potrace's GeoJSON backend
+    already emits one feature per connected region, so that structure is kept instead
+    of classifying rings by winding or nesting depth: a self-tangent exterior can make
+    a shoelace area sign meaningless. Coordinates are translated the same way as
+    ``vector_loops()``: x in ``[0, width]`` and y in ``[0, height]`` in mask pixel-edge
+    space, with a repeated closing point removed.
+    """
+    height = mask.shape[0]
+    regions: list[list[list[tuple[float, float]]]] = []
+    for polygon in potrace_polygons(mask):
+        region: list[list[tuple[float, float]]] = []
+        for ring in polygon:
             points = [
                 (float(x) - offset_x, height - float(y) - offset_y)
                 for x, y in ring
@@ -423,8 +450,19 @@ def vector_loops(mask: np.ndarray, offset_x: int, offset_y: int) -> list[list[tu
             if len(points) >= 4:
                 if points[-1] == points[0]:
                     points.pop()
-                loops.append(points)
-    return loops
+                region.append(points)
+        if region:
+            regions.append(region)
+    return regions
+
+
+def vector_loops(mask: np.ndarray, offset_x: int, offset_y: int) -> list[list[tuple[float, float]]]:
+    """Flatten fitted boundaries in mask pixel-edge coordinates.
+
+    SVG even-odd paths and review overlays treat every ring alike, so they consume
+    this flattened view. DXF needs the exterior/hole split and uses ``vector_regions()``.
+    """
+    return [ring for region in vector_regions(mask, offset_x, offset_y) for ring in region]
 
 
 def contour_path_data(mask: np.ndarray, offset_x: int, offset_y: int) -> str:
@@ -482,9 +520,14 @@ def save_svgs(
 
 
 def dxf_document(
-    layers: dict[str, list[list[tuple[float, float]]]], svg_info: dict[str, Any]
+    regions: dict[str, list[list[list[tuple[float, float]]]]], svg_info: dict[str, Any]
 ) -> str:
-    """Build a deterministic ASCII R2000 DXF containing closed boundary loops."""
+    """Build a deterministic ASCII R2000 DXF with exterior and hole layers split.
+
+    For each artwork layer, exterior rings are written to that layer and holes to
+    ``<name>_HOLES``. The split exists so an EDA importer can select a whole hole layer
+    at once; a layer with no holes gets no empty ``_HOLES`` table entry.
+    """
     scale = svg_info["scale_mm_per_px"]
     bbox = svg_info["board_bbox_px"]
     height = bbox["height"]
@@ -492,12 +535,23 @@ def dxf_document(
     minimum_y = 0.0
     maximum_x = bbox["width"] * scale
     maximum_y = bbox["height"] * scale
-    entity_count = sum(len(loop) >= 3 for loops in layers.values() for loop in loops)
+    layer_names: list[str] = list(regions)
+    layer_names.extend(
+        f"{name}_HOLES"
+        for name, layer_regions in regions.items()
+        if any(len(ring) >= 3 for region in layer_regions for ring in region[1:])
+    )
+    entity_count = sum(
+        len(ring) >= 3
+        for layer_regions in regions.values()
+        for region in layer_regions
+        for ring in region
+    )
     reserved_handles = {
         0x02, 0x05, 0x09,
         0x14, 0x15, 0x16,
         0x1F, 0x20, 0x23, 0x24, 0x25, 0x26,
-        *range(0x30, 0x31 + len(layers)),
+        *range(0x30, 0x31 + len(layer_names)),
     }
     entity_handle_start = 0x100
     max_entity_handle = entity_handle_start + entity_count - 1 if entity_count else 0
@@ -526,12 +580,12 @@ def dxf_document(
         ))
     lines.extend((
         "0", "ENDTAB", "0", "TABLE", "2", "LAYER", "5", "2", "330", "0",
-        "100", "AcDbSymbolTable", "70", str(len(layers) + 1),
+        "100", "AcDbSymbolTable", "70", str(len(layer_names) + 1),
         "0", "LAYER", "5", "30", "330", "2",
         "100", "AcDbSymbolTableRecord", "100", "AcDbLayerTableRecord",
         "2", "0", "70", "0", "62", "7", "6", "CONTINUOUS",
     ))
-    for index, name in enumerate(layers, start=1):
+    for index, name in enumerate(layer_names, start=1):
         lines.extend((
             "0", "LAYER", "5", f"{0x30 + index:X}", "330", "2",
             "100", "AcDbSymbolTableRecord", "100", "AcDbLayerTableRecord",
@@ -560,21 +614,23 @@ def dxf_document(
         "0", "SECTION", "2", "ENTITIES",
     ))
     handle = entity_handle_start - 1
-    for name, loops in layers.items():
-        for loop in loops:
-            if len(loop) < 3:
-                continue
-            handle += 1
-            lines.extend((
-                "0", "LWPOLYLINE", "5", f"{handle:X}", "330", "1F",
-                "100", "AcDbEntity", "8", name, "100", "AcDbPolyline",
-                "90", str(len(loop)), "70", "1",
-            ))
-            for x, y in loop:
+    for name, layer_regions in regions.items():
+        for region in layer_regions:
+            for ring_index, loop in enumerate(region):
+                if len(loop) < 3:
+                    continue
+                handle += 1
+                layer_name = name if ring_index == 0 else f"{name}_HOLES"
                 lines.extend((
-                    "10", f"{x * scale:.9f}",
-                    "20", f"{(height - y) * scale:.9f}",
+                    "0", "LWPOLYLINE", "5", f"{handle:X}", "330", "1F",
+                    "100", "AcDbEntity", "8", layer_name, "100", "AcDbPolyline",
+                    "90", str(len(loop)), "70", "1",
                 ))
+                for x, y in loop:
+                    lines.extend((
+                        "10", f"{x * scale:.9f}",
+                        "20", f"{(height - y) * scale:.9f}",
+                    ))
     lines.extend(("0", "ENDSEC", "0", "EOF", ""))
     return "\n".join(lines)
 
@@ -585,17 +641,17 @@ def save_dxf(
     dxf_dir = output_dir / "dxf"
     dxf_dir.mkdir(parents=True, exist_ok=True)
     bbox = svg_info["board_bbox_px"]
-    loops = {
-        name: vector_loops(mask, bbox["x"], bbox["y"])
+    regions = {
+        name: vector_regions(mask, bbox["x"], bbox["y"])
         for name, mask in layer_masks_by_name(layer_masks).items()
     }
     paths: list[str] = []
-    for name, layer_loops in loops.items():
+    for name, layer_regions in regions.items():
         path = dxf_dir / f"{name}.dxf"
-        path.write_text(dxf_document({name: layer_loops}, svg_info), encoding="ascii", newline="\n")
+        path.write_text(dxf_document({name: layer_regions}, svg_info), encoding="ascii", newline="\n")
         paths.append(f"dxf/{path.name}")
     merged = dxf_dir / "PCB_ART_ALL_LAYERS.dxf"
-    merged.write_text(dxf_document(loops, svg_info), encoding="ascii", newline="\n")
+    merged.write_text(dxf_document(regions, svg_info), encoding="ascii", newline="\n")
     paths.append(f"dxf/{merged.name}")
     return paths
 
@@ -972,7 +1028,12 @@ def write_metadata(
         "profile": f"../../profiles/{profile['role']}.json",
         "normalization": validation["svg_normalization"],
         "normalization_note": "All dimensions are normalized from the artwork board bbox; they are not physical measurements.",
-        "dxf_note": "DXF exports contain fitted closed boundary loops flattened to polylines, not filled copper areas. Import them as regions with holes handled by the target EDA software before use.",
+        "dxf_note": (
+            "DXF exports contain fitted closed boundary loops flattened to polylines, not filled "
+            "copper areas. Exterior rings are on the artwork layer; hole rings are on "
+            "<layer>_HOLES so an EDA importer can select the whole hole layer at once. Import "
+            "them as regions with holes handled by the target EDA software before use."
+        ),
         "vectorization": validation["vectorization"],
         "layer_semantics": layer_semantics,
         "component_removal": {

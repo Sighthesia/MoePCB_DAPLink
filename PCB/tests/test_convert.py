@@ -73,6 +73,22 @@ def read_lwpolylines(path: Path) -> tuple[list[str], list[dict[str, object]]]:
     return [value for code, value in pairs if code == "9"], entities
 
 
+def dxf_layer_names(path: Path) -> list[str]:
+    """Layer-table entries in file order, including the always-present layer 0."""
+    names: list[str] = []
+    pairs = read_dxf_pairs(path)
+    for index, pair in enumerate(pairs):
+        if pair != ("0", "LAYER"):
+            continue
+        for code, value in pairs[index + 1 :]:
+            if code == "0":
+                break
+            if code == "2":
+                names.append(value)
+                break
+    return names
+
+
 class ConverterTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -216,9 +232,17 @@ class ConverterTests(unittest.TestCase):
             self.assertRegex(text, r"\$INSUNITS\n70\n4")
             self.assertRegex(text, r"\$MEASUREMENT\n70\n1")
             self.assertEqual(len(edge_entities), 4)
+            edge_layers = dxf_layer_names(edge_path)
+            self.assertIn("01_Edge_Cuts", edge_layers)
+            self.assertIn("01_Edge_Cuts_HOLES", edge_layers)
+            self.assertEqual(sum(entity["layer"] == "01_Edge_Cuts" for entity in edge_entities), 2)
+            self.assertEqual(sum(entity["layer"] == "01_Edge_Cuts_HOLES" for entity in edge_entities), 2)
             self.assertEqual(len(merged_entities), 8)
             self.assertTrue(all(entity["closed"] for entity in merged_entities))
-            self.assertTrue(all(entity["layer"] in convert.LAYER_NAMES for entity in merged_entities))
+            allowed_layers = set(convert.LAYER_NAMES) | {
+                f"{name}_HOLES" for name in convert.LAYER_NAMES
+            }
+            self.assertTrue(all(entity["layer"] in allowed_layers for entity in merged_entities))
 
             points = [point for entity in edge_entities for point in entity["points"]]
             xs = [point[0] for point in points]
@@ -234,6 +258,60 @@ class ConverterTests(unittest.TestCase):
             self.assertTrue(any(abs(x) < scale for x, _ in points))
             self.assertTrue(any(abs(y - max(ys)) < scale for _, y in points))
             self.assertLessEqual(max(max(xs), max(ys)), 100.0)
+
+    def test_dxf_splits_exterior_and_hole_layers(self) -> None:
+        mask = np.zeros((64, 82), dtype=bool)
+        # Region A contributes two holes.
+        mask[2:32, 2:38] = True
+        mask[7:13, 7:15] = False
+        mask[19:27, 22:34] = False
+        # Region B contributes one hole.
+        mask[34:60, 46:78] = True
+        mask[40:54, 52:72] = False
+        components = cv2.connectedComponentsWithStats(mask.astype(np.uint8), 8)[0] - 1
+        _, hierarchy = cv2.findContours(
+            mask.astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE
+        )
+        holes = 0 if hierarchy is None else int(np.count_nonzero(hierarchy[0, :, 3] >= 0))
+        self.assertEqual(components, 2)
+        self.assertEqual(holes, 3)
+        layers = {
+            "edge": mask,
+            "copper": np.zeros_like(mask),
+            "opening": np.zeros_like(mask),
+            "silk": np.zeros_like(mask),
+            "fr4": np.zeros_like(mask),
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            convert.save_dxf(layers, root, convert.normalization(mask, 100.0))
+            edge_path = root / "dxf" / "01_Edge_Cuts.dxf"
+            merged_path = root / "dxf" / "PCB_ART_ALL_LAYERS.dxf"
+            edge_entities = read_lwpolylines(edge_path)[1]
+            by_layer: dict[str, int] = {}
+            for entity in edge_entities:
+                by_layer[entity["layer"]] = by_layer.get(entity["layer"], 0) + 1
+            self.assertEqual(by_layer.get("01_Edge_Cuts"), components)
+            self.assertEqual(by_layer.get("01_Edge_Cuts_HOLES"), holes)
+            self.assertEqual(len(edge_entities), components + holes)
+            self.assertEqual(
+                dxf_layer_names(edge_path),
+                ["0", "01_Edge_Cuts", "01_Edge_Cuts_HOLES"],
+            )
+
+            merged_entities = read_lwpolylines(merged_path)[1]
+            merged_by_layer: dict[str, int] = {}
+            for entity in merged_entities:
+                merged_by_layer[entity["layer"]] = merged_by_layer.get(entity["layer"], 0) + 1
+            merged_layers = dxf_layer_names(merged_path)
+            hole_layers = [name for name in merged_layers if name.endswith("_HOLES")]
+            self.assertEqual(hole_layers, ["01_Edge_Cuts_HOLES"])
+            for name in hole_layers:
+                self.assertGreater(merged_by_layer.get(name, 0), 0)
+            for name in convert.LAYER_NAMES[1:]:
+                self.assertNotIn(f"{name}_HOLES", merged_layers)
+                self.assertNotIn(name, merged_by_layer)
+            self.assertEqual(len(merged_entities), components + holes)
 
     def test_dxf_handles_are_unique_and_references_resolve(self) -> None:
         empty_board = np.zeros((24, 24), dtype=bool)
@@ -578,6 +656,27 @@ class ConverterTests(unittest.TestCase):
                 )
                 holes = 0 if hierarchy is None else int(np.count_nonzero(hierarchy[0][:, 3] >= 0))
                 self.assertEqual(len(rings), components + holes, f"{role}/{name}")
+
+    def test_real_layers_split_matches_mask_topology(self) -> None:
+        # The exterior/hole grouping comes from Potrace's own feature structure, not from
+        # winding or nesting heuristics; verify it against the raster on every real layer.
+        for role in convert.ROLE_NAMES:
+            for name in convert.LAYER_NAMES:
+                mask = self.layer(role, name)
+                regions = convert.vector_regions(mask, 0, 0)
+                components = cv2.connectedComponents(mask.astype(np.uint8), connectivity=8)[0] - 1
+                _, hierarchy = cv2.findContours(
+                    mask.astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE
+                )
+                holes = 0 if hierarchy is None else int(np.count_nonzero(hierarchy[0][:, 3] >= 0))
+                self.assertEqual(len(regions), components, f"{role}/{name}")
+                self.assertEqual(
+                    sum(len(region) - 1 for region in regions), holes, f"{role}/{name}"
+                )
+                self.assertTrue(
+                    all(region and len(region[0]) >= 3 for region in regions),
+                    f"{role}/{name}",
+                )
 
     def test_cirno_wing_gaps_open_after_vectorization(self) -> None:
         # The four wing-gap samples must stay open in the reconstructed region, not only in the
