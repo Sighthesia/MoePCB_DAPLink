@@ -22,7 +22,12 @@
     "ink_hue_min": 95,
     "ink_hue_max": 130,
     "ink_saturation_min": 100,
-    "ink_value_max": 150
+    "ink_value_max": 150,
+    "mask_copper_hue_min": 95,
+    "mask_copper_hue_max": 130,
+    "mask_copper_saturation_min": 180,
+    "mask_copper_value_min": 151,
+    "mask_copper_value_max": 215
   },
   "cleanup": {
     "compact_area_max_px": 6,
@@ -45,5 +50,5 @@
     "silk": [255, 255, 255],
     "ink": [3, 43, 80]
   },
-  "notes": "Six manually expanded normalized LED ROIs cover the package edge and restore each wing facet to continuous silver copper artwork. The four fixed wing-gap samples remain FR4 openings on the solid board."
+  "notes": "The bright-blue artwork (#075AA0) is soldermask over copper: it belongs in the copper layer but not in the soldermask opening, while the dark-blue outline (#032B50) stays bare FR4 under mask. Six manually expanded normalized LED ROIs cover the package edge and restore each wing facet to continuous silver metal artwork. The four fixed wing-gap samples remain FR4 openings on the solid board."
 }

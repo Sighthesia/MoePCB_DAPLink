@@ -379,6 +379,48 @@ class ConverterTests(unittest.TestCase):
             copper = (colors[:, 0] > 170) & (colors[:, 1] > 120) & (colors[:, 2] < 150)
             self.assertGreater(float(copper.mean()), 0.75)
 
+    def test_cirno_mask_colour_is_copper_not_opening(self) -> None:
+        profile = convert.load_profile("cirno")
+        image = convert.read_source(PCB_ROOT / "cirno" / profile["source"])
+        board = convert.detect_board(image, profile)
+        materials = convert.classify_materials(image, board, profile)
+        self.assertGreater(int(np.count_nonzero(materials["mask_copper"])), 100_000)
+        for name in ("copper", "fr4", "mask_copper"):
+            materials[name], _ = convert.remove_compact_specks(materials[name], profile)
+        layers, _ = convert.apply_profile_overrides(materials, board, profile)
+        mask_copper = materials["mask_copper"]
+        self.assertFalse(np.any(mask_copper & ~layers["copper"]))
+        self.assertFalse(np.any(mask_copper & layers["opening"]))
+        self.assertFalse(np.any(layers["ink"] & layers["copper"]))
+        # Coordinates verified against cirno/generated/artwork.png at HEAD:
+        # (669, 146) right butterfly bow, RGB (0, 100, 185);
+        # (540, 909) skirt face, RGB (1, 100, 185);
+        # (424, 1310) left shoe upper, RGB (3, 100, 183).
+        for x, y in ((669, 146), (540, 909), (424, 1310)):
+            self.assertTrue(mask_copper[y, x], (x, y))
+            self.assertTrue(layers["copper"][y, x], (x, y))
+            self.assertFalse(layers["opening"][y, x], (x, y))
+        # (481, 274) hair strand outline, RGB (1, 38, 94) ~= #032B50: bare FR4
+        # under soldermask, so it must stay out of the copper layer.
+        x, y = 481, 274
+        self.assertTrue(layers["ink"][y, x], (x, y))
+        self.assertFalse(layers["copper"][y, x], (x, y))
+
+    def test_marisa_and_reimu_outputs_unaffected_by_cirno_copper_change(self) -> None:
+        for role in ("marisa", "reimu"):
+            profile = convert.load_profile(role)
+            image = convert.read_source(PCB_ROOT / role / profile["source"])
+            board = convert.detect_board(image, profile)
+            materials = convert.classify_materials(image, board, profile)
+            self.assertFalse(np.any(materials["mask_copper"]), role)
+            for name in ("copper", "fr4", "mask_copper"):
+                materials[name], _ = convert.remove_compact_specks(materials[name], profile)
+            layers, _ = convert.apply_profile_overrides(materials, board, profile)
+            np.testing.assert_array_equal(layers["metal"], layers["copper"], err_msg=role)
+            np.testing.assert_array_equal(self.layer(role, "02_Top_Copper"), layers["copper"], err_msg=role)
+            # With an empty mask-covered class the copper layer stays inside the opening.
+            self.assertFalse(np.any(layers["copper"] & ~layers["opening"]), role)
+
     def test_masks_are_binary_subsets_and_board_is_solid(self) -> None:
         for role in convert.ROLE_NAMES:
             board = self.layer(role, "01_Edge_Cuts")
@@ -386,9 +428,12 @@ class ConverterTests(unittest.TestCase):
             opening = self.layer(role, "03_Top_SolderMask")
             silk = self.layer(role, "04_Top_Silkscreen")
             fr4 = self.layer(role, "05_FR4_Openings")
-            self.assertFalse(np.any(copper & ~opening), role)
+            self.assertFalse(np.any(copper & fr4), role)
             self.assertFalse(np.any(fr4 & ~opening), role)
             self.assertFalse(np.any(silk & opening), role)
+            # Copper carries mask-covered artwork, so it is no longer a subset of the
+            # opening; every opening pixel is instead either copper or bare FR4.
+            self.assertFalse(np.any(opening & ~(copper | fr4)), role)
             self.assertFalse(np.any((copper | opening | silk | fr4) & ~board), role)
             count, _, _, _ = cv2.connectedComponentsWithStats(board.astype(np.uint8), 8)
             contours, hierarchy = cv2.findContours(board.astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)

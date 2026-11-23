@@ -37,7 +37,7 @@
     "tessellation_note": "The GeoJSON backend emits Potrace's fitted curves as a fixed polygon at 1/10 px coordinate quantization (--unit default 10). --opttolerance 0.2 px is the curve optimization threshold inside the fit, not a geometric error guarantee for the exported polyline. No sub-pixel shape recovery is claimed.",
     "layer_loops": {
       "01_Edge_Cuts": 1,
-      "02_Top_Copper": 119,
+      "02_Top_Copper": 147,
       "03_Top_SolderMask": 163,
       "04_Top_Silkscreen": 91,
       "05_FR4_Openings": 19
@@ -45,8 +45,8 @@
   },
   "layer_semantics": {
     "edge_cuts": "solid board silhouette",
-    "top_copper": "visible exposed-metal artwork proxy",
-    "top_soldermask": "soldermask opening union of copper and FR4 openings",
+    "top_copper": "visible exposed-metal artwork plus copper under soldermask (mask-coloured artwork regions); hidden copper routing is still not represented",
+    "top_soldermask": "union of exposed metal and exposed FR4 (the soldermask opening)",
     "top_silkscreen": "white artwork mask, disjoint from openings",
     "fr4_openings": "visible FR4 artwork openings",
     "positive_mask": "white/255 pixels are included; black/0 pixels are excluded"
@@ -170,6 +170,12 @@
           "compact_max_dimension_px": 8,
           "removed_components": 46,
           "removed_pixels": 82
+        },
+        "mask_copper": {
+          "compact_area_max_px": 6,
+          "compact_max_dimension_px": 8,
+          "removed_components": 1,
+          "removed_pixels": 1
         }
       }
     },
@@ -234,7 +240,9 @@
       "same_dimensions": true,
       "board_single_component": true,
       "board_has_no_holes": true,
-      "copper_subset_of_opening": true,
+      "metal_subset_of_copper": true,
+      "copper_disjoint_from_fr4": true,
+      "opening_equals_exposed": true,
       "fr4_subset_of_opening": true,
       "silk_does_not_overlap_opening": true,
       "svg_max_dimension_bounded": true,
@@ -256,7 +264,7 @@
       "tessellation_note": "The GeoJSON backend emits Potrace's fitted curves as a fixed polygon at 1/10 px coordinate quantization (--unit default 10). --opttolerance 0.2 px is the curve optimization threshold inside the fit, not a geometric error guarantee for the exported polyline. No sub-pixel shape recovery is claimed.",
       "layer_loops": {
         "01_Edge_Cuts": 1,
-        "02_Top_Copper": 119,
+        "02_Top_Copper": 147,
         "03_Top_SolderMask": 163,
         "04_Top_Silkscreen": 91,
         "05_FR4_Openings": 19
@@ -318,7 +326,8 @@
     "board_component_count": 1,
     "board_hole_count": 0,
     "layer_pixel_counts": {
-      "copper": 199526,
+      "copper": 341762,
+      "metal": 199526,
       "opening": 243211,
       "silk": 176374,
       "fr4": 43685,

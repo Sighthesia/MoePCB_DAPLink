@@ -45,8 +45,8 @@
   },
   "layer_semantics": {
     "edge_cuts": "solid board silhouette",
-    "top_copper": "visible exposed-metal artwork proxy",
-    "top_soldermask": "soldermask opening union of copper and FR4 openings",
+    "top_copper": "visible exposed-metal artwork plus copper under soldermask (mask-coloured artwork regions); hidden copper routing is still not represented",
+    "top_soldermask": "union of exposed metal and exposed FR4 (the soldermask opening)",
     "top_silkscreen": "white artwork mask, disjoint from openings",
     "fr4_openings": "visible FR4 artwork openings",
     "positive_mask": "white/255 pixels are included; black/0 pixels are excluded"
@@ -127,7 +127,9 @@
       "same_dimensions": true,
       "board_single_component": true,
       "board_has_no_holes": true,
-      "copper_subset_of_opening": true,
+      "metal_subset_of_copper": true,
+      "copper_disjoint_from_fr4": true,
+      "opening_equals_exposed": true,
       "fr4_subset_of_opening": true,
       "silk_does_not_overlap_opening": true,
       "svg_max_dimension_bounded": true
@@ -165,6 +167,7 @@
     "board_hole_count": 0,
     "layer_pixel_counts": {
       "copper": 187712,
+      "metal": 187712,
       "opening": 304366,
       "silk": 148272,
       "fr4": 116654,

@@ -147,6 +147,9 @@ def classify_materials(
     role = profile["role"]
     hue, saturation, value = hsv_channels(image)
     board_bool = board.astype(bool)
+    # Only Cirno's artwork uses a distinct bright-blue soldermask-over-copper
+    # colour; the other roles keep this class empty.
+    mask_copper = np.zeros(board.shape, dtype=bool)
 
     if role == "cirno":
         segmentation = profile["segmentation"]
@@ -171,6 +174,19 @@ def classify_materials(
             & (hue <= segmentation["ink_hue_max"])
             & (saturation >= segmentation["ink_saturation_min"])
             & (value <= segmentation["ink_value_max"])
+        )
+    if profile["role"] == "cirno":
+        # Bright blue is soldermask over copper: a real copper layer beneath the
+        # mask, not a soldermask opening. The value floor keeps the V~80 dark
+        # outline (bare FR4 under mask) out of this class, and the saturation
+        # floor rejects JPEG edge noise (S~113) around that outline while the
+        # flat blue sits at S~244.
+        mask_copper = (
+            (hue >= segmentation["mask_copper_hue_min"])
+            & (hue <= segmentation["mask_copper_hue_max"])
+            & (saturation >= segmentation["mask_copper_saturation_min"])
+            & (value >= segmentation["mask_copper_value_min"])
+            & (value <= segmentation["mask_copper_value_max"])
         )
         copper = silver
     elif role == "marisa":
@@ -218,6 +234,7 @@ def classify_materials(
         raise ConversionError(f"unsupported role: {role}")
 
     copper = copper & board_bool
+    mask_copper = mask_copper & board_bool
     fr4 = fr4 & board_bool & ~copper
     silk = white & board_bool
     ink = ink & board_bool
@@ -225,6 +242,7 @@ def classify_materials(
     dark = (value <= dark_max) & board_bool if dark_max is not None else np.zeros(board.shape, dtype=bool)
     return {
         "copper": copper,
+        "mask_copper": mask_copper,
         "fr4": fr4,
         "silk": silk,
         "ink": ink,
@@ -274,15 +292,17 @@ def apply_profile_overrides(
     shape = board.shape
     roi_mask = normalized_roi_mask(shape, profile.get("component_rois", []))
     roi_mask &= board
-    copper = layers["copper"].copy()
+    metal = layers["copper"].copy()
+    mask_copper = layers["mask_copper"].copy()
     fr4 = layers["fr4"].copy()
     silk = layers["silk"].copy()
     ink = layers["ink"].copy()
 
     if np.any(roi_mask):
         # A known package is removed as a whole object: the artwork underneath
-        # is a continuous copper facet, not merely a silk exclusion.
-        copper[roi_mask] = True
+        # is a continuous exposed-metal facet, not merely a silk exclusion.
+        metal[roi_mask] = True
+        mask_copper[roi_mask] = False
         fr4[roi_mask] = False
         silk[roi_mask] = False
         ink[roi_mask] = False
@@ -297,12 +317,16 @@ def apply_profile_overrides(
             raise ConversionError(f"fixed sample outside board: {(x, y)}")
         fixed_samples.append({"x": x, "y": y, "inside_board": inside})
 
-    fr4 &= ~copper
-    opening = copper | fr4
+    # Bare metal stays exposed; mask-coloured copper adds copper beneath the
+    # soldermask. Only bare metal and open FR4 form the soldermask opening.
+    fr4 &= ~(metal | mask_copper)
+    copper = (metal | mask_copper) & ~fr4 & board
+    opening = (metal | fr4) & board
     silk &= ~opening
     result = {
-        "copper": copper & board,
-        "opening": opening & board,
+        "copper": copper,
+        "metal": metal & board,
+        "opening": opening,
         "silk": silk & board,
         "fr4": fr4 & board,
         "ink": ink & board,
@@ -598,7 +622,7 @@ def composite_image(
     rgb = np.empty((*board.shape, 3), dtype=np.uint8)
     rgb[:] = base
     rgb[layer_masks["fr4"]] = palette["fr4"]
-    rgb[layer_masks["copper"]] = palette["copper"]
+    rgb[layer_masks["metal"]] = palette["copper"]
     rgb[layer_masks["silk"]] = palette["silk"]
     ink = layer_masks["ink"] & board & ~layer_masks["opening"] & ~layer_masks["silk"]
     rgb[ink] = palette["ink"]
@@ -856,11 +880,21 @@ def validate(
         "same_dimensions": len({mask.shape for mask in masks}) == 1,
         "board_single_component": count == 2,
         "board_has_no_holes": holes == 0,
-        "copper_subset_of_opening": not np.any(layer_masks["copper"] & ~layer_masks["opening"]),
+    }
+    # The copper layer carries mask-covered copper outside the opening, so the
+    # old "copper is a subset of the opening" contract is gone for every role.
+    # These checks state the replacement semantics; the roles without a
+    # mask-covered class satisfy them trivially because metal == copper there.
+    checks["metal_subset_of_copper"] = not np.any(layer_masks["metal"] & ~layer_masks["copper"])
+    checks["copper_disjoint_from_fr4"] = not np.any(layer_masks["copper"] & layer_masks["fr4"])
+    checks["opening_equals_exposed"] = np.array_equal(
+        layer_masks["opening"], layer_masks["metal"] | layer_masks["fr4"]
+    )
+    checks.update({
         "fr4_subset_of_opening": not np.any(layer_masks["fr4"] & ~layer_masks["opening"]),
         "silk_does_not_overlap_opening": not np.any(layer_masks["silk"] & layer_masks["opening"]),
         "svg_max_dimension_bounded": max(svg_info["width_mm"], svg_info["height_mm"]) <= svg_info["max_size_mm"] + 1e-8,
-    }
+    })
     fixed = []
     for sample in roi_info["fixed_samples"]:
         x, y = sample["x"], sample["y"]
@@ -904,7 +938,11 @@ def validate(
         "fixed_samples": fixed,
         "board_component_count": count - 1,
         "board_hole_count": holes,
-        "layer_pixel_counts": {key: int(np.count_nonzero(value)) for key, value in layer_masks.items() if key != "ink"},
+        "layer_pixel_counts": {
+            key: int(np.count_nonzero(value))
+            for key, value in layer_masks.items()
+            if key != "ink"
+        },
         "svg_normalization": svg_info,
     }
 
@@ -916,6 +954,17 @@ def write_metadata(
     validation: dict[str, Any], cleanup: dict[str, Any], roi_info: dict[str, Any],
 ) -> None:
     role_root = PCB_ROOT / profile["role"]
+    layer_semantics = {
+        "edge_cuts": "solid board silhouette",
+        "top_copper": (
+            "visible exposed-metal artwork plus copper under soldermask "
+            "(mask-coloured artwork regions); hidden copper routing is still not represented"
+        ),
+        "top_soldermask": "union of exposed metal and exposed FR4 (the soldermask opening)",
+        "top_silkscreen": "white artwork mask, disjoint from openings",
+        "fr4_openings": "visible FR4 artwork openings",
+        "positive_mask": "white/255 pixels are included; black/0 pixels are excluded",
+    }
     metadata = {
         "role": profile["role"],
         "source": str(source.relative_to(role_root)),
@@ -925,14 +974,7 @@ def write_metadata(
         "normalization_note": "All dimensions are normalized from the artwork board bbox; they are not physical measurements.",
         "dxf_note": "DXF exports contain fitted closed boundary loops flattened to polylines, not filled copper areas. Import them as regions with holes handled by the target EDA software before use.",
         "vectorization": validation["vectorization"],
-        "layer_semantics": {
-            "edge_cuts": "solid board silhouette",
-            "top_copper": "visible exposed-metal artwork proxy",
-            "top_soldermask": "soldermask opening union of copper and FR4 openings",
-            "top_silkscreen": "white artwork mask, disjoint from openings",
-            "fr4_openings": "visible FR4 artwork openings",
-            "positive_mask": "white/255 pixels are included; black/0 pixels are excluded",
-        },
+        "layer_semantics": layer_semantics,
         "component_removal": {
             "mechanism": "explicit normalized profile ROIs; full ROI restored to copper and removed from FR4/silkscreen",
             "rois": profile.get("component_rois", []),
@@ -983,6 +1025,13 @@ def convert_role(role: str, max_size_mm: float) -> dict[str, Any]:
     cleanup_stats: dict[str, Any] = {}
     for name in ("copper", "fr4"):
         materials[name], cleanup_stats[name] = remove_compact_specks(materials[name], profile)
+    if np.any(materials["mask_copper"]):
+        # The new class joins the copper layer, so it must go through the same
+        # compact-speck cleanup; otherwise JPEG edge noise becomes hundreds of
+        # one-pixel copper islands and Potrace loops.
+        materials["mask_copper"], cleanup_stats["mask_copper"] = remove_compact_specks(
+            materials["mask_copper"], profile
+        )
     layers, roi_info = apply_profile_overrides(materials, board, profile)
     layers["edge"] = board
     svg_info = normalization(board, max_size_mm)
