@@ -21,7 +21,7 @@
     "normalization_status": "normalized from artwork board bbox; not a physical measurement"
   },
   "normalization_note": "All dimensions are normalized from the artwork board bbox; they are not physical measurements.",
-  "dxf_note": "DXF exports contain fitted closed boundary loops flattened to polylines, not filled copper areas. Exterior rings are on the artwork layer; hole rings are on <layer>_HOLES so an EDA importer can select the whole hole layer at once. Import them as regions with holes handled by the target EDA software before use.",
+  "dxf_note": "DXF exports contain fitted closed boundary loops flattened to polylines, not filled copper areas. Import them as regions with holes handled by the target EDA software before use.",
   "vectorization": {
     "engine": "Potrace",
     "source": "https://potrace.sourceforge.net/potrace.pdf (Peter Selinger, Potrace: a polygon-based tracing algorithm)",
