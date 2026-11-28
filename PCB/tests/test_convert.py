@@ -421,6 +421,70 @@ class ConverterTests(unittest.TestCase):
             # With an empty mask-covered class the copper layer stays inside the opening.
             self.assertFalse(np.any(layers["copper"] & ~layers["opening"]), role)
 
+    def test_silk_is_only_despeckled_where_the_profile_asks(self) -> None:
+        # Reimu's artwork carries hundreds of intentional sub-6 px silk dots; the compact
+        # rule would delete 694 of its 923 components if silk were cleaned unconditionally.
+        self.assertFalse(convert.load_profile("reimu")["cleanup"].get("cleanup_silk"))
+        self.assertFalse(convert.load_profile("marisa")["cleanup"].get("cleanup_silk"))
+        self.assertTrue(convert.load_profile("cirno")["cleanup"].get("cleanup_silk"))
+        for role, minimum in (("marisa", 80), ("reimu", 900)):
+            silk = self.layer(role, "04_Top_Silkscreen")
+            count, _, _, _ = cv2.connectedComponentsWithStats(silk.astype(np.uint8), 8)
+            self.assertGreater(count - 1, minimum, role)
+
+    def test_cirno_hem_motif_band_and_teeth(self) -> None:
+        profile = convert.load_profile("cirno")
+        image = convert.read_source(PCB_ROOT / "cirno" / profile["source"])
+        board = convert.detect_board(image, profile)
+        materials = convert.classify_materials(image, board, profile)
+        stats = convert.apply_motif_rules(materials, board, profile)
+        # The nine enclosed triangles plus the link strip are one continuous opening: a real
+        # comb keeps its teeth joined by a base, so the exported region must be a single piece.
+        self.assertEqual(stats["teeth_components"], 1)
+        self.assertAlmostEqual(stats["band_pixels"], 15078, delta=300)
+        self.assertAlmostEqual(stats["teeth_pixels"], 4594, delta=150)
+        copper = self.layer("cirno", "02_Top_Copper")
+        opening = self.layer("cirno", "03_Top_SolderMask")
+        silk = self.layer("cirno", "04_Top_Silkscreen")
+        fr4 = self.layer("cirno", "05_FR4_Openings")
+        # Requested polarity: the band is resist over bare FR4 (no copper, not opened) and the
+        # triangles it encloses plus their link strip are bare-FR4 openings.
+        for point in ((700, 1010), (820, 960), (760, 1000), (800, 975), (730, 1005)):
+            x, y = point
+            self.assertFalse(copper[y, x], point)
+            self.assertFalse(opening[y, x], point)
+            self.assertFalse(fr4[y, x], point)
+            self.assertFalse(silk[y, x], point)
+        for point in ((801, 943), (755, 963), (701, 992), (648, 1025), (621, 1039), (646, 1026)):
+            x, y = point
+            self.assertFalse(copper[y, x], point)
+            self.assertTrue(opening[y, x], point)
+            self.assertTrue(fr4[y, x], point)
+            self.assertFalse(silk[y, x], point)
+        roi = np.zeros_like(copper)
+        roi[900:1130, 560:910] = True
+        hem = fr4 & roi
+        self.assertEqual(cv2.connectedComponentsWithStats(hem.astype(np.uint8), 8)[0] - 1, 1)
+        self.assertFalse(np.any(hem & ~opening))
+        self.assertFalse(np.any(hem & copper))
+
+    def test_cirno_hairline_specks_are_removed_without_eating_linework(self) -> None:
+        for name, expected_small in (("02_Top_Copper", 5), ("04_Top_Silkscreen", 4)):
+            mask = self.layer("cirno", name)
+            count, _, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), 8)
+            areas = stats[1:, cv2.CC_STAT_AREA]
+            widths = stats[1:, cv2.CC_STAT_WIDTH]
+            heights = stats[1:, cv2.CC_STAT_HEIGHT]
+            hairlines = (areas <= 40) & (np.minimum(widths, heights) <= 2)
+            self.assertEqual(int(hairlines.sum()), 0, name)
+            # What is left below 20 px is deliberate artwork, not 1-2 px slivers: every
+            # survivor is at least 3 px in both directions.
+            small = areas < 20
+            self.assertLessEqual(int(small.sum()), expected_small, name)
+            self.assertGreaterEqual(int(np.minimum(widths, heights)[small].min()), 3, name)
+            # Elongated linework survives: the widest remaining component still spans the artwork.
+            self.assertGreater(int(areas.max()), 10_000, name)
+
     def test_masks_are_binary_subsets_and_board_is_solid(self) -> None:
         for role in convert.ROLE_NAMES:
             board = self.layer(role, "01_Edge_Cuts")

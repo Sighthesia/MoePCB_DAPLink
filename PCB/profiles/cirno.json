@@ -32,8 +32,23 @@
   "cleanup": {
     "compact_area_max_px": 6,
     "compact_max_dimension_px": 8,
-    "compact_aspect_max": 3.0
+    "compact_aspect_max": 3.0,
+    "thin_area_max_px": 40,
+    "thin_max_dimension_px": 2,
+    "cleanup_silk": true
   },
+  "motif_rules": [
+    {
+      "name": "skirt_hem_teeth",
+      "role_note": "Requested polarity: the hem band stays resist over bare FR4 (no copper, no opening) and the triangles it encloses become bare FR4 openings (no copper, opened mask).",
+      "roi": [0.546875, 0.585938, 0.888672, 0.735677],
+      "band_means": null,
+      "band_source": "ink",
+      "enclosed_white_means": "fr4",
+      "link_strip_half_px": 5,
+      "outward": [110, 280]
+    }
+  ],
   "component_rois": [
     {"name": "left_upper_led", "x0": 0.234375, "y0": 0.334635, "x1": 0.295898, "y1": 0.390625},
     {"name": "left_middle_led", "x0": 0.190430, "y0": 0.411458, "x1": 0.247070, "y1": 0.465495},
@@ -50,5 +65,5 @@
     "silk": [255, 255, 255],
     "ink": [3, 43, 80]
   },
-  "notes": "The bright-blue artwork (#075AA0) is soldermask over copper: it belongs in the copper layer but not in the soldermask opening, while the dark-blue outline (#032B50) stays bare FR4 under mask. Six manually expanded normalized LED ROIs cover the package edge and restore each wing facet to continuous silver metal artwork. The four fixed wing-gap samples remain FR4 openings on the solid board."
+  "notes": "The bright-blue artwork (#075AA0) is soldermask over copper: it belongs in the copper layer but not in the soldermask opening, while the dark-blue outline (#032B50) stays bare FR4 under mask. Six manually expanded normalized LED ROIs cover the package edge and restore each wing facet to continuous silver metal artwork. The four fixed wing-gap samples remain FR4 openings on the solid board. The skirt-hem motif rule keeps the measured hem ROI's dark-blue band as resist over bare FR4 (no copper, no opening) and turns the white triangles it encloses into bare FR4 openings (no copper, opened mask), with no silkscreen there."
 }

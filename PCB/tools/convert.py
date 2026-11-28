@@ -263,26 +263,136 @@ def normalized_roi_mask(shape: tuple[int, int], rois: list[dict[str, Any]]) -> n
 
 
 def remove_compact_specks(mask: np.ndarray, profile: dict[str, Any]) -> tuple[np.ndarray, dict[str, int]]:
-    """Remove only tiny compact islands; elongated linework is retained."""
-    limit = int(profile["cleanup"]["compact_area_max_px"])
-    max_dimension = int(profile["cleanup"]["compact_max_dimension_px"])
-    max_aspect = float(profile["cleanup"]["compact_aspect_max"])
+    """Remove tiny compact islands and, when declared, short hairline specks; linework is retained."""
+    cleanup = profile["cleanup"]
+    limit = int(cleanup["compact_area_max_px"])
+    max_dimension = int(cleanup["compact_max_dimension_px"])
+    max_aspect = float(cleanup["compact_aspect_max"])
+    # Optional second criterion: 1-2 px wide JPEG edge slivers that are still narrow but
+    # too long for the compact rule. A long thin stroke exceeds the area limit and stays.
+    thin_area = cleanup.get("thin_area_max_px")
+    thin_dimension = cleanup.get("thin_max_dimension_px")
     count, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), 8)
     cleaned = mask.copy()
     removed_components = 0
     removed_pixels = 0
+    thin_removed_components = 0
+    thin_removed_pixels = 0
     for label in range(1, count):
         x, y, width, height, area = map(int, stats[label])
         aspect = max(width, height) / max(1, min(width, height))
-        if area <= limit and max(width, height) <= max_dimension and aspect < max_aspect:
-            cleaned[labels == label] = False
-            removed_components += 1
-            removed_pixels += area
-    return cleaned, {
+        compact = area <= limit and max(width, height) <= max_dimension and aspect < max_aspect
+        hairline = (
+            thin_area is not None
+            and thin_dimension is not None
+            and area <= int(thin_area)
+            and min(width, height) <= int(thin_dimension)
+        )
+        if not compact and not hairline:
+            continue
+        cleaned[labels == label] = False
+        removed_components += 1
+        removed_pixels += area
+        if not compact:
+            thin_removed_components += 1
+            thin_removed_pixels += area
+    stats_report = {
         "compact_area_max_px": limit,
         "compact_max_dimension_px": max_dimension,
         "removed_components": removed_components,
         "removed_pixels": removed_pixels,
+    }
+    if thin_area is not None and thin_dimension is not None:
+        stats_report["thin_area_max_px"] = int(thin_area)
+        stats_report["thin_max_dimension_px"] = int(thin_dimension)
+        stats_report["thin_removed_components"] = thin_removed_components
+        stats_report["thin_removed_pixels"] = thin_removed_pixels
+    return cleaned, stats_report
+
+
+def apply_motif_rules(
+    materials: dict[str, np.ndarray], board: np.ndarray, profile: dict[str, Any]
+) -> dict[str, int]:
+    """Reclassify a declared motif into the materials the physical board shows.
+
+    A rule names the artwork class the band is drawn in, the material the band really is,
+    and the material of the shapes enclosed by its outer contour. The band leaves its
+    source class for the band material; the enclosed artwork leaves the silkscreen for the
+    enclosed material. Roles without ``motif_rules`` are untouched. Must run before
+    ``apply_profile_overrides()``, which cuts the silkscreen and assembles copper/opening.
+    """
+    rules = profile.get("motif_rules", [])
+    if not rules:
+        return {}
+    band_pixels = 0
+    teeth_pixels = 0
+    teeth_components = 0
+    for rule in rules:
+        x0, y0, x1, y1 = rule["roi"]
+        roi_mask = normalized_roi_mask(
+            board.shape, [{"x0": x0, "y0": y0, "x1": x1, "y1": y1}]
+        ) & board
+        band = materials[rule["band_source"]] & roi_mask
+        contours, _ = cv2.findContours(
+            band.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+        )
+        if not contours:
+            continue
+        # The filled outer contour is the band's own silhouette: it stops at the band edge
+        # instead of leaking into same-coloured artwork that only touches the ROI.
+        filled = np.zeros(band.shape, dtype=np.uint8)
+        cv2.drawContours(filled, [max(contours, key=cv2.contourArea)], -1, 1, cv2.FILLED)
+        teeth = materials["silk"] & filled.astype(bool)
+        components = cv2.connectedComponentsWithStats(teeth.astype(np.uint8), 8)[0] - 1
+        if components < 2:
+            raise ConversionError(f"motif rule {rule['name']!r} enclosed fewer than two shapes")
+        link_half = rule.get("link_strip_half_px")
+        if link_half:
+            # Bridge the enclosed shapes into one continuous opening: follow their deepest
+            # point along the declared outward direction and keep a thin strip there. A real
+            # comb keeps its teeth joined by a base; separate islands do not.
+            outward = np.asarray(rule["outward"], dtype=np.float64)
+            outward /= np.linalg.norm(outward)
+            along = np.array([-outward[1], outward[0]])
+            rows, columns = np.nonzero(filled)
+            along_coord = columns * along[0] + rows * along[1]
+            out_coord = columns * outward[0] + rows * outward[1]
+            tooth_rows, tooth_columns = np.nonzero(teeth)
+            tooth_along = tooth_columns * along[0] + tooth_rows * along[1]
+            tooth_out = tooth_columns * outward[0] + tooth_rows * outward[1]
+            origin = tooth_along.min()
+            bins = ((tooth_along - origin) // MOTIF_LINK_SAMPLE_PX).astype(int)
+            tip = np.full(bins.max() + 1, np.nan)
+            for index, value in zip(bins, tooth_out):
+                tip[index] = value if np.isnan(tip[index]) else max(tip[index], value)
+            valid = ~np.isnan(tip)
+            tip = np.interp(np.arange(tip.size), np.nonzero(valid)[0], tip[valid])
+            window = min(MOTIF_LINK_SMOOTH_PX, tip.size)
+            if window > 1:
+                pad = np.pad(tip, (window // 2, window // 2), mode="edge")
+                tip = np.convolve(pad, np.ones(window) / window, mode="valid")[: tip.size]
+            band_bins = np.clip(
+                ((along_coord - origin) // MOTIF_LINK_SAMPLE_PX).astype(int), 0, tip.size - 1
+            )
+            near_tip = np.abs(out_coord - tip[band_bins]) <= link_half
+            strip = np.zeros(filled.shape, dtype=bool)
+            strip[rows[near_tip], columns[near_tip]] = True
+            teeth = teeth | strip
+            components = cv2.connectedComponentsWithStats(teeth.astype(np.uint8), 8)[0] - 1
+        # ``band_means: null`` keeps the band in the class it is drawn in: the band stays
+        # resist over bare FR4, so the rule only flips the shapes the band encloses.
+        if rule.get("band_means"):
+            materials[rule["band_means"]] |= band
+            materials[rule["band_source"]] &= ~band
+        materials[rule["enclosed_white_means"]] |= teeth
+        materials["silk"] &= ~teeth
+        band_pixels += int(np.count_nonzero(band))
+        teeth_pixels += int(np.count_nonzero(teeth))
+        teeth_components += components
+    return {
+        "band_pixels": band_pixels,
+        "teeth_pixels": teeth_pixels,
+        "teeth_components": teeth_components,
     }
 
 
@@ -377,6 +487,12 @@ VECTOR_TRACE = {
 }
 
 POTRACE_UNIT_DIVISOR = 10.0
+# One-pixel sampling plus a long moving average: a coarser (e.g. 5 px) bin makes the link
+# strip's edge jump one pixel every few pixels, and Potrace keeps those jumps as corners
+# because they exceed its optimisation tolerance. Sampled at 1 px and smoothed, the strip
+# edge is a diagonal the fit can turn into a straight line.
+MOTIF_LINK_SAMPLE_PX = 1
+MOTIF_LINK_SMOOTH_PX = 41
 
 
 def vector_loops(mask: np.ndarray, offset_x: int, offset_y: int) -> list[list[tuple[float, float]]]:
@@ -838,6 +954,80 @@ def save_vector_review(
 
 
 
+HEM_REVIEW_SCALE = 2
+
+
+def save_cirno_hem_review(
+    layers: dict[str, np.ndarray], previous_silk: np.ndarray | None,
+    profile: dict[str, Any], output_dir: Path,
+) -> str | None:
+    """Show the hem ROI before and after the motif rule: silk triangles versus bare FR4."""
+    rules = profile.get("motif_rules", [])
+    if profile["role"] != "cirno" or not rules or previous_silk is None:
+        return None
+    x0, y0, x1, y1 = rules[0]["roi"]
+    roi_mask = normalized_roi_mask(
+        layers["edge"].shape, [{"x0": x0, "y0": y0, "x1": x1, "y1": y1}]
+    )
+    points = cv2.findNonZero(roi_mask.astype(np.uint8))
+    if points is None:
+        return None
+    x, y, width, height = cv2.boundingRect(points)
+    palette = profile["palette"]
+    background = (38, 42, 48)
+    fr4_color = tuple(int(channel) for channel in reversed(palette["fr4"]))
+    silk_color = tuple(int(channel) for channel in reversed(palette["silk"]))
+    before = np.full((height, width, 3), background, dtype=np.uint8)
+    before[previous_silk[y : y + height, x : x + width]] = silk_color
+    after = np.full((height, width, 3), background, dtype=np.uint8)
+    after[layers["fr4"][y : y + height, x : x + width]] = fr4_color
+    after[layers["silk"][y : y + height, x : x + width]] = silk_color
+    before = cv2.resize(
+        before, None, fx=HEM_REVIEW_SCALE, fy=HEM_REVIEW_SCALE, interpolation=cv2.INTER_NEAREST
+    )
+    after = cv2.resize(
+        after, None, fx=HEM_REVIEW_SCALE, fy=HEM_REVIEW_SCALE, interpolation=cv2.INTER_NEAREST
+    )
+    gap = 12
+    header = 56
+    footer = 28
+    panel_width, panel_height = before.shape[1], before.shape[0]
+    text = (30, 34, 40)
+    canvas = np.full(
+        (header + panel_height + footer, panel_width * 2 + gap * 3, 3), (232, 234, 237), dtype=np.uint8
+    )
+    before_x = gap
+    after_x = panel_width + gap * 2
+    cv2.putText(
+        canvas, "BEFORE: 04_Top_Silkscreen (motif rule disabled)",
+        (before_x, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.55, text, 1, cv2.LINE_AA,
+    )
+    cv2.putText(
+        canvas, "AFTER: 05_FR4_Openings (olive) + 04_Top_Silkscreen (white)",
+        (after_x, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.55, text, 1, cv2.LINE_AA,
+    )
+    cv2.putText(
+        canvas, f"hem ROI x{x} y{y} {width}x{height}px, x{HEM_REVIEW_SCALE} zoom",
+        (before_x, 44), cv2.FONT_HERSHEY_SIMPLEX, 0.45, text, 1, cv2.LINE_AA,
+    )
+    cv2.putText(
+        canvas, "enclosed shapes are bare-FR4 openings (olive)",
+        (after_x, 44), cv2.FONT_HERSHEY_SIMPLEX, 0.45, text, 1, cv2.LINE_AA,
+    )
+    canvas[header : header + panel_height, before_x : before_x + panel_width] = before
+    canvas[header : header + panel_height, after_x : after_x + panel_width] = after
+    cv2.putText(
+        canvas,
+        "Cirno skirt hem: the band stays resist over bare FR4 and the triangles it encloses "
+        "become bare-FR4 openings, with no silkscreen there.",
+        (gap, header + panel_height + 19), cv2.FONT_HERSHEY_SIMPLEX, 0.42, text, 1, cv2.LINE_AA,
+    )
+    path = output_dir / "hem_review.png"
+    if not cv2.imwrite(str(path), canvas):
+        raise ConversionError(f"failed to write {path}")
+    return "hem_review.png"
+
+
 def save_cirno_review(source: np.ndarray, rgba: np.ndarray, profile: dict[str, Any], output_dir: Path) -> str | None:
     if profile["role"] != "cirno" or not profile.get("component_rois"):
         return None
@@ -950,8 +1140,9 @@ def validate(
 def write_metadata(
     profile: dict[str, Any], output_dir: Path, source: Path, image: np.ndarray,
     svg_paths: list[str], dxf_paths: list[str], png_paths: list[str],
-    montage: str, review: str | None,
+    montage: str, review: str | None, hem_review: str | None,
     validation: dict[str, Any], cleanup: dict[str, Any], roi_info: dict[str, Any],
+    motif_info: dict[str, int],
 ) -> None:
     role_root = PCB_ROOT / profile["role"]
     layer_semantics = {
@@ -965,6 +1156,18 @@ def write_metadata(
         "fr4_openings": "visible FR4 artwork openings",
         "positive_mask": "white/255 pixels are included; black/0 pixels are excluded",
     }
+    motif_metadata: dict[str, Any] = {}
+    if motif_info:
+        motif_metadata["motif_rules"] = {
+            "mechanism": (
+                "profile ROIs reclassify a drawn motif: ``band_means`` moves the band to its real "
+                "material (null keeps the drawn class, i.e. resist over bare FR4), and enclosed "
+                "silkscreen shapes move to ``enclosed_white_means``. Band pixels leave their "
+                "artwork class, enclosed silkscreen pixels leave the silkscreen layer."
+            ),
+            "rules": profile["motif_rules"],
+            "stats": motif_info,
+        }
     metadata = {
         "role": profile["role"],
         "source": str(source.relative_to(role_root)),
@@ -980,6 +1183,7 @@ def write_metadata(
             "rois": profile.get("component_rois", []),
             "roi_info": roi_info,
         },
+        **motif_metadata,
         "segmentation": {
             "board_detection": profile["board_detection"],
             "compact_speck_cleanup": {
@@ -998,6 +1202,7 @@ def write_metadata(
             "composite": "layers/00_Composite.png",
             "review_montage": montage,
             "component_review": review,
+            **({"hem_review": hem_review} if hem_review else {}),
             "vector_review": "vector_review.png",
         },
         "unverifiable_fabrication_details": [
@@ -1022,9 +1227,16 @@ def convert_role(role: str, max_size_mm: float) -> dict[str, Any]:
     image = read_source(source)
     board = detect_board(image, profile)
     materials = classify_materials(image, board, profile)
+    silk_before_rules = materials["silk"].copy() if profile.get("motif_rules") else None
+    motif_info = apply_motif_rules(materials, board, profile)
     cleanup_stats: dict[str, Any] = {}
     for name in ("copper", "fr4"):
         materials[name], cleanup_stats[name] = remove_compact_specks(materials[name], profile)
+    if profile["cleanup"].get("cleanup_silk"):
+        # Silk is only despeckled where the profile asks for it: other roles have
+        # intentional sub-6 px dots in their artwork, and the compact rule would delete
+        # them (reimu would lose 694 of its 923 silkscreen components).
+        materials["silk"], cleanup_stats["silk"] = remove_compact_specks(materials["silk"], profile)
     if np.any(materials["mask_copper"]):
         # The new class joins the copper layer, so it must go through the same
         # compact-speck cleanup; otherwise JPEG edge noise becomes hundreds of
@@ -1032,6 +1244,11 @@ def convert_role(role: str, max_size_mm: float) -> dict[str, Any]:
         materials["mask_copper"], cleanup_stats["mask_copper"] = remove_compact_specks(
             materials["mask_copper"], profile
         )
+    # The hem review contrasts the exported silkscreen with what this pipeline would
+    # export before the motif rule: same silk classification, same opening subtraction.
+    previous_silk = None
+    if silk_before_rules is not None:
+        previous_silk = silk_before_rules & board & ~((materials["copper"] | materials["fr4"]) & board)
     layers, roi_info = apply_profile_overrides(materials, board, profile)
     layers["edge"] = board
     svg_info = normalization(board, max_size_mm)
@@ -1044,11 +1261,12 @@ def convert_role(role: str, max_size_mm: float) -> dict[str, Any]:
         raise ConversionError(f"failed to write {composite_path}")
     montage = save_montage(layers, rgba, profile, output_dir)
     review = save_cirno_review(image, rgba, profile, output_dir)
+    hem_review = save_cirno_hem_review(layers, previous_silk, profile, output_dir)
     vector_review = save_vector_review(layers, profile, output_dir, svg_info)
     validation = validate(layers, profile, svg_info, roi_info)
     write_metadata(
         profile, output_dir, source, image, svg_paths, dxf_paths, png_paths,
-        montage, review, validation, cleanup_stats, roi_info,
+        montage, review, hem_review, validation, cleanup_stats, roi_info, motif_info,
     )
     return {
         "role": role,

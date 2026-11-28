@@ -57,4 +57,12 @@ Cirno 的亮蓝（`#075AA0`）表示阻焊覆盖在铜上：计入 `02_Top_Coppe
 
 LED/已知器件通过 profile 中明确记录的归一化 ROI 移除：ROI 内的底层铜艺术恢复为连续区域，不输出器件实体或反光残影。当前导出是从插画表面颜色推导的审阅用 artwork mask；隐藏铜连接、叠层、钻孔、阻抗和制造规则不可由图片验证，不声称可直接制造。
 
+### 插画与实物不一致时的 motif 规则
+
+插画颜色不代表插画作者的材质意图时（例：某处画成“深色带 + 白色齿”，而它应导出为“阻焊下的裸 FR4 + 裸 FR4 开窗齿”），这类位置在 profile 的 `motif_rules` 里显式声明：归一化 ROI、带区当前所属的颜色类别、带区导出后的材质（写 `null` 表示保持在原类别，即阻焊盖裸 FR4）、以及被带区外轮廓包住的白色的材质。可选的 `link_strip_half_px` + `outward` 会在这些形状沿声明的外向方向的最深处补一条细条，把它们连成一个整体的“齿梳”开窗；不声明则保持分离的块。处理顺序是：带区（若声明了材质）从原类别移出、包住的白像素从丝印移出；之后再走统一的 `copper/opening` 组装。规则只在声明的 ROI 内生效，且要求包住的形状是多个连通块（少于 2 个直接报错，避免 ROI 写错却静默通过）。`hem_review.png` 是对照图。
+
+### 极小噪点清理
+
+`cleanup.thin_area_max_px` + `cleanup.thin_max_dimension_px` 删除“面积很小且最窄边 ≤2px”的 1–2px 宽 JPEG 边缘碎片；细长笔触因面积超限而保留。丝印层默认不清，只有 profile 里写了 `cleanup_silk: true` 才清——有些画稿本身带大量小于 6px 的白色点缀，无条件清会成百上千地删掉真实细节。
+
 历史迁移与保留文件的 SHA-256 记录见 [`archive/MIGRATION_SHA256.txt`](archive/MIGRATION_SHA256.txt)。未来生成提示词模板见 [`prompts/bare-pcb-artwork.md`](prompts/bare-pcb-artwork.md)。

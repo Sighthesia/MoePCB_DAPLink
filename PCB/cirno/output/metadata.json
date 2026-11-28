@@ -37,10 +37,10 @@
     "tessellation_note": "The GeoJSON backend emits Potrace's fitted curves as a fixed polygon at 1/10 px coordinate quantization (--unit default 10). --opttolerance 0.2 px is the curve optimization threshold inside the fit, not a geometric error guarantee for the exported polyline. No sub-pixel shape recovery is claimed.",
     "layer_loops": {
       "01_Edge_Cuts": 1,
-      "02_Top_Copper": 147,
-      "03_Top_SolderMask": 163,
-      "04_Top_Silkscreen": 91,
-      "05_FR4_Openings": 19
+      "02_Top_Copper": 92,
+      "03_Top_SolderMask": 119,
+      "04_Top_Silkscreen": 76,
+      "05_FR4_Openings": 23
     }
   },
   "layer_semantics": {
@@ -148,6 +148,34 @@
       ]
     }
   },
+  "motif_rules": {
+    "mechanism": "profile ROIs reclassify a drawn motif: ``band_means`` moves the band to its real material (null keeps the drawn class, i.e. resist over bare FR4), and enclosed silkscreen shapes move to ``enclosed_white_means``. Band pixels leave their artwork class, enclosed silkscreen pixels leave the silkscreen layer.",
+    "rules": [
+      {
+        "name": "skirt_hem_teeth",
+        "role_note": "Requested polarity: the hem band stays resist over bare FR4 (no copper, no opening) and the triangles it encloses become bare FR4 openings (no copper, opened mask).",
+        "roi": [
+          0.546875,
+          0.585938,
+          0.888672,
+          0.735677
+        ],
+        "band_means": null,
+        "band_source": "ink",
+        "enclosed_white_means": "fr4",
+        "link_strip_half_px": 5,
+        "outward": [
+          110,
+          280
+        ]
+      }
+    ],
+    "stats": {
+      "band_pixels": 15078,
+      "teeth_pixels": 4594,
+      "teeth_components": 1
+    }
+  },
   "segmentation": {
     "board_detection": {
       "kind": "border_magenta",
@@ -162,20 +190,42 @@
         "copper": {
           "compact_area_max_px": 6,
           "compact_max_dimension_px": 8,
-          "removed_components": 1470,
-          "removed_pixels": 1696
+          "removed_components": 1527,
+          "removed_pixels": 1983,
+          "thin_area_max_px": 40,
+          "thin_max_dimension_px": 2,
+          "thin_removed_components": 57,
+          "thin_removed_pixels": 287
         },
         "fr4": {
           "compact_area_max_px": 6,
           "compact_max_dimension_px": 8,
-          "removed_components": 46,
-          "removed_pixels": 82
+          "removed_components": 60,
+          "removed_pixels": 150,
+          "thin_area_max_px": 40,
+          "thin_max_dimension_px": 2,
+          "thin_removed_components": 14,
+          "thin_removed_pixels": 68
+        },
+        "silk": {
+          "compact_area_max_px": 6,
+          "compact_max_dimension_px": 8,
+          "removed_components": 14,
+          "removed_pixels": 29,
+          "thin_area_max_px": 40,
+          "thin_max_dimension_px": 2,
+          "thin_removed_components": 1,
+          "thin_removed_pixels": 4
         },
         "mask_copper": {
           "compact_area_max_px": 6,
           "compact_max_dimension_px": 8,
           "removed_components": 1,
-          "removed_pixels": 1
+          "removed_pixels": 1,
+          "thin_area_max_px": 40,
+          "thin_max_dimension_px": 2,
+          "thin_removed_components": 0,
+          "thin_removed_pixels": 0
         }
       }
     },
@@ -227,6 +277,7 @@
     "composite": "layers/00_Composite.png",
     "review_montage": "layers_montage.png",
     "component_review": "review.png",
+    "hem_review": "hem_review.png",
     "vector_review": "vector_review.png"
   },
   "unverifiable_fabrication_details": [
@@ -264,10 +315,10 @@
       "tessellation_note": "The GeoJSON backend emits Potrace's fitted curves as a fixed polygon at 1/10 px coordinate quantization (--unit default 10). --opttolerance 0.2 px is the curve optimization threshold inside the fit, not a geometric error guarantee for the exported polyline. No sub-pixel shape recovery is claimed.",
       "layer_loops": {
         "01_Edge_Cuts": 1,
-        "02_Top_Copper": 147,
-        "03_Top_SolderMask": 163,
-        "04_Top_Silkscreen": 91,
-        "05_FR4_Openings": 19
+        "02_Top_Copper": 92,
+        "03_Top_SolderMask": 119,
+        "04_Top_Silkscreen": 76,
+        "05_FR4_Openings": 23
       }
     },
     "component_roi_validation": {
@@ -326,11 +377,11 @@
     "board_component_count": 1,
     "board_hole_count": 0,
     "layer_pixel_counts": {
-      "copper": 341762,
-      "metal": 199526,
-      "opening": 243211,
-      "silk": 176374,
-      "fr4": 43685,
+      "copper": 341492,
+      "metal": 199256,
+      "opening": 247535,
+      "silk": 173598,
+      "fr4": 48279,
       "dark": 0,
       "edge": 668595
     },
