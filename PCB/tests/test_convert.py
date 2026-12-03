@@ -437,36 +437,25 @@ class ConverterTests(unittest.TestCase):
         image = convert.read_source(PCB_ROOT / "cirno" / profile["source"])
         board = convert.detect_board(image, profile)
         materials = convert.classify_materials(image, board, profile)
+        for name in ("copper", "mask_copper"):
+            materials[name], _ = convert.remove_compact_specks(materials[name], profile)
         stats = convert.apply_motif_rules(materials, board, profile)
-        # The nine enclosed triangles plus the link strip are one continuous opening: a real
-        # comb keeps its teeth joined by a base, so the exported region must be a single piece.
+        rule = profile["motif_rules"][0]
+        registered = cv2.imread(str(PCB_ROOT / "cirno" / rule["opening_mask"]), cv2.IMREAD_GRAYSCALE) == 255
         self.assertEqual(stats["teeth_components"], 1)
-        self.assertAlmostEqual(stats["band_pixels"], 15078, delta=300)
-        self.assertAlmostEqual(stats["teeth_pixels"], 4594, delta=150)
+        self.assertEqual(stats["teeth_pixels"], np.count_nonzero(registered))
+        contours, _ = cv2.findContours(registered.astype(np.uint8), cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+        self.assertEqual(len(contours), 1)
+        self.assertTrue(np.all(board[registered]))
         copper = self.layer("cirno", "02_Top_Copper")
         opening = self.layer("cirno", "03_Top_SolderMask")
         silk = self.layer("cirno", "04_Top_Silkscreen")
         fr4 = self.layer("cirno", "05_FR4_Openings")
-        # Requested polarity: the band is resist over bare FR4 (no copper, not opened) and the
-        # triangles it encloses plus their link strip are bare-FR4 openings.
-        for point in ((700, 1010), (820, 960), (760, 1000), (800, 975), (730, 1005)):
-            x, y = point
-            self.assertFalse(copper[y, x], point)
-            self.assertFalse(opening[y, x], point)
-            self.assertFalse(fr4[y, x], point)
-            self.assertFalse(silk[y, x], point)
-        for point in ((801, 943), (755, 963), (701, 992), (648, 1025), (621, 1039), (646, 1026)):
-            x, y = point
-            self.assertFalse(copper[y, x], point)
-            self.assertTrue(opening[y, x], point)
-            self.assertTrue(fr4[y, x], point)
-            self.assertFalse(silk[y, x], point)
-        roi = np.zeros_like(copper)
-        roi[900:1130, 560:910] = True
-        hem = fr4 & roi
-        self.assertEqual(cv2.connectedComponentsWithStats(hem.astype(np.uint8), 8)[0] - 1, 1)
-        self.assertFalse(np.any(hem & ~opening))
-        self.assertFalse(np.any(hem & copper))
+        self.assertTrue(np.all(fr4[registered] & opening[registered]))
+        self.assertFalse(np.any(copper[registered] | silk[registered]))
+        # Below the stepped opening the band still covers the FR4.
+        for x, y in ((700, 1035), (760, 1005), (810, 980)):
+            self.assertFalse(copper[y, x] | opening[y, x] | silk[y, x], (x, y))
 
     def test_cirno_hairline_specks_are_removed_without_eating_linework(self) -> None:
         for name, expected_small in (("02_Top_Copper", 5), ("04_Top_Silkscreen", 4)):

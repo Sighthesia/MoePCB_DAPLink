@@ -346,8 +346,28 @@ def apply_motif_rules(
         components = cv2.connectedComponentsWithStats(teeth.astype(np.uint8), 8)[0] - 1
         if components < 2:
             raise ConversionError(f"motif rule {rule['name']!r} enclosed fewer than two shapes")
+        mask_name = rule.get("opening_mask")
         link_half = rule.get("link_strip_half_px")
-        if link_half:
+        if mask_name:
+            # Restore the original teeth to the band under the registered opening.
+            path = PCB_ROOT / profile["role"] / mask_name
+            registered = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+            if registered is None or registered.shape != board.shape:
+                raise ConversionError(f"opening mask must match the source image dimensions: {path}")
+            if np.any((registered != 0) & (registered != 255)):
+                raise ConversionError(f"opening mask must be binary: {path}")
+            replacement = registered == 255
+            protected = materials["copper"] | materials["mask_copper"] | (materials["silk"] & ~teeth)
+            if np.any(replacement & (~roi_mask | protected)):
+                raise ConversionError(f"opening mask overlaps protected artwork or leaves its ROI: {path}")
+            contours, _ = cv2.findContours(registered, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+            if len(contours) != 1:
+                raise ConversionError(f"opening mask must be a single solid region: {path}")
+            materials["silk"] &= ~teeth
+            materials[rule["band_source"]] |= teeth
+            teeth = replacement
+            components = 1
+        elif link_half:
             # Bridge the enclosed shapes into one continuous opening: follow their deepest
             # point along the declared outward direction and keep a thin strip there. A real
             # comb keeps its teeth joined by a base; separate islands do not.
@@ -1011,15 +1031,14 @@ def save_cirno_hem_review(
         (before_x, 44), cv2.FONT_HERSHEY_SIMPLEX, 0.45, text, 1, cv2.LINE_AA,
     )
     cv2.putText(
-        canvas, "enclosed shapes are bare-FR4 openings (olive)",
+        canvas, "registered hem opening (olive)",
         (after_x, 44), cv2.FONT_HERSHEY_SIMPLEX, 0.45, text, 1, cv2.LINE_AA,
     )
     canvas[header : header + panel_height, before_x : before_x + panel_width] = before
     canvas[header : header + panel_height, after_x : after_x + panel_width] = after
     cv2.putText(
         canvas,
-        "Cirno skirt hem: the band stays resist over bare FR4 and the triangles it encloses "
-        "become bare-FR4 openings, with no silkscreen there.",
+        "Cirno skirt hem: olive shows exposed FR4 and white shows silkscreen.",
         (gap, header + panel_height + 19), cv2.FONT_HERSHEY_SIMPLEX, 0.42, text, 1, cv2.LINE_AA,
     )
     path = output_dir / "hem_review.png"
@@ -1163,7 +1182,8 @@ def write_metadata(
                 "profile ROIs reclassify a drawn motif: ``band_means`` moves the band to its real "
                 "material (null keeps the drawn class, i.e. resist over bare FR4), and enclosed "
                 "silkscreen shapes move to ``enclosed_white_means``. Band pixels leave their "
-                "artwork class, enclosed silkscreen pixels leave the silkscreen layer."
+                "artwork class, enclosed silkscreen pixels leave the silkscreen layer. An "
+                "opening_mask replaces the enclosed shapes with a registered outline."
             ),
             "rules": profile["motif_rules"],
             "stats": motif_info,
@@ -1227,16 +1247,12 @@ def convert_role(role: str, max_size_mm: float) -> dict[str, Any]:
     image = read_source(source)
     board = detect_board(image, profile)
     materials = classify_materials(image, board, profile)
-    silk_before_rules = materials["silk"].copy() if profile.get("motif_rules") else None
-    motif_info = apply_motif_rules(materials, board, profile)
+    # Capture the original silk before a registered opening covers any of it.
+    previous_silk = None
+    if profile.get("motif_rules"):
+        previous_silk = materials["silk"] & board & ~(materials["copper"] | materials["fr4"])
     cleanup_stats: dict[str, Any] = {}
-    for name in ("copper", "fr4"):
-        materials[name], cleanup_stats[name] = remove_compact_specks(materials[name], profile)
-    if profile["cleanup"].get("cleanup_silk"):
-        # Silk is only despeckled where the profile asks for it: other roles have
-        # intentional sub-6 px dots in their artwork, and the compact rule would delete
-        # them (reimu would lose 694 of its 923 silkscreen components).
-        materials["silk"], cleanup_stats["silk"] = remove_compact_specks(materials["silk"], profile)
+    materials["copper"], cleanup_stats["copper"] = remove_compact_specks(materials["copper"], profile)
     if np.any(materials["mask_copper"]):
         # The new class joins the copper layer, so it must go through the same
         # compact-speck cleanup; otherwise JPEG edge noise becomes hundreds of
@@ -1244,11 +1260,11 @@ def convert_role(role: str, max_size_mm: float) -> dict[str, Any]:
         materials["mask_copper"], cleanup_stats["mask_copper"] = remove_compact_specks(
             materials["mask_copper"], profile
         )
-    # The hem review contrasts the exported silkscreen with what this pipeline would
-    # export before the motif rule: same silk classification, same opening subtraction.
-    previous_silk = None
-    if silk_before_rules is not None:
-        previous_silk = silk_before_rules & board & ~((materials["copper"] | materials["fr4"]) & board)
+    motif_info = apply_motif_rules(materials, board, profile)
+    materials["fr4"], cleanup_stats["fr4"] = remove_compact_specks(materials["fr4"], profile)
+    if profile["cleanup"].get("cleanup_silk"):
+        # Other roles have intentional sub-6 px dots in their artwork.
+        materials["silk"], cleanup_stats["silk"] = remove_compact_specks(materials["silk"], profile)
     layers, roi_info = apply_profile_overrides(materials, board, profile)
     layers["edge"] = board
     svg_info = normalization(board, max_size_mm)

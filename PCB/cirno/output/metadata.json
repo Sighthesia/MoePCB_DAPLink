@@ -38,9 +38,9 @@
     "layer_loops": {
       "01_Edge_Cuts": 1,
       "02_Top_Copper": 92,
-      "03_Top_SolderMask": 119,
+      "03_Top_SolderMask": 116,
       "04_Top_Silkscreen": 76,
-      "05_FR4_Openings": 23
+      "05_FR4_Openings": 20
     }
   },
   "layer_semantics": {
@@ -149,11 +149,11 @@
     }
   },
   "motif_rules": {
-    "mechanism": "profile ROIs reclassify a drawn motif: ``band_means`` moves the band to its real material (null keeps the drawn class, i.e. resist over bare FR4), and enclosed silkscreen shapes move to ``enclosed_white_means``. Band pixels leave their artwork class, enclosed silkscreen pixels leave the silkscreen layer.",
+    "mechanism": "profile ROIs reclassify a drawn motif: ``band_means`` moves the band to its real material (null keeps the drawn class, i.e. resist over bare FR4), and enclosed silkscreen shapes move to ``enclosed_white_means``. Band pixels leave their artwork class, enclosed silkscreen pixels leave the silkscreen layer. An opening_mask replaces the enclosed shapes with a registered outline.",
     "rules": [
       {
         "name": "skirt_hem_teeth",
-        "role_note": "Requested polarity: the hem band stays resist over bare FR4 (no copper, no opening) and the triangles it encloses become bare FR4 openings (no copper, opened mask).",
+        "role_note": "The dark-blue hem band is soldermask over FR4. The registered wide steps expose FR4 along its upper edge.",
         "roi": [
           0.546875,
           0.585938,
@@ -163,16 +163,12 @@
         "band_means": null,
         "band_source": "ink",
         "enclosed_white_means": "fr4",
-        "link_strip_half_px": 5,
-        "outward": [
-          110,
-          280
-        ]
+        "opening_mask": "generated/skirt_hem_opening.png"
       }
     ],
     "stats": {
       "band_pixels": 15078,
-      "teeth_pixels": 4594,
+      "teeth_pixels": 5318,
       "teeth_components": 1
     }
   },
@@ -197,6 +193,16 @@
           "thin_removed_components": 57,
           "thin_removed_pixels": 287
         },
+        "mask_copper": {
+          "compact_area_max_px": 6,
+          "compact_max_dimension_px": 8,
+          "removed_components": 1,
+          "removed_pixels": 1,
+          "thin_area_max_px": 40,
+          "thin_max_dimension_px": 2,
+          "thin_removed_components": 0,
+          "thin_removed_pixels": 0
+        },
         "fr4": {
           "compact_area_max_px": 6,
           "compact_max_dimension_px": 8,
@@ -216,16 +222,6 @@
           "thin_max_dimension_px": 2,
           "thin_removed_components": 1,
           "thin_removed_pixels": 4
-        },
-        "mask_copper": {
-          "compact_area_max_px": 6,
-          "compact_max_dimension_px": 8,
-          "removed_components": 1,
-          "removed_pixels": 1,
-          "thin_area_max_px": 40,
-          "thin_max_dimension_px": 2,
-          "thin_removed_components": 0,
-          "thin_removed_pixels": 0
         }
       }
     },
@@ -316,9 +312,9 @@
       "layer_loops": {
         "01_Edge_Cuts": 1,
         "02_Top_Copper": 92,
-        "03_Top_SolderMask": 119,
+        "03_Top_SolderMask": 116,
         "04_Top_Silkscreen": 76,
-        "05_FR4_Openings": 23
+        "05_FR4_Openings": 20
       }
     },
     "component_roi_validation": {
@@ -379,9 +375,9 @@
     "layer_pixel_counts": {
       "copper": 341492,
       "metal": 199256,
-      "opening": 247535,
+      "opening": 248259,
       "silk": 173598,
-      "fr4": 48279,
+      "fr4": 49003,
       "dark": 0,
       "edge": 668595
     },

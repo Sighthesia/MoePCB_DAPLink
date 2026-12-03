@@ -40,13 +40,12 @@
   "motif_rules": [
     {
       "name": "skirt_hem_teeth",
-      "role_note": "Requested polarity: the hem band stays resist over bare FR4 (no copper, no opening) and the triangles it encloses become bare FR4 openings (no copper, opened mask).",
+      "role_note": "The dark-blue hem band is soldermask over FR4. The registered wide steps expose FR4 along its upper edge.",
       "roi": [0.546875, 0.585938, 0.888672, 0.735677],
       "band_means": null,
       "band_source": "ink",
       "enclosed_white_means": "fr4",
-      "link_strip_half_px": 5,
-      "outward": [110, 280]
+      "opening_mask": "generated/skirt_hem_opening.png"
     }
   ],
   "component_rois": [
@@ -65,5 +64,5 @@
     "silk": [255, 255, 255],
     "ink": [3, 43, 80]
   },
-  "notes": "The bright-blue artwork (#075AA0) is soldermask over copper: it belongs in the copper layer but not in the soldermask opening, while the dark-blue outline (#032B50) stays bare FR4 under mask. Six manually expanded normalized LED ROIs cover the package edge and restore each wing facet to continuous silver metal artwork. The four fixed wing-gap samples remain FR4 openings on the solid board. The skirt-hem motif rule keeps the measured hem ROI's dark-blue band as resist over bare FR4 (no copper, no opening) and turns the white triangles it encloses into bare FR4 openings (no copper, opened mask), with no silkscreen there."
+  "notes": "The bright-blue artwork (#075AA0) is soldermask over copper: it belongs in the copper layer but not in the soldermask opening, while the dark-blue outline (#032B50) stays bare FR4 under mask. Six manually expanded normalized LED ROIs cover the package edge and restore each wing facet to continuous silver metal artwork. The four fixed wing-gap samples remain FR4 openings on the solid board. The skirt motif replaces enclosed source silkscreen with the dark-blue band material and uses a registered opening mask for the FR4 steps."
 }
