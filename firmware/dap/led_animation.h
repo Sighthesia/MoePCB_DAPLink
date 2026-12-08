@@ -7,7 +7,7 @@
  *
  * 0002 Cirduino runs icy sub-mode A, icy sub-mode B and gaming, and cycles them
  * on a rising edge of the skirt touch. LED_Animation_NextPattern() reproduces
- * that three-state cycle; the other three patterns are reachable only through
+ * that three-state cycle; the other four patterns are reachable only through
  * LED_Animation_SetPattern() or -DCIRNO_BOOT_PATTERN. The power-up value comes
  * from -DCIRNO_BOOT_PATTERN (see firmware/Makefile PATTERN=). */
 #define LED_PATTERNICY         0U /* dim standby, one LED flares and fades  */
@@ -16,7 +16,9 @@
 #define LED_PATTERN_GAMING     3U /* fast full-spectrum flow, 0.85 s a turn */
 #define LED_PATTERN_RIPPLE     4U /* sparkle walking the chain, plus sweep  */
 #define LED_PATTERN_STAR       5U /* sparse points on a genuinely dark strip*/
-#define LED_PATTERN_COUNT      6U
+#define LED_PATTERN_STAR_B     6U /* same, but struck points freeze at their
+                                   * own brightness until replaced          */
+#define LED_PATTERN_COUNT      7U
 
 /* The caller must initialize WS2812 GPIO before this function. It renders and
  * sends the initial frame; the service function is safe to call repeatedly
@@ -45,10 +47,10 @@ void LED_Animation_ResyncTimebase(void);
 /* Switch pattern at runtime. Out-of-range values fall back to LED_PATTERNICY. */
 void LED_Animation_SetPattern(uint8_t mode);
 /* The skirt touch's hook, and the reference's 0 -> 1 -> 2 cycle: icy A, icy B,
- * gaming, back to icy A. rainbow / ripple / star are not on it -- select those
- * with LED_Animation_SetPattern() or -DCIRNO_BOOT_PATTERN. Call it from the
- * skirt's rising edge and hold the same "only act on the rising edge" flag, so
- * holding the touch fires once instead of cycling continuously. */
+ * gaming, back to icy A. rainbow / ripple / the twinklestar sub-modes are not on
+ * it -- select those with LED_Animation_SetPattern() or -DCIRNO_BOOT_PATTERN.
+ * Call it from the skirt's rising edge and hold the same "only act on the rising
+ * edge" flag, so holding the touch fires once instead of cycling continuously. */
 void LED_Animation_NextPattern(void);
 uint8_t LED_Animation_Pattern(void);
 

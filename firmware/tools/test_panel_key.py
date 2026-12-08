@@ -100,7 +100,7 @@ LED_STUB = textwrap.dedent(
     uint8_t LED_Animation_Pattern(void);
     void LED_Animation_SetBrightness(uint8_t level);
     uint8_t LED_Animation_Brightness(void);
-    #define LED_PATTERN_COUNT 6U
+    #define LED_PATTERN_COUNT 7U
     #endif
     """
 )

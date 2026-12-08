@@ -62,9 +62,6 @@ PORT_CHECKS = [
      "BENCH_LOG 2026-10-29 MIDI 灯效核对"),
     # flash[] is shared by four renderers, each dividing by its own table, so any
     # of those divisions can exceed 255. All of them go through Fraction8.
-    ("icy 渲染的 flash 比例走 Fraction8（不截断到 uint8）", LED,
-     r"mix = Fraction8\(\(uint32_t\)\(amount - icy_base_table\[brightness\]\),", True,
-     "BENCH_LOG 2026-10-29 回绕"),
     ("rainbow 渲染的 flash 比例走 Fraction8", LED,
      r"fraction = Fraction8\(flash\[i\], rainbow_twinkle_table\[brightness\]\);", True,
      "BENCH_LOG 2026-10-29 回绕"),
@@ -110,11 +107,43 @@ PORT_CHECKS = [
     ("旧的先乘 value 的 p/q/t 写法已移除", LED,
      r"uint16_t q = \(uint16_t\)value \*\s*\n\s*\(255U - \(\(uint16_t\)saturation \* position / 255U\)\)", False,
      "BENCH_LOG 2026-10-29 最小亮度天蓝色残留"),
-    # Every writer of flash[] needs a decayer in the same pattern, or a Note On
-    # leaves an LED pinned lit forever.
-    ("quiet 分支对 stepped 也衰减（不再永久亮）", LED,
-     r"if \(quiet_mode != 0U\)\s*\n\s*\{\s*\n\s*for \(i = 0U;", True,
-     "BENCH_LOG 2026-10-29 quiet+stepped 永久亮"),
+    # Every writer of flash[] needs a decayer, or a Note On leaves an LED pinned
+    # lit forever. For the icy styles the decayer is the shared chase itself now
+    # (the value lives in raw_val_half), so the assertion moved to "quiet returns
+    # before the roll AND before sub-mode B's hold": that loop is the only place
+    # a quiet strip could pin a level. quiet is the reference's icy sub-mode C.
+    ("quiet 分支在掷骰与 B 保持之前返回", LED,
+     r"if \(quiet_mode != 0U\)\s*\n\s*\{\s*\n\s*return;\s*\n\s*\}\s*\n\s*\n"
+     r"\s*for \(i = 0U; i < WS2812_LED_COUNT; \+\+i\)\s*\n\s*\{\s*\n"
+     r"\s*if \(\(NextRandom\(\) % odds\) != 0U\)", True,
+     "0002 icy 子模式 C"),
+    # ICY colour alignment. MoePCB.h declares S[]/S_raw[] as float, so
+    # random(210,330) is NOT truncated to eight bits: update() clamps it to 255,
+    # which pins ~62% of blue flares at the top of the range. A narrowing cast
+    # would wrap 256..329 to 0..73 instead, so the clamp is what the gate holds.
+    ("icy 蓝色饱和度取 16 位后夹到 255（无 uint8 回绕）", LED,
+     r"flash_sat\[i\] = \(draw > CIRNO_ICY_SAT_MAX\) \? \(uint8_t\)CIRNO_ICY_SAT_MAX"
+     r"\s*\n\s*: \(uint8_t\)draw;", True,
+     "cirno-porting bug 表 #4（S[] 是 float）"),
+    ("icy 色相区间右开（不再 +1）", LED, r"CIRNO_ICY_HUE_SPAN_DEG \+ 1U", False,
+     "MoePCB.cpp icy H = random(140, 250)"),
+    ("icy 饱和度目标每参考帧 -3", LED,
+     r"flash_sat\[i\] = \(uint8_t\)\(flash_sat\[i\] - CIRNO_ICY_SAT_DECAY\);", True,
+     "MoePCB.cpp icy: if (S[led_id] > 0) S[led_id] -= 3"),
+    ("icy 命中直接写实际亮度（V_raw = V）", LED,
+     r"/\* Both V and V_raw equal the hit level for this reference frame\. \*/\s*snap_pending\[i\] = 1U;", True,
+     "MoePCB.cpp icy: V_raw[led_id] = V[led_id]"),
+    ("icy 亮度只在参考帧推进（100Hz 的另一帧保持）", LED,
+     r"reference_chase = CHASE_HOLD;", True,
+     "50Hz 等效：两帧一状态"),
+    # twinklestar sub-mode B: 1/50, a max-exclusive level range, and the hold.
+    ("STAR-B 命中 1/50 且亮度区间右开", LED,
+     r"star_hold_value\[i\] = \(uint8_t\)\(star_base_table\[brightness\] \+"
+     r"\s*\n\s*\(NextRandom\(\) % width\)\);", True,
+     "MoePCB.cpp twinklestar: random(base, twinkle)"),
+    ("STAR-B 未命中恢复 V_last", LED,
+     r"raw_val_half\[i\] = \(uint16_t\)star_hold_value\[i\] \* 2U;", True,
+     "MoePCB.cpp twinklestar B: V_raw[led_id] = V_last[led_id]"),
     ("quiet 分支不再按 stepped 分流", LED,
      r"if \(quiet_mode != 0U\)\s*\n\s*\{\s*\n\s*if \(stepped == 0U\)", False,
      "BENCH_LOG 2026-10-29 quiet+stepped 永久亮"),
@@ -309,6 +338,11 @@ CHECKS = [
     ("icy 子模式 B 命中 1/50", LIB, r"if \(random\(0, 50\) == 0\) \{", True, "orchestration 时序表"),
     ("icy/twinklestar 命中色 5% 用 random(140,250)", LIB, r"H\[led_id\] = random\(140, 250\);", True, "style-catalog §C/§G"),
     ("twinklestar 随机档 200/150/120/100", LIB, r"if \(_brightness == 1\) randomness = 150;", True, "style-catalog §G"),
+    # The saturation arrays are float. This is the fact the port got wrong once:
+    # with S[] as uint8_t, random(210,330) would wrap 256..329 to 0..73, and the
+    # port would be reproducing an underflow that upstream never had.
+    ("S_raw[] 是 float（无 uint8 回绕）", HDR, r"float S_raw\s*\n\s*\[MAX_LED_NUM\];", True, "cirno-porting bug 表 #4"),
+    ("update() 把 S[]/S_raw 夹到 0..255", LIB, r"S\[i\] = constrain\(S\[i\], 0, 255\);", True, "MoePCB.cpp update()"),
     ("marisa_twinkle 随机档 500/300/200/100", LIB, r"if \(_brightness == 0\) randomness = 500;", True, "style-catalog §G"),
     ("marisa_twinkle 位置驱动 H=map(position,0,29,0,360)", LIB, r"H\[led_id\] = map\(position, 0, 29, 0, 360\);", True, "style-catalog §G"),
     ("rainbow 自然闪烁 1/250（float 相减，无 uint8 截断）", LIB, r"if \(random\(0, 250\) == 0\) \{", True, "style-catalog §B"),

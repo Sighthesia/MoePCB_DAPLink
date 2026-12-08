@@ -3,16 +3,16 @@
 #include "led_animation.h"
 #include "backlight.h"
 
-/* Six patterns on one runtime selector, the equivalent of the reference's
+/* Seven patterns on one runtime selector, the equivalent of the reference's
  * PATTERN_MODE. 0002 Cirduino runs icy sub-mode A, icy sub-mode B and gaming and
  * cycles them on a rising edge of the skirt touch; that three-state cycle is
  * what LED_Animation_NextPattern() reproduces. 0001 Fraduino's primary style is
- * rainbow and the Reimu-branch walking ripple and 0005's twinklestar are kept
- * alongside, but those three are reachable only through SetPattern() or
- * -DCIRNO_BOOT_PATTERN -- they are not on the touch cycle. The selector is a
- * variable, not a build flag: LED_Animation_SetPattern() changes it live, and
- * CIRNO_BOOT_PATTERN only picks the power-up value so each pattern can be
- * flashed and looked at on its own.
+ * rainbow and the Reimu-branch walking ripple and 0005's two twinklestar
+ * sub-modes are kept alongside, but those four are reachable only through
+ * SetPattern() or -DCIRNO_BOOT_PATTERN -- they are not on the touch cycle. The
+ * selector is a variable, not a build flag: LED_Animation_SetPattern() changes it
+ * live, and CIRNO_BOOT_PATTERN only picks the power-up value so each pattern can
+ * be flashed and looked at on its own.
  *
  * Colour follows MoePCB's two-layer model: a style only ever writes the
  * commanded H/S/V triple, and LedUpdate() chases the actual values from it
@@ -69,6 +69,15 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
  * The code's behaviour is 95% yellow, and that is what is ported.) */
 #define CIRNO_STAR_SATURATION      180U
 #define CIRNO_STAR_SAT_DECAY       3U
+
+/* twinklestar sub-mode B (LED_PATTERN_STAR_B): the same style with the
+ * reference's miss branch -- V_raw[led] = V_last[led] -- so a struck point is
+ * pulled back to the level its last hit drew on every miss and then chased down
+ * from there again, instead of fading away. It sits about one chase step under
+ * that level, and the next hit replaces it. The roll is four times likelier than
+ * A's per-level odds because the level it draws from is a range rather than the
+ * top of the table. */
+#define CIRNO_STAR_HOLD_ODDS       50U
 #define CIRNO_STAR_HUE_MIN_DEG     30U
 #define CIRNO_STAR_HUE_SPAN_DEG    30U
 #define CIRNO_STAR_BLUE_HUE_MIN_DEG  140U
@@ -95,12 +104,25 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
 #define CIRNO_BASE_HUE_SPAN_DEG  40U
 
 /* MoePCB::icy sub-mode A: a flare chance of 1 in 200 rolled once per LED per
- * frame (the reference invokes icy() in a per-LED loop, so each LED gets its
- * own roll). The base and flare levels come from the tables above. */
-#define CIRNO_ICY_FLARE_SAT      255U
+ * reference frame (the reference invokes icy() in a per-LED loop, so each LED
+ * gets its own roll). The base and flare levels come from the tables above.
+ *
+ * The flare's saturation is the reference's own draw, and its type matters.
+ * MoePCB.h declares S[] and S_raw[] as float, so icy()'s random(210,330) is NOT
+ * truncated to eight bits: 210..329 goes into S as it is, and update()'s
+ * constrain() clamps it to 255 on the next pass. About 62% of blue flares
+ * therefore land on exactly 255 and the rest spread over 210..254. Narrowing to
+ * uint8_t first -- which is what an earlier porting note in this repository
+ * wrongly assumed upstream did -- would wrap 256..329 back to 0..73 and take the
+ * colour away instead of pinning it at the top, so the draw is kept in sixteen
+ * bits and clamped by hand. */
+#define CIRNO_ICY_SAT_MIN        210U
+#define CIRNO_ICY_SAT_WIDTH      120U /* random(210,330): 330 excluded        */
+#define CIRNO_ICY_SAT_MAX        255U /* update()'s constrain(), not a wrap   */
+#define CIRNO_ICY_SAT_DECAY      3U   /* S[] -= 3 per reference frame         */
 #define CIRNO_ICY_FLARE_ODDS     200U
 #define CIRNO_ICY_HUE_MIN_DEG    140U
-#define CIRNO_ICY_HUE_SPAN_DEG   110U
+#define CIRNO_ICY_HUE_SPAN_DEG   110U /* random(140,250): 250 excluded        */
 #define CIRNO_ICY_ACCENT_HUE_DEG 42U
 #define CIRNO_ICY_ACCENT_SAT     180U
 #define CIRNO_ICY_ACCENT_ODDS    5U /* 5% of 0..99 draws */
@@ -596,9 +618,29 @@ static uint8_t boot_frames;
 static uint8_t icy_last_led;
 static uint8_t flare_phase;
 
+/* The reference's V_last[]: the level an icy hit last produced, which sub-mode B
+ * restores on every miss. Written by both icy sub-modes (the reference writes it
+ * in both) and by a Note On, so a note becomes a held level rather than being
+ * overwritten by the next miss. */
+static uint8_t icy_last_value[WS2812_LED_COUNT];
+
+/* ICY and STAR-B advance their S/V chase on alternate output frames. */
+enum { CHASE_NORMAL, CHASE_REFERENCE, CHASE_HOLD };
+static uint8_t reference_chase;
+/* Eight fractional bits preserve the reference's proportional fade near V16. */
+static uint8_t value_fraction[WS2812_LED_COUNT];
+static uint8_t saturation_fraction[WS2812_LED_COUNT];
+
+/* twinklestar sub-mode B's V_last[]: the level each point was last struck at.
+ * A miss writes it into the actual value and lets the chase take it down from
+ * there, which is what holds the point near its hit. */
+static uint8_t star_hold_value[WS2812_LED_COUNT];
+static uint16_t star_hit_sat_value[WS2812_LED_COUNT];
+static uint8_t star_hit_sat_pending[WS2812_LED_COUNT];
+
 /* Runtime pattern selector, the equivalent of the reference's PATTERN_MODE.
  * 0002 Cirduino cycles 0/1/2 on a rising edge of the skirt touch; this board
- * has six modes, and the skirt touch (PA4) reaches this through
+ * has seven modes, and the skirt touch (PA4) reaches this through
  * LED_Animation_NextPattern(). */
 static uint8_t pattern_mode;
 
@@ -1080,6 +1122,8 @@ static void LedSnap(uint8_t index)
     }
     raw_sat[index] = cmd_sat[index];
     raw_val_half[index] = (uint16_t)cmd_val[index] * 2U;
+    value_fraction[index] = 0U;
+    saturation_fraction[index] = 0U;
     if (snap_to_zero[index] != 0U)
     {
         snap_to_zero[index] = 0U;
@@ -1257,13 +1301,30 @@ static void LedUpdate(void)
             }
         }
 
-        delta = (int16_t)cmd_sat[i] - (int16_t)raw_sat[i];
-        step_q = (int16_t)(delta / 10);
-        if ((step_q == 0) && (delta != 0))
+        /* The saturation target and the value share one clock in the styles that
+         * follow the reference's 50 Hz (the icy ones and twinklestar B): their
+         * advance functions write the target once per reference frame, so the
+         * chase has to run once per reference frame too instead of tracking a
+         * target that is only refreshed every other frame. */
+        if (reference_chase == CHASE_REFERENCE)
         {
-            step_q = (delta > 0) ? 1 : -1;
+            int32_t actual = (int32_t)raw_sat[i] * 256 + saturation_fraction[i];
+            actual += ((int32_t)cmd_sat[i] * 256 - actual) / 10;
+            raw_sat[i] = (uint8_t)(actual >> 8);
+            saturation_fraction[i] = (uint8_t)actual;
         }
-        raw_sat[i] = (uint8_t)((int16_t)raw_sat[i] + step_q);
+        else if (reference_chase == CHASE_NORMAL)
+        {
+            saturation_fraction[i] = 0U;
+            value_fraction[i] = 0U;
+            delta = (int16_t)cmd_sat[i] - (int16_t)raw_sat[i];
+            step_q = (int16_t)(delta / 10);
+            if ((step_q == 0) && (delta != 0))
+            {
+                step_q = (delta > 0) ? 1 : -1;
+            }
+            raw_sat[i] = (uint8_t)((int16_t)raw_sat[i] + step_q);
+        }
 
         target = (uint16_t)cmd_val[i] * 2U;
         delta = (int16_t)target - (int16_t)raw_val_half[i];
@@ -1278,6 +1339,7 @@ static void LedUpdate(void)
          * the way up, and the eye read the remainder as "the colour snapped and
          * then the light faded" -- two events instead of one. Sharing the window
          * makes them one. */
+        /* Menu and confirmation easing still run at the full display rate. */
         if (hue_ease_frames != 0U)
         {
             /* A FIXED step, not a fraction of what is left.
@@ -1313,6 +1375,31 @@ static void LedUpdate(void)
                 eased = (delta > 0) ? 1 : -1;
             }
             raw_val_half[i] = (uint16_t)((int16_t)raw_val_half[i] + eased);
+            value_fraction[i] = 0U;
+        }
+        else if (reference_chase == CHASE_REFERENCE)
+        {
+            int32_t actual = (int32_t)raw_val_half[i] * 256 + value_fraction[i];
+            int32_t gap = (int32_t)target * 256 - actual;
+
+            if (actual >= 32 * 256)
+            {
+                actual += gap / 30;
+            }
+            else if (gap > 0)
+            {
+                actual += (gap < 256) ? gap : 256;
+            }
+            else if (gap < 0)
+            {
+                actual += (gap > -256) ? gap : -256;
+            }
+            raw_val_half[i] = (uint16_t)(actual >> 8);
+            value_fraction[i] = (uint8_t)actual;
+        }
+        else if (reference_chase == CHASE_HOLD)
+        {
+            /* Repeat the previous reference frame. */
         }
         else if (raw_val_half[i] < 32U) /* V_raw below 16 */
         {
@@ -1332,6 +1419,15 @@ static void LedUpdate(void)
         if (snap_pending[i] != 0U)
         {
             LedSnap(i);
+        }
+        if (star_hit_sat_pending[i] != 0U)
+        {
+            /* STAR-B writes S_raw from the random draw, then S=180 from its
+             * colour branch. LedSnap() handles the value/hue hit; restore the
+             * independently assigned actual saturation after that snap. */
+            raw_sat[i] = (uint8_t)(star_hit_sat_value[i] >> 8);
+            saturation_fraction[i] = (uint8_t)star_hit_sat_value[i];
+            star_hit_sat_pending[i] = 0U;
         }
 
         /* The menu cursor's breath, on the ACTUAL layer. Only the cursor: the
@@ -1709,6 +1805,7 @@ static void LedUpdate(void)
                     if (cap_sat > raw_sat[i])
                     {
                         raw_sat[i] = (uint8_t)cap_sat;
+                        saturation_fraction[i] = 0U;
                     }
                 }
             }
@@ -1804,6 +1901,7 @@ static void LedUpdate(void)
             if (raw_sat[i] < fury_gauge)
             {
                 raw_sat[i] = fury_gauge;
+                saturation_fraction[i] = 0U;
             }
             /* max() first, then subtract -- that order matters. Taking the max
              * only would leave a LED that is already at 255 (a hakkero pin, a
@@ -1813,6 +1911,7 @@ static void LedUpdate(void)
             if (raw_val_half[i] < (uint16_t)fury_gauge * 2U)
             {
                 raw_val_half[i] = (uint16_t)fury_gauge * 2U;
+                value_fraction[i] = 0U;
             }
             if (raw_val_half[i] > (uint16_t)pulsation * 2U)
             {
@@ -1822,6 +1921,7 @@ static void LedUpdate(void)
             else
             {
                 raw_val_half[i] = 0U;
+                value_fraction[i] = 0U;
             }
         }
 
@@ -2020,6 +2120,10 @@ static void LedUpdate(void)
         }
     }
 
+    /* One frame's lease: a 50 Hz style raises it again on the next frame it
+     * wants the state held, and every other renderer gets the ordinary chase. */
+    reference_chase = CHASE_NORMAL;
+
     WS2812_Show();
 }
 
@@ -2215,74 +2319,64 @@ static void AdvanceRippleMode(void)
 
 /* ---- icy patterns (KNMK-0002A_Cirduino_Basic modes 0 and 1) --------------- */
 
-/* MoePCB ramps V_raw toward the commanded V every frame, so a flare rises and
- * falls smoothly without any explicit decay step. Here the amount counter
- * plays the part of V_raw: the resting LED holds the icy base, a flare jumps
- * straight to the twinkle level and then sinks back at a gated rate. */
+/* The reference's icy() writes V[] and, on a hit, V_raw[]; update() then chases
+ * V_raw toward V by (V - V_raw) / 30, with a fixed half-level step below V_raw
+ * 16. That chase is the shared one in LedUpdate() and it is already the
+ * reference's formula -- what the icy styles need on top of it is the RATE. The
+ * reference runs it at 50 Hz and this board at 100 Hz, so the icy value is
+ * stepped on every other board frame and stands on the frame between.
+ *
+ * The style therefore writes the ACTUAL value, which is exactly what icy() does
+ * (V_raw[led] = V[led] on a hit, V_raw[led] = V_last[led] on a sub-mode B
+ * miss); every other part of the two-layer model is unchanged. */
 static void AdvanceIcyMode(void)
 {
     uint8_t i;
-    /* Sub-mode B holds its level instead of fading it, which is the whole
-     * difference in read between the two: A breathes, B steps. */
     uint8_t stepped = (pattern_mode == LED_PATTERNICY_STEPPED) ? 1U : 0U;
     uint16_t odds = stepped ? CIRNO_ICY_B_FLARE_ODDS : CIRNO_ICY_FLARE_ODDS;
 
-    /* Quiet mode is the reference's icy sub-mode C: age the flares that are
-     * already burning (so a Note On still fades out naturally) but never roll
-     * for a new one. Returning before the roll keeps the RNG's sample point
-     * exactly where it was, which matters because NextRandom()'s output is
-     * linearly dependent on how many times it has been stepped.
-     *
-     * The decay runs for sub-mode B as well, and that is not an oversight. In
-     * the reference, B's "hold" is V_raw[led] = V_last[led] on a miss -- but
-     * V[] is still rewritten to icy_brightnessTable[] at the top of every
-     * icy() call, so sub-mode C (which is B with the roll removed) chases V_raw
-     * down to the base through update(). Holding the amount here instead left
-     * a Note On at its full value forever: at level 1 that is one LED pinned at
-     * V 155 on a strip resting at 3, and nothing in the frame loop ever brought
-     * it back. Only a brightness change or a pattern switch cleared it, which is
-     * why it read as "the light never goes out". */
-    if (quiet_mode != 0U)
+    /* Let the menu's return transition reach the pattern before resuming hits. */
+    if (menu_transition != 0U)
     {
-        for (i = 0U; i < WS2812_LED_COUNT; ++i)
-        {
-            if ((flash[i] > icy_base_table[brightness]) &&
-                (decay_phase == 0U))
-            {
-                --flash[i];
-            }
-        }
-        decay_phase = (uint8_t)((decay_phase + 1U) % CIRNO_DECAY_STEPS);
         return;
     }
 
-    /* Age every flare first. Stepping one level every CIRNO_DECAY_STEPS frames
-     * instead of every frame stretches the recovery to about three times the
-     * linear length, which is the smooth falloff sub-mode A is supposed to
-     * have. The reference's own V_raw chase takes about 1.46 s at 50 Hz. */
-    if (stepped == 0U)
-    {
-        for (i = 0U; i < WS2812_LED_COUNT; ++i)
-        {
-            if ((flash[i] > icy_base_table[brightness]) && (decay_phase == 0U))
-            {
-                --flash[i];
-            }
-        }
-        decay_phase = (uint8_t)((decay_phase + 1U) % CIRNO_DECAY_STEPS);
-    }
-
-    /* One roll per LED, matching the reference's per-LED icy() loop: a single
-     * roll for the whole frame made flares six times rarer than the original.
-     *
-     * The reference rolls once per frame at 50 Hz. This board runs at 100 Hz,
-     * so the roll is gated to every other frame -- without that, the doubled
-     * frame rate would double the flares per second as well, and a 3x slower
-     * fade on top of that leaves the strip flaring almost permanently instead
-     * of sitting dim between sparkles. Same constant, same per-second
-     * appearance as the original. */
+    /* One reference frame per two board frames. The frame in between is the one
+     * that makes the output 100 Hz, so it shows what the reference frame
+     * produced: CHASE_HOLD stops LedUpdate() from chasing a second time and
+     * halving the reference's time constants. */
     flare_phase ^= 1U;
     if (flare_phase == 0U)
+    {
+        reference_chase = CHASE_HOLD;
+        return;
+    }
+    reference_chase = CHASE_REFERENCE;
+
+    /* S[] decays toward zero, once per reference frame, for every LED and for
+     * both sub-modes -- the reference does this above its sub-mode branches.
+     * The floor is zero because S[] is float and update()'s constrain() is what
+     * ends the decay: nothing here wraps back to the top, and the eight-bit
+     * underflow an earlier note in this repository assumed does not exist. */
+    for (i = 0U; i < WS2812_LED_COUNT; ++i)
+    {
+        if (flash_sat[i] > CIRNO_ICY_SAT_DECAY)
+        {
+            flash_sat[i] = (uint8_t)(flash_sat[i] - CIRNO_ICY_SAT_DECAY);
+        }
+        else
+        {
+            flash_sat[i] = 0U;
+        }
+    }
+
+    /* Quiet mode is the reference's icy sub-mode C: no roll for a new flare.
+     * Nothing else has to be aged here any more -- the value the style wrote
+     * lives in raw_val_half, so update()'s chase walks an existing flare (and a
+     * Note On, which is the same field) down to the base on its own, and
+     * sub-mode B's hold is inside the loop this branch skips. That is why the
+     * old decay of its own is gone rather than merely moved. */
+    if (quiet_mode != 0U)
     {
         return;
     }
@@ -2291,34 +2385,51 @@ static void AdvanceIcyMode(void)
     {
         if ((NextRandom() % odds) != 0U)
         {
+            /* Sub-mode B's hold: V_raw[led] = V_last[led] is an assignment to
+             * the actual value, so the point freezes at the level its last hit
+             * gave it instead of fading. Sub-mode A leaves the value to the
+             * chase. */
+            if (stepped != 0U)
+            {
+                raw_val_half[i] = (uint16_t)icy_last_value[i] * 2U;
+                value_fraction[i] = 0U;
+            }
             continue;
         }
-        if (i == icy_last_led)
+        if ((i == icy_last_led) || (snap_pending[i] != 0U))
         {
-            continue; /* never flare the same LED twice in a row */
+            icy_last_led = i;
+            continue;
         }
-        icy_last_led = (uint8_t)i;
+        icy_last_led = i;
 
-        /* Sub-mode B draws the new level from the whole base..twinkle range
-         * rather than always jumping to the top. */
+        /* The hit's level. Sub-mode B draws from the whole base..twinkle range
+         * rather than always jumping to the top, and the draw is max-exclusive
+         * (Arduino's random(min,max)); the width is widened so that a table
+         * whose top is 255 cannot wrap it to zero. */
         flash[i] = stepped
                        ? (uint8_t)(icy_base_table[brightness] +
                                    (NextRandom() %
-                                    (icy_flare_table[brightness] -
-                                     icy_base_table[brightness] + 1U)))
+                                    (uint16_t)(icy_flare_table[brightness] -
+                                               icy_base_table[brightness])))
                        : icy_flare_table[brightness];
+        icy_last_value[i] = flash[i];
+        /* Both V and V_raw equal the hit level for this reference frame. */
         snap_pending[i] = 1U;
-        if ((NextRandom() % 100U) < CIRNO_ICY_ACCENT_ODDS)
+
+        uint16_t draw = (uint16_t)(CIRNO_ICY_SAT_MIN +
+                                   (NextRandom() % CIRNO_ICY_SAT_WIDTH));
+        if ((NextRandom() % 100U) >= 100U - CIRNO_ICY_ACCENT_ODDS)
         {
             flash_hue[i] = HueFromDegrees(CIRNO_ICY_ACCENT_HUE_DEG);
             flash_sat[i] = CIRNO_ICY_ACCENT_SAT;
         }
         else
         {
+            flash_sat[i] = (draw > CIRNO_ICY_SAT_MAX) ? (uint8_t)CIRNO_ICY_SAT_MAX
+                                                      : (uint8_t)draw;
             flash_hue[i] = HueFromDegrees(CIRNO_ICY_HUE_MIN_DEG +
-                                          (NextRandom() %
-                                           (CIRNO_ICY_HUE_SPAN_DEG + 1U)));
-            flash_sat[i] = CIRNO_ICY_FLARE_SAT;
+                                          (NextRandom() % CIRNO_ICY_HUE_SPAN_DEG));
         }
     }
 }
@@ -2329,17 +2440,26 @@ static void RenderIcyMode(void)
 
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
-        uint8_t amount = flash[i];
-        uint8_t mix = 0U;
+        uint8_t base = icy_base_table[brightness];
+        uint8_t level = (snap_pending[i] != 0U) ? flash[i]
+                                               : (uint8_t)(raw_val_half[i] / 2U);
 
-        if (amount > icy_base_table[brightness])
-        {
-            mix = Fraction8((uint32_t)(amount - icy_base_table[brightness]),
-                            (uint8_t)(icy_flare_table[brightness] -
-                                      icy_base_table[brightness]));
-        }
-
-        LedCommandBlend(i, mix, flash_hue[i], flash_sat[i], amount);
+        /* Keep the selected hue during the flash and restore this board's
+         * standby palette when the flash has settled. */
+        cmd_hue[i] = (level > base) ? flash_hue[i] : CirnoBaseHue(i);
+        /* The saturation is the reference's own number with the board's resting
+         * saturation as its floor. icy() writes S and V independently, so the
+         * colour must not ride the value's fade; the floor is what keeps the
+         * standby band at CIRNO_BASE_SATURATION once S has decayed to zero. */
+        cmd_sat[i] = (flash_sat[i] > CIRNO_BASE_SATURATION)
+                         ? flash_sat[i]
+                         : (uint8_t)CIRNO_BASE_SATURATION;
+        /* A Note On -- and a brightness change -- arrive as flash[] plus
+         * snap_pending, so they reach the actual layer through cmd_val the way
+         * they always have. Everything else is the base, i.e. the reference's
+         * V[led] = icy_brightnessTable[_brightness]. */
+        cmd_val[i] = (snap_pending[i] != 0U) ? flash[i]
+                                            : icy_base_table[brightness];
     }
 }
 
@@ -2604,43 +2724,117 @@ static void AdvanceActivity(void)
     }
 }
 
-/* ---- twinklestar pattern (LED_PATTERN_STAR) ------------------------------ */
+/* ---- twinklestar patterns (LED_PATTERN_STAR, LED_PATTERN_STAR_B) ---------- */
 
-/* Sub-mode A only. The reference also has a B that pins V_raw to the previous
- * value on a miss, so points freeze instead of fading; it is left out here to
- * keep the pattern count down, and the hold is one line if it is ever wanted.
- *
- * There is no amount counter here, which is what makes this style cheap: a hit
- * writes the twinkle level into the commanded value and snaps it, and the very
- * next frame commands zero again and lets the update() chase do the fading.
+/* There is no amount counter here, which is what makes this style cheap: a hit
+ * writes the level into the commanded value and snaps it, and the very next
+ * frame commands the base again and lets the update() chase do the fading.
  * flash_hue / flash_sat are borrowed for the per-point colour and its
- * saturation "burn off"; both are idle whenever this pattern is not selected. */
+ * saturation "burn off"; both are idle whenever this pattern is not selected.
+ *
+ * The two sub-modes of the reference differ in one line: B assigns
+ * V_raw[led] = V_last[led] on a miss. A fades; B is pulled back to the level its
+ * last hit drew on every miss and then chased down from there again, which is
+ * what makes a struck point sit near its hit instead of fading out. They are
+ * otherwise the same style, which is why they share the renderer and the colour
+ * helper and differ only in the advance function. */
 static void RenderStar(void)
 {
     uint8_t i;
+    /* B's strikes land on the level the hit drew (it is the only place that
+     * level is stored), while A's always land on the twinkle table's top. */
+    uint8_t holds = (pattern_mode == LED_PATTERN_STAR_B) ? 1U : 0U;
 
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
         cmd_hue[i] = flash_hue[i];
         cmd_sat[i] = flash_sat[i];
-        /* AdvanceStar has already run this beat, so snap_pending is the record
-         * of "struck on this very frame" -- LedUpdate clears it after the
-         * snapshot is taken. Reading it here is what stops this renderer from
-         * overwriting the twinkle level AdvanceStar just asked for; without it
-         * the commanded value would go straight back to zero and no point would
+        /* The advance functions have already run this beat, so snap_pending is
+         * the record of "struck on this very frame" -- LedUpdate clears it after
+         * the snapshot is taken. Reading it here is what stops this renderer from
+         * overwriting the level the advance just asked for; without it the
+         * commanded value would go straight back to the base and no point would
          * ever be struck. */
-        cmd_val[i] = (snap_pending[i] != 0U) ? star_twinkle_table[brightness]
-                                             : star_base_table[brightness];
+        if (snap_pending[i] != 0U)
+        {
+            cmd_val[i] = (holds != 0U) ? star_hold_value[i]
+                                       : star_twinkle_table[brightness];
+        }
+        else
+        {
+            /* The base is the chase target on every other frame, for B as well
+             * as A: B's "hold" is an assignment the advance makes to the ACTUAL
+             * value (the reference's V_raw = V_last), and update() then chases it
+             * toward this base. Targeting the hold here instead would freeze the
+             * point exactly at V_last, one chase step above what the reference
+             * draws. */
+            cmd_val[i] = star_base_table[brightness];
+        }
     }
 }
 
-static void AdvanceStar(void)
+/* The hit's colour, shared by both sub-modes because the reference's two
+ * branches are the same code down to the draw order.
+ *
+ * `exclusive` selects the reference's max-exclusive ranges -- random(30,60) is
+ * 30..59 and random(140,250) is 140..249. Sub-mode B passes 1, because B is
+ * being aligned with the reference here. Sub-mode A keeps the inclusive ranges
+ * this port was written with: changing them would alter STAR-A, which the
+ * alignment freezes.
+ *
+ * STAR-A retains its prior color path. STAR-B follows the reference draw order:
+ * random S=210..329 is assigned to S_raw and clamped to 255, then either hue
+ * branch sets the commanded saturation to 180. */
+static void StarHitColour(uint8_t index, uint8_t exclusive)
+{
+    uint8_t blue_span = (exclusive != 0U)
+                            ? (uint8_t)CIRNO_STAR_BLUE_HUE_SPAN_DEG
+                            : (uint8_t)(CIRNO_STAR_BLUE_HUE_SPAN_DEG + 1U);
+    uint8_t yellow_span = (exclusive != 0U)
+                              ? (uint8_t)CIRNO_STAR_HUE_SPAN_DEG
+                              : (uint8_t)(CIRNO_STAR_HUE_SPAN_DEG + 1U);
+
+    uint16_t sat_draw = 0U;
+    if (exclusive != 0U)
+    {
+        sat_draw = (uint16_t)(CIRNO_ICY_SAT_MIN +
+                              (NextRandom() % CIRNO_ICY_SAT_WIDTH));
+    }
+
+    uint16_t colour_roll = NextRandom() % 100U;
+    uint8_t blue = (exclusive != 0U) ? (colour_roll >= 100U - CIRNO_STAR_BLUE_ODDS)
+                                      : (colour_roll < CIRNO_STAR_BLUE_ODDS);
+    if (exclusive != 0U)
+    {
+        uint32_t actual = (9U * (uint32_t)sat_draw +
+                           CIRNO_STAR_SATURATION) * 256U / 10U;
+        uint32_t ceiling = CIRNO_ICY_SAT_MAX * 256U;
+        star_hit_sat_value[index] =
+            (uint16_t)((actual > ceiling) ? ceiling : actual);
+        star_hit_sat_pending[index] = 1U;
+    }
+
+    if (blue != 0U)
+    {
+        flash_hue[index] = HueFromDegrees(CIRNO_STAR_BLUE_HUE_MIN_DEG +
+                                         (NextRandom() % blue_span));
+    }
+    else
+    {
+        flash_hue[index] = HueFromDegrees(CIRNO_STAR_HUE_MIN_DEG +
+                                         (NextRandom() % yellow_span));
+    }
+    flash_sat[index] = CIRNO_STAR_SATURATION;
+    snap_pending[index] = 1U; /* a point is struck, it does not swell */
+}
+
+/* The reference drops the commanded saturation by three per frame so a point
+ * desaturates as it fades. Both sub-modes do it, before their own branch; A
+ * calls this every frame, B once per reference frame (see AdvanceStarHold). */
+static void StarSaturationDecay(void)
 {
     uint8_t i;
-    uint16_t odds = star_odds_table[brightness];
 
-    /* The reference drops the commanded saturation by three per frame so a
-     * point desaturates as it fades. */
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
         if (flash_sat[i] > CIRNO_STAR_SAT_DECAY)
@@ -2652,6 +2846,14 @@ static void AdvanceStar(void)
             flash_sat[i] = 0U;
         }
     }
+}
+
+static void AdvanceStar(void)
+{
+    uint8_t i;
+    uint16_t odds = star_odds_table[brightness];
+
+    StarSaturationDecay();
 
     /* One roll per LED, gated to every other frame for the same 100 Hz reason as
      * the icy flare. */
@@ -2673,20 +2875,74 @@ static void AdvanceStar(void)
         }
         icy_last_led = (uint8_t)i;
 
-        if ((NextRandom() % 100U) < CIRNO_STAR_BLUE_ODDS)
+        StarHitColour(i, 0U);
+    }
+}
+
+/* Sub-mode B: the reference's twinklestar(led, B).
+ *
+ * A miss restores the level this LED's last hit drew (V_raw = V_last) and then
+ * leaves the chase to take it one step toward the zero base, in that order --
+ * exactly the reference's sequence, where the style runs first and update()
+ * chases afterwards. What is drawn is therefore a plateau one chase step under
+ * V_last, not V_last itself, and a hit is the only frame that snaps.
+ *
+ * The hit draws from base..twinkle rather than always taking the top, with the
+ * top excluded (Arduino's random(min,max)).
+ *
+ * Value and saturation are stepped once per reference frame, with
+ * CHASE_HOLD repeating the result on the intervening frame, so this sub-mode
+ * runs at the reference's rate rather than at this board's 100 Hz. A does not get
+ * that gating; it is left exactly as it was. */
+static void AdvanceStarHold(void)
+{
+    uint8_t i;
+
+    if (menu_transition != 0U)
+    {
+        return;
+    }
+
+    /* One reference frame per two board frames, the same shape as
+     * AdvanceIcyMode(). */
+    flare_phase ^= 1U;
+    if (flare_phase == 0U)
+    {
+        reference_chase = CHASE_HOLD;
+        return;
+    }
+    reference_chase = CHASE_REFERENCE;
+
+    StarSaturationDecay();
+
+    for (i = 0U; i < WS2812_LED_COUNT; ++i)
+    {
+        /* Widened before the modulo so a 0..255 range cannot wrap the width to
+         * zero; the tables are compile-time constants with twinkle above base at
+         * every level, so the width is never zero either. */
+        uint16_t width = (uint16_t)(star_twinkle_table[brightness] -
+                                    star_base_table[brightness]);
+
+        if ((NextRandom() % CIRNO_STAR_HOLD_ODDS) != 0U)
         {
-            flash_hue[i] = HueFromDegrees(CIRNO_STAR_BLUE_HUE_MIN_DEG +
-                                         (NextRandom() %
-                                          (CIRNO_STAR_BLUE_HUE_SPAN_DEG + 1U)));
+            /* V_raw[led] = V_last[led]: an assignment to the actual value, not a
+             * command. The chase in LedUpdate() takes it one step down from here
+             * on this same frame, which is why the point sits a step under
+             * V_last rather than exactly on it. */
+            raw_val_half[i] = (uint16_t)star_hold_value[i] * 2U;
+            value_fraction[i] = 0U;
+            continue;
         }
-        else
+        if ((i == icy_last_led) || (snap_pending[i] != 0U))
         {
-            flash_hue[i] = HueFromDegrees(CIRNO_STAR_HUE_MIN_DEG +
-                                         (NextRandom() %
-                                          (CIRNO_STAR_HUE_SPAN_DEG + 1U)));
+            icy_last_led = i;
+            continue;
         }
-        flash_sat[i] = CIRNO_STAR_SATURATION;
-        snap_pending[i] = 1U; /* a point is struck, it does not swell */
+        icy_last_led = i;
+
+        star_hold_value[i] = (uint8_t)(star_base_table[brightness] +
+                                       (NextRandom() % width));
+        StarHitColour(i, 1U);
     }
 }
 
@@ -2709,6 +2965,7 @@ static void RenderPattern(void)
             RenderGaming();
             break;
         case LED_PATTERN_STAR:
+        case LED_PATTERN_STAR_B:
             RenderStar();
             break;
         default:
@@ -2835,6 +3092,9 @@ static void AdvancePattern(void)
         case LED_PATTERN_STAR:
             AdvanceStar();
             break;
+        case LED_PATTERN_STAR_B:
+            AdvanceStarHold();
+            break;
         default:
             AdvanceRippleMode();
             break;
@@ -2914,11 +3174,20 @@ void LED_Animation_NoteOn(uint8_t note)
               (uint32_t)slot * CIRNO_RAINBOW_PHASE_STEP_DEG;
     degrees %= CIRNO_HUE_DEGREES;
 
-    if (pattern_mode == LED_PATTERN_STAR)
+    if ((pattern_mode == LED_PATTERN_STAR) ||
+        (pattern_mode == LED_PATTERN_STAR_B))
     {
         flash_hue[index] = HueFromDegrees(degrees);
         flash_sat[index] = CIRNO_STAR_SATURATION;
         snap_pending[index] = 1U; /* a point is struck, it does not swell */
+        /* A held star draws the level each point is holding, so the note has to
+         * become that level: written to flash[] alone it would only recolour
+         * whatever the last random hit left on that LED, because the next miss
+         * would put the hold straight back. */
+        if (pattern_mode == LED_PATTERN_STAR_B)
+        {
+            star_hold_value[index] = midi_twinkle_table[brightness];
+        }
         return;
     }
 
@@ -3309,6 +3578,7 @@ void LED_Animation_Init(void)
     boot_frames = 0U;
     decay_phase = 0U;
     flare_phase = 0U;
+    reference_chase = CHASE_NORMAL;
     quiet_mode = 0U;
     menu_active = 0U;
     menu_cursor = 0U;
@@ -3346,7 +3616,23 @@ void LED_Animation_Init(void)
                        ? 0U
                        : icy_base_table[brightness];
         flash_hue[i] = CirnoBaseHue(i);
-        flash_sat[i] = CIRNO_ICY_FLARE_SAT;
+        flash_sat[i] = (pattern_mode == LED_PATTERN_STAR_B) ? 0U : 255U;
+        if ((pattern_mode == LED_PATTERNICY) ||
+            (pattern_mode == LED_PATTERNICY_STEPPED))
+        {
+            flash_sat[i] = CIRNO_BASE_SATURATION;
+        }
+        /* V_last[] starts at the resting level rather than at the reference's
+         * zero. The reference's B assigns V_raw = V_last = 0 to a point that has
+         * never been hit and re-chases it every frame, so its unhit LEDs sit at
+         * base/30; this board's resting brightness is a deliberate deviation
+         * the alignment has to keep, so the hold starts on the base instead. A
+         * star's hold starts at zero, which is its base. */
+        icy_last_value[i] = icy_base_table[brightness];
+        star_hold_value[i] = star_base_table[brightness];
+        star_hit_sat_pending[i] = 0U;
+        value_fraction[i] = 0U;
+        saturation_fraction[i] = 0U;
         charge_level[i] = 0U;
         snap_pending[i] = 0U;
         /* Power-up is dark. The first rendered frame is the boot ramp's, and it
@@ -3381,11 +3667,11 @@ void LED_Animation_NextPattern(void)
 {
     /* The reference cycles 0 -> 1 -> 2 on a skirt-touch rising edge: icy sub-
      * mode A, icy sub-mode B, gaming, then back to A. Only those three take
-     * part. rainbow, ripple and star are reachable through SetPattern() or
-     * -DCIRNO_BOOT_PATTERN but stay off the touch cycle, because a skirt press
-     * that walked six states is no longer the reference's gesture. A mode
-     * outside the cycle -- booted straight into rainbow, say -- enters it at
-     * icy A on the first press. */
+     * part. rainbow, ripple and the two twinklestar sub-modes are reachable
+     * through SetPattern() or -DCIRNO_BOOT_PATTERN but stay off the touch cycle,
+     * because a skirt press that walked seven states is no longer the reference's
+     * gesture. A mode outside the cycle -- booted straight into rainbow, say --
+     * enters it at icy A on the first press. */
     switch (pattern_mode)
     {
         case LED_PATTERNICY:
@@ -3456,6 +3742,19 @@ void LED_Animation_SetBrightness(uint8_t level)
         flash[i] = (pattern_mode == LED_PATTERN_RIPPLE)
                        ? 0U
                        : icy_base_table[brightness];
+
+        /* The two sub-mode B holds are ABSOLUTE levels, so they cannot survive a
+         * level change either, for the same reason and with the same fix: an icy
+         * point would keep the old base and a struck star would keep the old
+         * absolute level, so the strip's resting picture would no longer be the
+         * new level's. The reference leaves its V_last[] alone and therefore
+         * shows exactly that stale level until the next hit; this board's rule is
+         * that a level change carries nothing over. */
+        icy_last_value[i] = icy_base_table[brightness];
+        star_hold_value[i] = star_base_table[brightness];
+        star_hit_sat_pending[i] = 0U;
+        value_fraction[i] = 0U;
+        saturation_fraction[i] = 0U;
 
         /* flash_hue / flash_sat are deliberately left alone: they are
          * overwritten by the next flare and mean nothing while the amount is at

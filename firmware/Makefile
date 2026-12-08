@@ -493,8 +493,10 @@ else ifeq ($(PATTERN),4)
 PATTERN_DEFS := -DCIRNO_BOOT_PATTERN=LED_PATTERN_RIPPLE
 else ifeq ($(PATTERN),5)
 PATTERN_DEFS := -DCIRNO_BOOT_PATTERN=LED_PATTERN_STAR
+else ifeq ($(PATTERN),6)
+PATTERN_DEFS := -DCIRNO_BOOT_PATTERN=LED_PATTERN_STAR_B
 else
-$(error PATTERN must be 0, 1, 2, 3, 4 or 5 -- got '$(PATTERN)')
+$(error PATTERN must be 0, 1, 2, 3, 4, 5 or 6 -- got '$(PATTERN)')
 endif
 
 

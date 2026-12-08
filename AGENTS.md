@@ -121,7 +121,7 @@ USB 描述符与运行镜像同一套，只是不服务 DAP）、
 > 每个 BLE 镜像规则都会自动跑 `firmware/tools/check_irq_mret.py`，改动向量入口后用
 > `make check-ble-irq` 复核。
 
-变量：`SWDPINS=cirno|reimu`（默认 `cirno`，实测通的那对）、`PATTERN=0..5`（上电灯效）、`BRIGHTNESS=0..3`（默认 1）。
+变量：`SWDPINS=cirno|reimu`（默认 `cirno`，实测通的那对）、`PATTERN=0..6`（上电灯效，6 = STAR-B）、`BRIGHTNESS=0..3`（默认 1）。
 
 `Makefile` 已强制定义 `CH32V20x_D8W`；**不要删该宏**，否则按 D6 芯片编译。
 烧录：`wchisp flash firmware/build/cirno_usb_dap_native_runtime_vcp.bin`（先让芯片进 `4348:55e0`）。
