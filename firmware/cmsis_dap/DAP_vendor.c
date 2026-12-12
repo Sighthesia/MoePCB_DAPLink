@@ -196,6 +196,7 @@ file to the MDK-ARM project under the file group Configuration.
 #define BLE_DIAG_PEER_LINK           0x1EU   /* 读板间会话计数器 */
 #define BLE_PEER_WINK                0x1FU   /* 触发一次板间 WINK（无需触摸） */
 #define LED_SYNC_PIXELS              0x20U   /* 被动读取实际 RGB（不触发活动灯） */
+#define BLE_DIAG_SYNC                0x21U   /* 读板间帧同步状态/offset/delay/frame */
 #define CONFIG_DIAG_READ             0x17U   /* 读断电记忆页原始字节（见 config_store.h） */
 #define CONFIG_DIAG_WRITE            0x18U   /* 强制写一次并回报两个 flash 状态码 */
 #define CONFIG_DIAG_REGS             0x19U   /* 读 FLASH->STATR/CTLR（等待前/后） */
@@ -845,6 +846,32 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
         case KEY_DIAG_CLEAR_LATCHES:
           num += 1U << 16;
           Key_Input_DebugClearLatches();
+          break;
+
+        case BLE_DIAG_SYNC:
+          /* 同步状态：magic 0x61 + sync_state, offset(s32), delay(u32),
+           * frame(u32)，共 17 字节。索引 15..18 见 moepcb_peer_link.h。 */
+          num += 1U << 16;
+          if (MoEPCB_PeerLinkDiag != 0)
+          {
+            uint8_t index;
+            response[0] = 0x61U;
+            for (index = 0U; index < 4U; index++)
+            {
+              uint32_t value = MoEPCB_PeerLinkDiag((uint8_t)(15U + index));
+              response[1U + index * 4U] = (uint8_t)(value & 0xFFU);
+              response[2U + index * 4U] = (uint8_t)((value >> 8) & 0xFFU);
+              response[3U + index * 4U] = (uint8_t)((value >> 16) & 0xFFU);
+              response[4U + index * 4U] = (uint8_t)((value >> 24) & 0xFFU);
+            }
+            response += 17U;
+            num += 17U;
+          }
+          else
+          {
+            *response++ = 0U;
+            num += 1U;
+          }
           break;
 
         case LED_SYNC_PIXELS:

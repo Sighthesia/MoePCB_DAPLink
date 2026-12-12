@@ -594,6 +594,8 @@ def main():
                              "(0x1E)")
     parser.add_argument("--wink", action="store_true",
                         help="ask the peer-link layer to send one WINK (0x1F)")
+    parser.add_argument("--sync", action="store_true",
+                        help="read the LED frame-sync state/offset/delay/frame (0x21)")
     args = parser.parse_args()
 
     path = args.device or find_hidraw()
@@ -634,6 +636,24 @@ def main():
         note = peer_scan_notes(values)
         if note is not None:
             print(f"note    {note}")
+        return
+
+    if args.sync:
+        response = read_report(path, args.timeout, command=0x21)
+        if response is None:
+            sys.exit(f"{path}: no response to 0x21")
+        body = response[1:]
+        if len(body) < 16 or body[0] != 0x61:
+            sys.exit(f"{path}: no sync telemetry (not a sync image)")
+        state = body[1]
+        offset = int.from_bytes(body[2:6], "little", signed=True)
+        delay = int.from_bytes(body[6:10], "little")
+        frame = int.from_bytes(body[10:14], "little")
+        names = ["OFF", "PROBING", "SETTING", "ACTIVE", "ERROR"]
+        print(f"sync_state   {state}  {names[state] if state < len(names) else '?'}")
+        print(f"offset_ms    {offset}")
+        print(f"delay_ms     {delay}")
+        print(f"apply_frame  {frame}")
         return
 
     if args.wink:
