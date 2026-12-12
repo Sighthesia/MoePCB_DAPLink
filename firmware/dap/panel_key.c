@@ -280,6 +280,17 @@ static void SaveSettings(void)
  * when either moved. Runs on every service pass; costs two comparisons. */
 static void WatchAnimationSettings(uint32_t now)
 {
+#ifdef MOEPCB_LED_SYNC
+    /* BLE-applied state is transient and must never turn a peer's palette into
+     * this board's power-on preference or trigger a flash erase. */
+    if (LED_Animation_SyncActive() != 0U)
+    {
+        save_due = 0U;
+        saved_pattern = settings.pattern;
+        saved_brightness = settings.brightness;
+        return;
+    }
+#endif
     uint8_t pattern    = LED_Animation_Pattern();
     uint8_t brightness = LED_Animation_Brightness();
 

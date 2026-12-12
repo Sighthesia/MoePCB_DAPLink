@@ -2,6 +2,9 @@
 #include "ws2812.h"
 #include "led_animation.h"
 #include "backlight.h"
+#ifdef MOEPCB_LED_SYNC
+#include "ch32v20x_rcc.h"
+#endif
 
 /* Seven patterns on one runtime selector, the equivalent of the reference's
  * PATTERN_MODE. 0002 Cirduino runs icy sub-mode A, icy sub-mode B and gaming and
@@ -567,6 +570,7 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
 
 /* STK_CTLR bit 2 (STCLK) is 0, so the timebase is HCLK/8: 12 MHz at 96 MHz. */
 #define CIRNO_TICKS_PER_MS  (SystemCoreClock / 8000U)
+#define CIRNO_SYNC_TICKS_PER_MS (SystemCoreClock / 8000U)
 
 /* Chain position survey: light selected physical slots at full white. A slot
  * that stays dark is a hardware fault rather than a mapping problem.
@@ -793,7 +797,72 @@ static uint8_t sweep_wait;
 static uint32_t elapsed_ms;
 static uint32_t next_frame_ms;
 
+/* TIM5 supplies a free-running 32-bit 1 MHz clock in BLE images. Its counter
+ * wraps after 71.6 min; the cooperative renderer polls each pass, so unsigned
+ * deltas remain unambiguous. TIM5 is not otherwise owned by this firmware. */
+static uint32_t sync_clock_last_ticks;
+static uint32_t sync_clock_ms;
+static uint32_t sync_clock_remainder;
+static uint32_t sync_ticks_per_ms;
+static uint8_t sync_clock_ready;
+static uint8_t sync_clock_valid;
+static struct {
+    uint32_t apply_frame;
+    uint32_t phase_frame;
+    uint32_t rendered_frame;
+    int32_t offset_ms;
+    uint16_t seed;
+    uint8_t pattern;
+    uint8_t brightness;
+    uint8_t pending;
+    uint8_t active;
+} sync_animation;
+static uint8_t skip_ws2812_show;
+/* Kept outside MOEPCB_LED_SYNC so the read-only host harness can compile the
+ * always-declared SyncSet() entry point. They cost three bytes when the macro
+ * is off and are never used by the non-sync renderer. */
+static uint8_t sync_local_saved;
+static uint8_t sync_local_pattern;
+static uint8_t sync_local_brightness;
+
 /* ---- frame pacing -------------------------------------------------------- */
+
+#ifdef MOEPCB_LED_SYNC
+static void LED_SyncClockInit(void)
+{
+    RCC_ClocksTypeDef clocks;
+    uint32_t pclk1;
+    uint32_t timer_clock;
+
+    RCC_GetClocksFreq(&clocks);
+    pclk1 = clocks.PCLK1_Frequency;
+    timer_clock = ((RCC->CFGR0 & RCC_PPRE1) == RCC_PPRE1_DIV1)
+                      ? pclk1
+                      : pclk1 * 2U;
+    if (timer_clock == 0U)
+    {
+        timer_clock = SystemCoreClock;
+    }
+
+    /* TIM5 is the D8W-only 32-bit general timer. Set a 1 MHz free-running
+     * counter: at 96 MHz SYSCLK the APB1 prescaler is /2, so the timer kernel
+     * runs at 96 MHz and PSC=95 yields exactly 1 MHz. */
+    RCC_APB1PeriphClockCmd(RCC_APB1Periph_TIM5, ENABLE);
+    TIM5->CTLR1 = 0U;
+    TIM5->PSC = (uint16_t)(timer_clock / 1000000U - 1U);
+    TIM5->ATRLR_R32 = 0xFFFFFFFFUL;
+    TIM5->CNT_R32 = 0U;
+    TIM5->SWEVGR = 1U;
+    TIM5->INTFR = 0U;
+    TIM5->CTLR1 = 1U; /* CEN */
+    sync_ticks_per_ms = 1000U;
+    sync_clock_last_ticks = TIM5->CNT_R32;
+    sync_clock_ms = 0U;
+    sync_clock_remainder = 0U;
+    sync_clock_ready = 1U;
+    sync_clock_valid = 1U;
+}
+#endif
 
 static void LED_TickStart(void)
 {
@@ -804,9 +873,44 @@ static void LED_TickStart(void)
     SysTick->CTLR = CIRNO_SYSTICK_STRE | CIRNO_SYSTICK_STE;
 }
 
-/* Count 1 ms ticks by polling the SysTick overflow flag. The main loop spins
- * far faster than 1 ms, so no tick is missed in practice; a missed tick only
- * makes the animation run slower, never stall it. */
+static uint32_t LED_Millis(void);
+static void ApplyPendingSyncAtFrame(uint32_t shared_frame);
+
+/* Read TIM5's free-running 32-bit 1 MHz counter. TIM5 is D8W-specific and
+ * unused by the runtime; unlike SysTick it is not borrowed by USB delay calls. */
+uint32_t LED_Animation_SyncMillis(void)
+{
+#ifdef MOEPCB_LED_SYNC
+    if (sync_clock_valid == 0U)
+    {
+        return LED_Millis();
+    }
+    uint32_t ticks = TIM5->CNT_R32;
+    uint32_t delta = ticks - sync_clock_last_ticks;
+    uint32_t sum = delta + sync_clock_remainder;
+
+    sync_clock_last_ticks = ticks;
+    sync_clock_ms += sum / sync_ticks_per_ms;
+    sync_clock_remainder = sum % sync_ticks_per_ms;
+    return sync_clock_ms;
+#else
+    return LED_Millis();
+#endif
+}
+
+uint32_t LED_Animation_SyncFrame(void)
+{
+    return (LED_Animation_SyncMillis() + (uint32_t)sync_animation.offset_ms) /
+           CIRNO_FRAME_MS;
+}
+
+uint8_t LED_Animation_SyncActive(void)
+{
+    return sync_animation.active;
+}
+
+/* Count local UI ticks by polling SysTick. Kept as-is for legacy gestures; the
+ * BLE shared phase uses the independent mcycle-based clock above. */
 static uint32_t LED_Millis(void)
 {
     /* Delay_Us() in the USB driver reprograms and then disables SysTick, so
@@ -1181,21 +1285,34 @@ static void LedUpdate(void)
      * reference steps by 6 at 50 Hz, and halving the step is what keeps its
      * 0.85 s revolution at 100 Hz. Stepping by 1 here would stretch a turn into
      * 2.56 s and throw away the only thing that makes gaming "gaming". */
-    rainbow_cnt_q8 += 655U;
-    if (rainbow_cnt_q8 >= ((uint32_t)CIRNO_HUE_STEPS << 8))
+    if (sync_animation.active != 0U)
     {
-        rainbow_cnt_q8 -= (uint32_t)CIRNO_HUE_STEPS << 8;
+        /* These counters previously advanced by fixed increments once per
+         * rendered frame. Deriving them from the common frame index keeps
+         * rainbow, gaming, pulse phases and cursor time aligned despite local
+         * ADC/USB stalls. */
+        uint32_t frame = sync_animation.rendered_frame;
+        rainbow_cnt_q8 = (uint32_t)(((uint64_t)frame * 655U) %
+                                    ((uint32_t)CIRNO_HUE_STEPS << 8U));
+        gaming_cnt = (uint8_t)(frame * 3U);
+        general_cnt = (uint8_t)frame;
+        breath_cnt = (uint8_t)frame;
+        flare_phase = (uint8_t)(frame & 1U);
+        decay_phase = (uint8_t)(frame % CIRNO_DECAY_STEPS);
     }
-    gaming_cnt = (uint8_t)(gaming_cnt + 3U);
+    else
+    {
+        rainbow_cnt_q8 += 655U;
+        if (rainbow_cnt_q8 >= ((uint32_t)CIRNO_HUE_STEPS << 8))
+        {
+            rainbow_cnt_q8 -= (uint32_t)CIRNO_HUE_STEPS << 8;
+        }
+        gaming_cnt = (uint8_t)(gaming_cnt + 3U);
 
-    /* general_cnt is the position-driven clock the pulse patterns read. A uint8_t
-     * on purpose: the reference relies on its wrap at 256, and every style that
-     * uses it subtracts a phase from it expecting that wrap. */
-    ++general_cnt;
-
-    /* The menu cursor's breath clock. Stepped here with the others so it keeps
-     * running across a pattern change and resumes where it was. */
-    ++breath_cnt;
+        /* general_cnt is the position-driven clock the pulse patterns read. */
+        ++general_cnt;
+        ++breath_cnt;
+    }
 
     /* Mood overlay: the block MoePCB::update() puts at the top of its per-LED
      * loop, applied to cmd_* at the head of the loop below. See there. */
@@ -2124,7 +2241,10 @@ static void LedUpdate(void)
      * wants the state held, and every other renderer gets the ordinary chase. */
     reference_chase = CHASE_NORMAL;
 
-    WS2812_Show();
+    if (skip_ws2812_show == 0U)
+    {
+        WS2812_Show();
+    }
 }
 
 /* ---- ripple pattern (LED_PATTERN_RIPPLE) ---------------------------------- */
@@ -3434,6 +3554,20 @@ static void RenderMenu(void)
 
 static void RenderFrame(void)
 {
+#ifdef MOEPCB_LED_SYNC
+    if (sync_animation.active != 0U)
+    {
+        /* Match the other peer's deterministic base style. Local feedback is
+         * intentionally suppressed for the synchronized animation only; the
+         * local touch/key states and activity counters remain available. */
+        menu_active = 0U;
+        fury_gauge = 0U;
+        fury_active = 0U;
+        activity_gauge = 0U;
+        press_lift = 0U;
+        pulse_level = 0U;
+    }
+#endif
     /* The reference lights its single-colour LED for as long as the chest
      * is held: update() ends every frame with digitalWrite(LED0, HIGH)
      * (off) and then re-asserts LOW (on) inside the angly_flag branch, so
@@ -3489,6 +3623,55 @@ static void RenderFrame(void)
 
 static void AdvanceFrame(void)
 {
+#ifdef MOEPCB_LED_SYNC
+    if ((sync_animation.pending != 0U) && (sync_animation.active == 0U))
+    {
+        uint32_t shared_frame = (LED_Animation_SyncMillis() +
+                                  (uint32_t)sync_animation.offset_ms) /
+                                 CIRNO_FRAME_MS;
+        ApplyPendingSyncAtFrame(shared_frame);
+    }
+    if (sync_animation.active != 0U)
+    {
+        /* Deterministic base style: derive phase and random stream from one
+         * shared frame number. The animation's chases still run exactly once
+         * per rendered 10 ms frame. */
+        uint32_t local = LED_Animation_SyncMillis();
+        uint32_t due = (local + (uint32_t)sync_animation.offset_ms) /
+                       CIRNO_FRAME_MS;
+        uint8_t catchup = 0U;
+        while ((int32_t)(due - sync_animation.rendered_frame) > 0 &&
+               catchup < 16U)
+        {
+            uint32_t frame = sync_animation.rendered_frame;
+            random_state = MixRandom((uint16_t)(sync_animation.seed ^
+                                      (uint16_t)frame ^ (uint16_t)(frame >> 16U)));
+            if (random_state == 0U)
+            {
+                random_state = 1U;
+            }
+            pattern_mode = sync_animation.pattern;
+            brightness = sync_animation.brightness;
+            boot_frames = CIRNO_BOOT_FRAMES;
+            flare_phase = (uint8_t)(frame & 1U);
+            decay_phase = (uint8_t)(frame % CIRNO_DECAY_STEPS);
+            /* These clocks previously advanced by fixed increments once per
+             * LED update; compute their equivalent absolute phase. */
+            rainbow_cnt_q8 = (uint32_t)(((uint64_t)frame * 655U) %
+                                         ((uint32_t)CIRNO_HUE_STEPS << 8U));
+            gaming_cnt = (uint8_t)(frame * 3U);
+            general_cnt = (uint8_t)frame;
+            breath_cnt = (uint8_t)frame;
+            reference_chase = CHASE_NORMAL;
+            AdvancePattern();
+            skip_ws2812_show = (uint8_t)((due - sync_animation.rendered_frame) > 1U);
+            RenderFrame();
+            sync_animation.rendered_frame++;
+            catchup++;
+        }
+        return;
+    }
+#endif
     /* The confirmation fades on its own clock, above every style: only ripple
      * calls DecayFlash(), icy decays only up to its base and only in some
      * sub-modes, and star does not use flash[] at all, so an overlay cannot
@@ -3561,6 +3744,11 @@ void LED_Animation_Init(void)
     LED_TickStart();
     return;
 #else
+#ifdef MOEPCB_LED_SYNC
+    sync_animation.pending = 0U;
+    sync_animation.active = 0U;
+    sync_local_saved = 0U;
+#endif
     random_state = 0xA57BU;
     pattern_mode = CIRNO_BOOT_PATTERN;
     brightness = CIRNO_BOOT_BRIGHTNESS;
@@ -3651,6 +3839,142 @@ void LED_Animation_Init(void)
     elapsed_ms = 0U;
     next_frame_ms = CIRNO_FRAME_MS;
     LED_TickStart();
+#ifdef MOEPCB_LED_SYNC
+    LED_SyncClockInit();
+#endif
+#endif
+}
+
+
+static void ResetSyncedBaseStyle(void)
+{
+    uint8_t i;
+    uint8_t target_val;
+
+    boot_frames = CIRNO_BOOT_FRAMES; /* synchronized peers start in steady state */
+    flare_phase = (uint8_t)(sync_animation.rendered_frame & 1U);
+    decay_phase = (uint8_t)(sync_animation.rendered_frame % CIRNO_DECAY_STEPS);
+    reference_chase = CHASE_NORMAL;
+    icy_last_led = WS2812_LED_COUNT - 1U;
+    switch (sync_animation.pattern)
+    {
+    case LED_PATTERN_RAINBOW:
+        target_val = rainbow_base_table[sync_animation.brightness];
+        break;
+    case LED_PATTERN_GAMING:
+        target_val = gaming_value_table[sync_animation.brightness];
+        break;
+    case LED_PATTERN_STAR:
+    case LED_PATTERN_STAR_B:
+        target_val = star_base_table[sync_animation.brightness];
+        break;
+    case LED_PATTERN_RIPPLE:
+    case LED_PATTERNICY:
+    case LED_PATTERNICY_STEPPED:
+    default:
+        target_val = icy_base_table[sync_animation.brightness];
+        break;
+    }
+    event_wait = CIRNO_EVENT_MIN_FRAMES;
+    ripple_head = 0U;
+    ripple_direction = 1U;
+    ripple_remaining = 0U;
+    ripple_wait = CIRNO_RIPPLE_STEP_FRAMES;
+    ripple_events = 0U;
+    sweep_active = 0U;
+    sweep_index = 0U;
+    sweep_wait = 0U;
+    for (i = 0U; i < WS2812_LED_COUNT; ++i)
+    {
+        flash[i] = (sync_animation.pattern == LED_PATTERN_RIPPLE)
+                       ? 0U : icy_base_table[sync_animation.brightness];
+        flash_hue[i] = CirnoBaseHue(i);
+        flash_sat[i] = ((sync_animation.pattern == LED_PATTERNICY) ||
+                        (sync_animation.pattern == LED_PATTERNICY_STEPPED) ||
+                        (sync_animation.pattern == LED_PATTERN_RIPPLE))
+                           ? CIRNO_BASE_SATURATION
+                           : ((sync_animation.pattern == LED_PATTERN_STAR_B)
+                                  ? 0U : 255U);
+        icy_last_value[i] = icy_base_table[sync_animation.brightness];
+        star_hold_value[i] = star_base_table[sync_animation.brightness];
+        star_hit_sat_pending[i] = 0U;
+        value_fraction[i] = 0U;
+        saturation_fraction[i] = 0U;
+        snap_pending[i] = 0U;
+        snap_to_zero[i] = 0U;
+        charge_level[i] = 0U;
+        raw_hue[i] = CirnoBaseHue(i);
+        raw_sat[i] = CIRNO_BASE_SATURATION;
+        cmd_hue[i] = CirnoBaseHue(i);
+        cmd_sat[i] = (sync_animation.pattern == LED_PATTERN_RAINBOW ||
+                      sync_animation.pattern == LED_PATTERN_GAMING)
+                         ? 255U : CIRNO_BASE_SATURATION;
+        cmd_val[i] = target_val;
+        raw_val_half[i] = (uint16_t)target_val * 2U;
+    }
+}
+
+
+static void ApplyPendingSyncAtFrame(uint32_t shared_frame)
+{
+#ifdef MOEPCB_LED_SYNC
+    if ((sync_animation.pending != 0U) &&
+        ((int32_t)(shared_frame - sync_animation.apply_frame) >= 0))
+    {
+        sync_animation.pending = 0U;
+        sync_animation.active = 1U;
+        pattern_mode = sync_animation.pattern;
+        brightness = sync_animation.brightness;
+        sync_animation.phase_frame = sync_animation.apply_frame;
+        sync_animation.rendered_frame = sync_animation.apply_frame;
+        ResetSyncedBaseStyle();
+    }
+#else
+    (void)shared_frame;
+#endif
+}
+
+void LED_Animation_SyncSet(uint8_t mode, uint8_t level, uint16_t seed,
+                           int32_t offset_ms, uint32_t shared_frame)
+{
+    if (mode >= LED_PATTERN_COUNT)
+    {
+        mode = LED_PATTERNICY;
+    }
+    if (level > 3U)
+    {
+        level = 3U;
+    }
+    if (sync_animation.active == 0U)
+    {
+        sync_local_pattern = pattern_mode;
+        sync_local_brightness = brightness;
+        sync_local_saved = 1U;
+    }
+    sync_animation.pattern = mode;
+    sync_animation.brightness = level;
+    sync_animation.seed = (seed == 0U) ? 1U : seed;
+    sync_animation.offset_ms = offset_ms;
+    sync_animation.apply_frame = shared_frame;
+    sync_animation.phase_frame = shared_frame;
+    sync_animation.rendered_frame = shared_frame;
+    sync_animation.pending = 1U;
+}
+
+void LED_Animation_SyncClear(void)
+{
+#ifdef MOEPCB_LED_SYNC
+    sync_animation.pending = 0U;
+    sync_animation.active = 0U;
+    if (sync_local_saved != 0U)
+    {
+        pattern_mode = sync_local_pattern;
+        brightness = sync_local_brightness;
+        sync_local_saved = 0U;
+    }
+    boot_frames = CIRNO_BOOT_FRAMES;
+    flare_phase = 0U;
+    reference_chase = CHASE_NORMAL;
 #endif
 }
 
@@ -3660,11 +3984,26 @@ void LED_Animation_SetPattern(uint8_t mode)
     {
         mode = LED_PATTERNICY;
     }
+#ifdef MOEPCB_LED_SYNC
+    if ((sync_animation.active != 0U) && (mode != sync_animation.pattern))
+    {
+        /* Local touch/key change detaches this board until a fresh central SYNC. */
+        LED_Animation_SyncClear();
+    }
+#endif
     pattern_mode = mode;
 }
 
 void LED_Animation_NextPattern(void)
 {
+#ifdef MOEPCB_LED_SYNC
+    /* A local skirt press is a local preference change: drop the peer's
+     * palette first, then cycle from the saved local pattern. */
+    if (sync_animation.active != 0U)
+    {
+        LED_Animation_SyncClear();
+    }
+#endif
     /* The reference cycles 0 -> 1 -> 2 on a skirt-touch rising edge: icy sub-
      * mode A, icy sub-mode B, gaming, then back to A. Only those three take
      * part. rainbow, ripple and the two twinklestar sub-modes are reachable
@@ -3688,12 +4027,22 @@ void LED_Animation_NextPattern(void)
 
 uint8_t LED_Animation_Pattern(void)
 {
+#ifdef MOEPCB_LED_SYNC
+    return (sync_animation.active != 0U) ? sync_local_pattern
+                                         : pattern_mode;
+#else
     return pattern_mode;
+#endif
 }
 
 uint8_t LED_Animation_Brightness(void)
 {
+#ifdef MOEPCB_LED_SYNC
+    return (sync_animation.active != 0U) ? sync_local_brightness
+                                         : brightness;
+#else
     return brightness;
+#endif
 }
 
 void LED_Animation_SetBrightness(uint8_t level)
@@ -3708,6 +4057,12 @@ void LED_Animation_SetBrightness(uint8_t level)
     {
         return;
     }
+#ifdef MOEPCB_LED_SYNC
+    if (sync_animation.active != 0U)
+    {
+        LED_Animation_SyncClear();
+    }
+#endif
     brightness = level;
 
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
@@ -3772,8 +4127,17 @@ void LED_Animation_SetBrightness(uint8_t level)
 
 void LED_Animation_AddBrightness(void)
 {
-    /* The reference's brightness_add() cycle, which its head touch drives. */
-    LED_Animation_SetBrightness((uint8_t)((brightness + 1U) & 3U));
+    /* The reference's brightness_add() cycle, which its head touch drives.
+     * While synced, cycle from the board's LOCAL level: SetBrightness() drops
+     * the sync, and the local value is what the user expects to return to. */
+    uint8_t base = LED_Animation_Brightness();
+#ifdef MOEPCB_LED_SYNC
+    if (sync_animation.active != 0U)
+    {
+        LED_Animation_SyncClear();
+    }
+#endif
+    LED_Animation_SetBrightness((uint8_t)((base + 1U) & 3U));
 }
 
 void LED_Animation_SetAngry(uint8_t angry)

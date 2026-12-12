@@ -26,6 +26,17 @@
 void LED_Animation_Init(void);
 void LED_Animation_Service(void);
 
+/* BLE board-to-board base-pattern synchronization.  The shared clock is the
+ * local monotonic millisecond clock plus offset_ms; application occurs at the
+ * requested future shared frame boundary. */
+void LED_Animation_SyncSet(uint8_t pattern, uint8_t brightness, uint16_t seed,
+                           int32_t offset_ms, uint32_t shared_frame);
+void LED_Animation_SyncClear(void);
+uint8_t LED_Animation_SyncActive(void);
+uint32_t LED_Animation_SyncMillis(void);
+uint32_t LED_Animation_SyncFrame(void);
+
+
 /* Milliseconds off the SysTick the frame clock already runs on. Exposed so
  * other services in the same cooperative loop can pace themselves without
  * opening a second timer -- STK_CTLR's STRE bit must not be disturbed. */

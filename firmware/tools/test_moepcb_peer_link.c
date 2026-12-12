@@ -55,6 +55,35 @@ uint8_t LED_Animation_Brightness(void)
     return 1U;
 }
 
+uint32_t LED_Animation_SyncMillis(void)
+{
+    return g_now;
+}
+
+void LED_Animation_SyncSet(uint8_t pattern, uint8_t brightness, uint16_t seed,
+                           int32_t offset_ms, uint32_t shared_frame)
+{
+    (void)pattern;
+    (void)brightness;
+    (void)seed;
+    (void)offset_ms;
+    (void)shared_frame;
+}
+
+void LED_Animation_SyncClear(void)
+{
+}
+
+uint8_t LED_Animation_SyncActive(void)
+{
+    return 0U;
+}
+
+uint32_t LED_Animation_SyncFrame(void)
+{
+    return g_now / 10U;
+}
+
 void LED_Activity_Event(void)
 {
     g_led_events++;

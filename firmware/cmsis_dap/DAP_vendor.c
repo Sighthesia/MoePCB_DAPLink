@@ -68,6 +68,7 @@ extern uint32_t MoEPCB_BleCentralRuntimeDiag(uint8_t index) __attribute__((weak)
 /* 板间会话计数器（moepcb_peer_link.c），peripheral/central 镜像都有。 */
 extern uint32_t MoEPCB_PeerLinkDiag(uint8_t index) __attribute__((weak));
 extern void MoEPCB_PeerLinkRequestWink(void) __attribute__((weak));
+extern void LED_Animation_DebugPixels(uint8_t *out18) __attribute__((weak));
 
 /* Crash/hang record (firmware/dap/moepcb_fault_report.c). Same weak-symbol
  * arrangement: images that do not carry the record module answer with a
@@ -194,6 +195,7 @@ file to the MDK-ARM project under the file group Configuration.
 #define BLE_DIAG_CENTRAL             0x1DU   /* 读 Central discovery/GATT 遥测 */
 #define BLE_DIAG_PEER_LINK           0x1EU   /* 读板间会话计数器 */
 #define BLE_PEER_WINK                0x1FU   /* 触发一次板间 WINK（无需触摸） */
+#define LED_SYNC_PIXELS              0x20U   /* 被动读取实际 RGB（不触发活动灯） */
 #define CONFIG_DIAG_READ             0x17U   /* 读断电记忆页原始字节（见 config_store.h） */
 #define CONFIG_DIAG_WRITE            0x18U   /* 强制写一次并回报两个 flash 状态码 */
 #define CONFIG_DIAG_REGS             0x19U   /* 读 FLASH->STATR/CTLR（等待前/后） */
@@ -843,6 +845,25 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
         case KEY_DIAG_CLEAR_LATCHES:
           num += 1U << 16;
           Key_Input_DebugClearLatches();
+          break;
+
+        case LED_SYNC_PIXELS:
+          /* Passive pixel sample for synchronized-frame acceptance. Unlike 0x1B,
+           * this command carries only the six drawn RGB triples and its request
+           * is filtered by DAP_Activity_Note(), so reading it does not alter the
+           * pixels being measured. */
+          num += 1U << 16;
+          if (LED_Animation_DebugPixels != 0)
+          {
+            LED_Animation_DebugPixels(response);
+            response += 18U;
+            num += 18U;
+          }
+          else
+          {
+            *response++ = 0U;
+            num += 1U;
+          }
           break;
 
         case LED_DIAG_STATE:

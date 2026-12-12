@@ -27,7 +27,13 @@
  * drain/callback path.
  */
 
-#define MOEPCB_PEER_LINK_DIAG_COUNT 15U
+#define MOEPCB_PEER_LINK_DIAG_COUNT 19U
+
+#define MOEPCB_PEER_SYNC_OFF       0U
+#define MOEPCB_PEER_SYNC_PROBING   1U
+#define MOEPCB_PEER_SYNC_SETTING   2U
+#define MOEPCB_PEER_SYNC_ACTIVE    3U
+#define MOEPCB_PEER_SYNC_ERROR     4U
 
 /*
  * Register the frame handlers and clear the conversation state.  Call after

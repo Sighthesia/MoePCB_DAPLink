@@ -18,6 +18,10 @@
 #define PEER_HEARTBEAT_VERSION 0x01U
 #define PEER_CMD_HELLO       0x01U
 #define PEER_CMD_WINK        0x02U
+#define PEER_CMD_SYNC_PROBE  0x10U
+#define PEER_CMD_SYNC_SET    0x11U
+#define PEER_SYNC_PROBE_RSP  0x12U
+#define PEER_SYNC_SET_ACK    0x13U
 #define PEER_EVENT_HEARTBEAT 0x01U
 #define PEER_WINK_CAUSE_HEAD 0x01U
 
@@ -26,6 +30,13 @@
 #define PEER_HEARTBEAT_MS    2000U
 #define PEER_PEER_TIMEOUT_MS 8000U
 #define PEER_WINK_RETRY_MS   500U
+#define PEER_SYNC_RETRY_MS   2000U
+#define PEER_SYNC_TIMEOUT_MS 1500U
+#define PEER_SYNC_MAX_TRIES  3U
+#define PEER_SYNC_LINK_DELAY_MAX_MS 250U
+#define PEER_SYNC_FRAME_LEAD  20U
+#define PEER_SYNC_SEED        0xA57BU
+#define PEER_SYNC_FRAME_MS    10U
 
 #if (MOEPCB_BLE_ROLE == MOEPCB_BLE_ROLE_CENTRAL)
 #define PEER_ROLE_ID 2U
@@ -55,6 +66,10 @@ enum {
     PEER_DIAG_PEER_SEEN,
     PEER_DIAG_LAST_HEARTBEAT_AGE,
     PEER_DIAG_WINK_ACK,
+    PEER_DIAG_SYNC_STATE,
+    PEER_DIAG_SYNC_OFFSET,
+    PEER_DIAG_SYNC_DELAY,
+    PEER_DIAG_SYNC_FRAME,
 };
 
 static volatile uint32_t g_diag[MOEPCB_PEER_LINK_DIAG_COUNT];
@@ -74,10 +89,39 @@ static uint32_t g_last_heartbeat_tx_ms;
 static uint32_t g_last_heartbeat_rx_ms;
 static uint32_t g_last_wink_tx_ms;
 static uint32_t g_last_wink_try_ms;
+static uint8_t g_sync_state;
+static uint8_t g_sync_seq;
+static uint8_t g_sync_tries;
+static uint8_t g_sync_pending_seq;
+static uint8_t g_sync_waiting_probe;
+static uint8_t g_sync_waiting_set;
+static uint32_t g_sync_t0;
+static uint32_t g_sync_t1;
+static uint32_t g_sync_t2;
+static uint32_t g_sync_sent_ms;
+static uint32_t g_sync_last_probe_ms;
+static uint32_t g_sync_apply_frame;
+static int32_t g_sync_offset_ms;
+static uint32_t g_sync_delay_ms;
+static uint16_t g_sync_seed;
 
 static uint32_t now_ms(void)
 {
-    return LED_Animation_Millis();
+    return LED_Animation_SyncMillis();
+}
+
+static uint32_t get_u32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8U) |
+           ((uint32_t)p[2] << 16U) | ((uint32_t)p[3] << 24U);
+}
+
+static void put_u32(uint8_t *p, uint32_t value)
+{
+    p[0] = (uint8_t)value;
+    p[1] = (uint8_t)(value >> 8U);
+    p[2] = (uint8_t)(value >> 16U);
+    p[3] = (uint8_t)(value >> 24U);
 }
 
 /*
@@ -130,6 +174,68 @@ static void peer_send_hello(uint32_t now)
             g_diag[PEER_DIAG_BUSY]++;
         }
     }
+}
+
+#if (MOEPCB_BLE_ROLE == MOEPCB_BLE_ROLE_CENTRAL)
+static int peer_send_sync_probe(uint32_t now)
+{
+    uint8_t payload[5];
+    int rc;
+
+    payload[0] = PEER_CMD_SYNC_PROBE;
+    g_sync_t0 = LED_Animation_SyncMillis();
+    put_u32(&payload[1], g_sync_t0);
+    g_sync_sent_ms = now;
+    g_sync_last_probe_ms = now;
+    rc = MoEPCB_WirelessLinkSend(MOEPCB_LINK_TYPE_COMMAND,
+                                 MOEPCB_LINK_FLAG_RESPONSE_REQUESTED,
+                                 payload, sizeof(payload), &g_sync_seq);
+    if (rc == MOEPCB_WIRELESS_LINK_OK)
+    {
+        g_sync_waiting_probe = 1U;
+        g_sync_state = MOEPCB_PEER_SYNC_PROBING;
+        g_diag[PEER_DIAG_SYNC_STATE] = g_sync_state;
+        return 0;
+    }
+    if (rc == MOEPCB_WIRELESS_LINK_BUSY)
+    {
+        g_diag[PEER_DIAG_BUSY]++;
+    }
+    return -1;
+}
+#endif
+
+static int peer_send_sync_set(uint32_t now)
+{
+    uint8_t payload[13];
+    int rc;
+    uint32_t shared_future = LED_Animation_SyncMillis() +
+                             (PEER_SYNC_FRAME_LEAD * PEER_SYNC_FRAME_MS);
+
+    payload[0] = PEER_CMD_SYNC_SET;
+    payload[1] = LED_Animation_Pattern();
+    payload[2] = LED_Animation_Brightness();
+    payload[3] = (uint8_t)g_sync_seed;
+    payload[4] = (uint8_t)(g_sync_seed >> 8U);
+    put_u32(&payload[5], shared_future / PEER_SYNC_FRAME_MS);
+    put_u32(&payload[9], (uint32_t)g_sync_offset_ms);
+    g_sync_apply_frame = shared_future / PEER_SYNC_FRAME_MS;
+    g_sync_sent_ms = now;
+    rc = MoEPCB_WirelessLinkSend(MOEPCB_LINK_TYPE_COMMAND,
+                                 MOEPCB_LINK_FLAG_RESPONSE_REQUESTED,
+                                 payload, sizeof(payload), &g_sync_pending_seq);
+    if (rc == MOEPCB_WIRELESS_LINK_OK)
+    {
+        g_sync_waiting_set = 1U;
+        g_sync_state = MOEPCB_PEER_SYNC_SETTING;
+        g_diag[PEER_DIAG_SYNC_STATE] = g_sync_state;
+        return 0;
+    }
+    if (rc == MOEPCB_WIRELESS_LINK_BUSY)
+    {
+        g_diag[PEER_DIAG_BUSY]++;
+    }
+    return -1;
 }
 
 static void peer_send_heartbeat(uint32_t now)
@@ -250,6 +356,55 @@ static int peer_command_handler(uint8_t type, const uint8_t *request,
             peer_mark_active(now);
             return 0;
         }
+        if (request[0] == PEER_CMD_SYNC_PROBE)
+        {
+            uint32_t receive_ms = LED_Animation_SyncMillis();
+            uint32_t send_ms = LED_Animation_SyncMillis();
+            uint8_t i;
+            if ((request_len != 5U) || (*resp_len < 13U))
+            {
+                return -1;
+            }
+            resp_payload[0] = PEER_SYNC_PROBE_RSP;
+            for (i = 0U; i < 4U; ++i) resp_payload[1U + i] = request[1U + i];
+            put_u32(&resp_payload[5], receive_ms);
+            put_u32(&resp_payload[9], send_ms);
+            *resp_type = MOEPCB_LINK_TYPE_COMMAND_RESPONSE;
+            *resp_len = 13U;
+            return 0;
+        }
+        if (request[0] == PEER_CMD_SYNC_SET)
+        {
+            uint8_t pattern;
+            uint8_t level;
+            uint16_t seed;
+            uint32_t frame;
+            int32_t offset;
+            if ((request_len != 13U) || (*resp_len < 1U))
+            {
+                return -1;
+            }
+            pattern = request[1];
+            level = request[2];
+            seed = (uint16_t)request[3] | ((uint16_t)request[4] << 8U);
+            frame = get_u32(&request[5]);
+            offset = (int32_t)get_u32(&request[9]);
+            if ((pattern >= LED_PATTERN_COUNT) || (level > 3U))
+            {
+                return -1;
+            }
+            g_sync_seed = seed;
+            g_sync_offset_ms = offset;
+            g_sync_apply_frame = frame;
+            g_sync_state = MOEPCB_PEER_SYNC_SETTING;
+            g_diag[PEER_DIAG_SYNC_STATE] = g_sync_state;
+            LED_Animation_SyncSet(pattern, level, seed, offset, frame);
+            resp_payload[0] = PEER_SYNC_SET_ACK;
+            *resp_type = MOEPCB_LINK_TYPE_COMMAND_RESPONSE;
+            *resp_len = 1U;
+            peer_mark_active(now);
+            return 0;
+        }
         if (request[0] == PEER_CMD_WINK)
         {
             if (*resp_len < 1U)
@@ -285,7 +440,7 @@ static int peer_command_handler(uint8_t type, const uint8_t *request,
 static void peer_response_handler(uint8_t type, uint8_t seq,
                                   const uint8_t *payload, uint16_t len)
 {
-    (void)seq;
+    uint32_t now = now_ms();
 
     if (type == MOEPCB_LINK_TYPE_PONG)
     {
@@ -295,6 +450,70 @@ static void peer_response_handler(uint8_t type, uint8_t seq,
     }
     if (type != MOEPCB_LINK_TYPE_COMMAND_RESPONSE)
     {
+        return;
+    }
+    if ((g_sync_waiting_probe != 0U) && (seq == g_sync_seq))
+    {
+        uint32_t t0;
+        uint32_t t1;
+        uint32_t t2;
+        uint32_t t3 = LED_Animation_SyncMillis();
+        int32_t estimate;
+        int32_t one_way;
+        uint32_t round_trip;
+        if ((payload == NULL) || (len != 13U) ||
+            (payload[0] != PEER_SYNC_PROBE_RSP))
+        {
+            g_sync_waiting_probe = 0U;
+            g_sync_state = MOEPCB_PEER_SYNC_ERROR;
+            g_diag[PEER_DIAG_SYNC_STATE] = g_sync_state;
+            return;
+        }
+        t0 = get_u32(&payload[1]);
+        t1 = get_u32(&payload[5]);
+        t2 = get_u32(&payload[9]);
+        round_trip = t3 - t0;
+        one_way = (int32_t)(t1 - t0) + (int32_t)(t2 - t3);
+        estimate = one_way / 2;
+        if ((round_trip > PEER_SYNC_LINK_DELAY_MAX_MS) ||
+            ((uint32_t)(t2 - t1) > round_trip))
+        {
+            g_sync_waiting_probe = 0U;
+            g_sync_state = MOEPCB_PEER_SYNC_ERROR;
+            g_diag[PEER_DIAG_SYNC_STATE] = g_sync_state;
+            return;
+        }
+        g_sync_waiting_probe = 0U;
+        g_sync_tries = 0U;
+        /* The probe measures (peripheral - central).  The peripheral maps its
+         * local clock to the central's by adding the opposite value. */
+        g_sync_offset_ms = -estimate;
+        g_sync_delay_ms = round_trip - (t2 - t1);
+        g_diag[PEER_DIAG_SYNC_OFFSET] = (uint32_t)g_sync_offset_ms;
+        g_diag[PEER_DIAG_SYNC_DELAY] = g_sync_delay_ms;
+        (void)peer_send_sync_set(now);
+        return;
+    }
+    if ((g_sync_waiting_set != 0U) && (seq == g_sync_pending_seq))
+    {
+        if ((payload == NULL) || (len != 1U) ||
+            (payload[0] != PEER_SYNC_SET_ACK))
+        {
+            g_sync_waiting_set = 0U;
+            g_sync_state = MOEPCB_PEER_SYNC_ERROR;
+            g_diag[PEER_DIAG_SYNC_STATE] = g_sync_state;
+            return;
+        }
+        g_sync_waiting_set = 0U;
+        /* The central's own clock is the master: its offset is zero.  The
+         * value measured from the probe belongs to the peripheral. */
+        LED_Animation_SyncSet(LED_Animation_Pattern(),
+                              LED_Animation_Brightness(), g_sync_seed,
+                              0, g_sync_apply_frame);
+        g_sync_state = MOEPCB_PEER_SYNC_ACTIVE;
+        g_diag[PEER_DIAG_SYNC_STATE] = g_sync_state;
+        g_diag[PEER_DIAG_SYNC_FRAME] = g_sync_apply_frame;
+        peer_mark_active(now);
         return;
     }
     if ((g_hello_expected != 0U) && (seq == g_hello_seq))
@@ -309,6 +528,11 @@ static void peer_response_handler(uint8_t type, uint8_t seq,
         g_diag[PEER_DIAG_HELLO_RX]++;
         g_hello_flag = 1U;
         peer_mark_active(now_ms());
+#if (MOEPCB_BLE_ROLE == MOEPCB_BLE_ROLE_CENTRAL)
+        g_sync_state = MOEPCB_PEER_SYNC_PROBING;
+        g_sync_tries = 0U;
+        g_sync_last_probe_ms = now_ms() - PEER_SYNC_RETRY_MS;
+#endif
     }
     else
     {
@@ -341,6 +565,20 @@ void MoEPCB_PeerLinkInit(void)
     g_last_heartbeat_rx_ms = 0U;
     g_last_wink_tx_ms = 0U;
     g_last_wink_try_ms = 0U;
+    g_sync_state = MOEPCB_PEER_SYNC_OFF;
+    g_sync_seq = 0U;
+    g_sync_tries = 0U;
+    g_sync_pending_seq = 0U;
+    g_sync_waiting_probe = 0U;
+    g_sync_waiting_set = 0U;
+    g_sync_t0 = g_sync_t1 = g_sync_t2 = 0U;
+    g_sync_sent_ms = 0U;
+    g_sync_last_probe_ms = 0U;
+    g_sync_apply_frame = 0U;
+    g_sync_offset_ms = 0;
+    g_sync_delay_ms = 0U;
+    g_sync_seed = PEER_SYNC_SEED;
+    g_diag[PEER_DIAG_SYNC_STATE] = MOEPCB_PEER_SYNC_OFF;
 
     MoEPCB_WirelessLinkSetCommandHandler(peer_command_handler);
     MoEPCB_WirelessLinkSetResponseHandler(peer_response_handler);
@@ -362,6 +600,14 @@ void MoEPCB_PeerLinkService(void)
         g_hello_pending = 0U;
         g_hello_expected = 0U;
         g_hello_tries = 0U;
+        g_sync_state = PEER_ROLE_ID == 2U ? MOEPCB_PEER_SYNC_PROBING
+                                         : MOEPCB_PEER_SYNC_OFF;
+        g_sync_tries = 0U;
+        g_sync_waiting_probe = 0U;
+        g_sync_waiting_set = 0U;
+        g_sync_last_probe_ms = now - PEER_SYNC_RETRY_MS;
+        g_sync_seed = (uint16_t)(PEER_SYNC_SEED ^ (uint16_t)now);
+        if (g_sync_seed == 0U) g_sync_seed = PEER_SYNC_SEED;
         g_hello_sent_ms = now;
         g_last_heartbeat_tx_ms = now;
         g_last_heartbeat_rx_ms = now;
@@ -376,6 +622,10 @@ void MoEPCB_PeerLinkService(void)
         g_hello_expected = 0U;
         g_wink_requested = 0U;
         g_last_head = 0U;
+        g_sync_state = MOEPCB_PEER_SYNC_OFF;
+        g_sync_waiting_probe = 0U;
+        g_sync_waiting_set = 0U;
+        LED_Animation_SyncClear();
     }
     g_was_ready = ready;
 
@@ -403,6 +653,31 @@ void MoEPCB_PeerLinkService(void)
 
     if (g_state == PEER_STATE_ACTIVE)
     {
+#if (MOEPCB_BLE_ROLE == MOEPCB_BLE_ROLE_CENTRAL)
+        if ((g_sync_state != MOEPCB_PEER_SYNC_ACTIVE) &&
+            (g_sync_waiting_probe == 0U) && (g_sync_waiting_set == 0U) &&
+            (g_sync_tries < PEER_SYNC_MAX_TRIES) &&
+            ((now - g_sync_last_probe_ms) >= PEER_SYNC_RETRY_MS))
+        {
+            g_sync_tries++;
+            (void)peer_send_sync_probe(now);
+        }
+        if (((g_sync_waiting_probe != 0U) || (g_sync_waiting_set != 0U)) &&
+            ((now - g_sync_sent_ms) >= PEER_SYNC_TIMEOUT_MS))
+        {
+            g_sync_waiting_probe = 0U;
+            g_sync_waiting_set = 0U;
+            g_sync_state = MOEPCB_PEER_SYNC_ERROR;
+            g_diag[PEER_DIAG_SYNC_STATE] = g_sync_state;
+        }
+#else
+        if ((g_sync_state == MOEPCB_PEER_SYNC_SETTING) &&
+            LED_Animation_SyncActive() != 0U)
+        {
+            g_sync_state = MOEPCB_PEER_SYNC_ACTIVE;
+            g_diag[PEER_DIAG_SYNC_STATE] = g_sync_state;
+        }
+#endif
         if ((now - g_last_heartbeat_tx_ms) >= PEER_HEARTBEAT_MS)
         {
             peer_send_heartbeat(now);
@@ -450,6 +725,10 @@ void MoEPCB_PeerLinkService(void)
 
     g_diag[PEER_DIAG_STATE] = g_state;
     g_diag[PEER_DIAG_PEER_SEEN] = g_peer_seen;
+    g_diag[PEER_DIAG_SYNC_STATE] = g_sync_state;
+    g_diag[PEER_DIAG_SYNC_OFFSET] = (uint32_t)g_sync_offset_ms;
+    g_diag[PEER_DIAG_SYNC_DELAY] = g_sync_delay_ms;
+    g_diag[PEER_DIAG_SYNC_FRAME] = g_sync_apply_frame;
     g_diag[PEER_DIAG_LAST_HEARTBEAT_AGE] =
         (g_peer_seen != 0U) ? (now - g_last_heartbeat_rx_ms) : 0xFFFFFFFFUL;
 }
