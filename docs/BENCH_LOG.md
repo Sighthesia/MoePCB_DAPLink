@@ -1311,6 +1311,10 @@ USB 符号缺失、描述符结构（校验器 PASS）。已知的差异面：`m
 | `cirno_usb_dap_native_runtime_vcp.bin` | 196652 | `955769b6d2efc1f39a3d4b93d16725e023c5b741010e4dc2225f3c525eb14cbf` |
 | `cirno_usb_dap_native_runtime_ble_central.bin` | 210232 | `0fb96a3578be2ce9eaf8392706f709abbc74c0cc3dd12cc18e61f4421f35bb3d` |
 
+⚠️ central 的 SHA 是**上机时烧录的那一份**；之后重新构建时 `__DATE__/__TIME__`
+崩溃指纹变了，得到 `15dde4e4b6855829f0abde221245fefd37c056be8e6ae73c352d977732fb4169`
+（源码内容相同、行为相同，仅构建时间/指纹不同）。VCP 镜像的 SHA 在重建后不变。
+
 两块板均 `CH32V208WBU6`，USB 挂在同一 hub：`3-2.4` = central、
 `3-2.1` = peripheral（peripheral 额外导出 `/dev/ttyACM0`）。烧录用
 `wchisp --usb -d 0 flash <bin>`，两块依次烧（**不要在烧录前跑 `probe`/`info`**：
