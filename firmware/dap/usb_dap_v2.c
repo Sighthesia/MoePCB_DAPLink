@@ -174,7 +174,7 @@ void USB_DAP_V2_Service(void)
     v2_rx_ready = 0U;
 
     generation = v2_generation;
-    DAP_Activity_Note(req[0]);
+    DAP_Activity_Note(req, len);
     ret = DAP_ExecuteCommand(req, v2_tx);
     len = (uint16_t)(ret & 0xFFFFU);
     if (len > (uint16_t)DAP_PACKET_SIZE)

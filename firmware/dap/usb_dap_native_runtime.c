@@ -208,9 +208,18 @@ static void dap_rt_send_pending(void)
  * adapter rather than in the v2 file because this is a property of the probe
  * session, not of a transport -- and because that keeps the v1 path free of
  * any dependency on the v2 module. */
-void DAP_Activity_Note(uint8_t command)
+void DAP_Activity_Note(const uint8_t *request, uint16_t length)
 {
-    switch (command)
+    /* Sampling the display or its BLE/config state must leave it untouched. */
+    if (length >= 2U && request[0] == ID_DAP_Vendor0)
+    {
+        switch (request[1])
+        {
+            case 0x15U: case 0x1AU: case 0x1BU: case 0x1DU: case 0x1EU: case 0x20U:
+                return;
+        }
+    }
+    switch (request[0])
     {
         case ID_DAP_Info:
         case ID_DAP_Connect:
@@ -274,7 +283,7 @@ void DAP_Native_Runtime_Service(void)
         /* Keep ready set while copying so an ISR cannot replace this request. */
         memcpy(ctrl_req, dap_rt_ctrl_req, rlen);
         dap_rt_ctrl_req_ready = 0;
-        DAP_Activity_Note(ctrl_req[0]);
+        DAP_Activity_Note(ctrl_req, rlen);
         ret = DAP_ExecuteCommand(ctrl_req, dap_rt_ctrl_resp);
         out_len = (uint16_t)(ret & 0xFFFFU);
         if (out_len > DAP_PACKET_SIZE)
@@ -292,7 +301,7 @@ void DAP_Native_Runtime_Service(void)
     if (dap_rt_ring_pop(&dap_rt_req, req, &len))
     {
         generation = dap_rt_generation;
-        DAP_Activity_Note(req[0]);
+        DAP_Activity_Note(req, len);
         ret = DAP_ExecuteCommand(req, resp);
         out_len = (uint16_t)(ret & 0xFFFFU);
         if (out_len > DAP_PACKET_SIZE)
