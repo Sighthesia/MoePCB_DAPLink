@@ -33,6 +33,7 @@
 #include "moepcb_ble_profile.h"
 #include "moepcb_ble_central.h"
 #include "moepcb_wireless_link.h"
+#include "moepcb_peer_link.h"
 #include "moepcb_ble_transport.h"
 #include "moepcb_fault_report.h"
 #endif
@@ -174,6 +175,13 @@ int main(void)
          * frames are never split between two consumers. */
         (void)MoEPCB_BleWchInit();
         (void)MoEPCB_WirelessLinkInit();
+        /* Request timeouts are durations, not main-loop iterations: the loop
+         * runs far faster than 1 kHz, which made the call-count timeout a few
+         * milliseconds and timed out every BLE reply. */
+        MoEPCB_WirelessLinkSetTimeSource(LED_Animation_Millis);
+        /* Install the board-to-board conversation handlers on top of the
+         * link's default PING responder. */
+        MoEPCB_PeerLinkInit();
         MoEPCB_FaultReportFeedWatchdog();
     }
 #endif
@@ -266,6 +274,10 @@ int main(void)
          * frame to the transport once; without this kick a rejected tail
          * chunk would never be retried. */
         MoEPCB_BleTransportService();
+        /* Board-to-board conversation: open HELLO, heartbeat, head-touch WINK,
+         * and the deferred LED feedback.  Runs after the link service so the
+         * handler flags it consumes are already set for this pass. */
+        MoEPCB_PeerLinkService();
         /* The loop completed a full pass: kick the watchdog, which is what
          * makes a stopped loop (not a fault) show up as a reset + report. */
         MoEPCB_FaultReportFeedWatchdog();

@@ -152,6 +152,15 @@
 #define MOEPCB_LINK_RESPONSE_TIMEOUT_CALLS 1000U
 #endif
 
+/* Wall-clock timeout used when a time source is installed (the runtime sets
+ * LED_Animation_Millis).  The call-count knob above is only the fallback for
+ * host tests and images without a clock: on hardware the main loop runs far
+ * faster than 1 kHz, so "1000 passes" measured as a few milliseconds and
+ * every BLE response arrived after its request had already timed out. */
+#ifndef MOEPCB_LINK_RESPONSE_TIMEOUT_MS
+#define MOEPCB_LINK_RESPONSE_TIMEOUT_MS 1500U
+#endif
+
 #if (MOEPCB_LINK_TX_QUEUE_DEPTH == 0U)
 #error "MOEPCB_LINK_TX_QUEUE_DEPTH must be non-zero"
 #endif
@@ -162,6 +171,10 @@
 
 #if (MOEPCB_LINK_RESPONSE_TIMEOUT_CALLS == 0U)
 #error "MOEPCB_LINK_RESPONSE_TIMEOUT_CALLS must be non-zero"
+#endif
+
+#if (MOEPCB_LINK_RESPONSE_TIMEOUT_MS == 0U)
+#error "MOEPCB_LINK_RESPONSE_TIMEOUT_MS must be non-zero"
 #endif
 
 /*

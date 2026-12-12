@@ -7,6 +7,7 @@
 #include "wchble.h"
 
 #include "moepcb_ble_central.h"
+#include "moepcb_ble_central_runtime.h"
 #include "moepcb_ble_profile.h"
 #include "moepcb_ble_transport.h"
 #include "moepcb_ble_wch.h"
@@ -682,6 +683,23 @@ uint8_t MoEPCB_BleWchAdvertisingEnabled(void)
     return g_adv_user_enabled;
 }
 
+uint8_t MoEPCB_BleWchTxSubscribed(void)
+{
+#if (MOEPCB_BLE_ROLE == MOEPCB_BLE_ROLE_PERIPHERAL)
+    if (g_peripheral_conn_handle == 0U)
+    {
+        return 0U;
+    }
+    return (GATTServApp_ReadCharCfg(g_peripheral_conn_handle,
+                                    g_att_tx_cccd) ==
+            GATT_CLIENT_CFG_NOTIFY)
+               ? 1U
+               : 0U;
+#else
+    return 0U;
+#endif
+}
+
 #ifdef MOEPCB_BLE_EXTERNAL_PA
 static void ble_external_pa_init(void)
 {
@@ -769,9 +787,9 @@ int MoEPCB_BleWchRuntimeInit(void)
         ble_diag_fail(MOEPCB_BLE_STAGE_TIME_FAIL, -1);
         return -1;
     }
-    MoEPCB_BleTransportSetNotifyBackend(ble_notify_backend);
     if (MOEPCB_BLE_ROLE == MOEPCB_BLE_ROLE_PERIPHERAL)
     {
+        MoEPCB_BleTransportSetNotifyBackend(ble_notify_backend);
         g_peripheral_callbacks.pfnStateChange = ble_state_changed;
         g_peripheral_callbacks.pfnRssiRead = ble_rssi_read;
         g_peripheral_callbacks.pfnParamUpdate = ble_param_update;
@@ -911,12 +929,28 @@ int MoEPCB_BleWchRuntimeInit(void)
     {
         return -1;
     }
+#ifdef MOEPCB_BLE_EXTERNAL_PA
+    /* The AT2401C front end is wired the same way in both roles; without this
+     * the Central image would transmit through a disabled PA and receive with
+     * the LNA off.  BLE_RegInit() inside also calibrates the RF registers once
+     * the role exists. */
+    ble_external_pa_init();
+#endif
     /* The bring-up asks for advertising (Peripheral branch above); the intent
      * word has to agree with it, or the first link-terminated event would read
      * "the user switched it off" and leave the board silent. This is the
      * power-up value, and it is also what a re-init after an error resolves
      * to. */
     g_adv_user_enabled = 1U;
+    /* Central role binding: GATT client, scan/connect/NUS discovery.  It owns
+     * its own TMOS task, so g_ble_task_id is only used by the Peripheral
+     * path above. */
+#if (MOEPCB_BLE_ROLE == MOEPCB_BLE_ROLE_CENTRAL)
+    if (MoEPCB_BleCentralRuntimeInit() != 0)
+    {
+        return -1;
+    }
+#endif
     return g_ble_task_id == INVALID_TASK_ID ? -1 : 0;
 }
 

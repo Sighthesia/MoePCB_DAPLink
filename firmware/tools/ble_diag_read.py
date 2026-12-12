@@ -366,6 +366,85 @@ PEER_SCAN_QUEUE_NO_TASK = 0xFFFFFFF0
 PEER_SCAN_NOT_ATTEMPTED = 0xFFFFFFFF
 
 
+CENTRAL_FIELDS = [
+    "task_id", "start_status", "scan_status", "init_done_events",
+    "device_info_events", "discovery_events", "matches", "connect_tries",
+    "connected", "connect_failures", "terminated", "gatt_errors",
+    "notify_or_fail_status", "mtu", "state",
+]
+CENTRAL_STATES = ["IDLE", "SCANNING", "CONNECTING", "CONNECTED",
+                  "DISC_SVC", "DISC_CHAR", "DISC_DESC", "READY", "ERROR"]
+CENTRAL_NOT_ATTEMPTED = 0xFFFFFFFF
+
+
+def read_central(response):
+    """Decode the 0x1D payload: magic 0x5D + 15 uint32 LE."""
+    if response is None:
+        return None
+    search = min(4, max(0, len(response) - 61 + 1))
+    for offset in range(search):
+        if response[offset] != 0x5D:
+            continue
+        body = response[offset:offset + 61]
+        if len(body) < 61:
+            return None
+        return [int.from_bytes(body[1 + i * 4:5 + i * 4], "little")
+                for i in range(15)]
+    return None
+
+
+def describe_central(values):
+    lines = []
+    for name, value in zip(CENTRAL_FIELDS, values):
+        if name in ("start_status", "scan_status"):
+            shown = "NOT ATTEMPTED" if value == CENTRAL_NOT_ATTEMPTED else f"0x{value:02x}"
+        elif name == "state":
+            shown = (CENTRAL_STATES[value]
+                     if value < len(CENTRAL_STATES) else str(value))
+        else:
+            shown = str(value)
+        lines.append(f"{name:20s} {shown}")
+    return lines
+
+
+PEER_LINK_FIELDS = [
+    "state", "ready", "hello_tx", "hello_rx", "heartbeat_tx",
+    "heartbeat_rx", "wink_tx", "wink_rx", "pong_rx", "busy",
+    "ready_edges", "peer_lost", "peer_seen", "heartbeat_age_ms", "wink_ack",
+]
+PEER_LINK_STATES = ["IDLE", "PROBING", "ACTIVE"]
+
+
+def read_peer_link(response):
+    """Decode the 0x1E payload: magic 0x5E + 15 uint32 LE."""
+    if response is None:
+        return None
+    search = min(4, max(0, len(response) - 61 + 1))
+    for offset in range(search):
+        if response[offset] != 0x5E:
+            continue
+        body = response[offset:offset + 61]
+        if len(body) < 61:
+            return None
+        return [int.from_bytes(body[1 + i * 4:5 + i * 4], "little")
+                for i in range(15)]
+    return None
+
+
+def describe_peer_link(values):
+    lines = []
+    for name, value in zip(PEER_LINK_FIELDS, values):
+        if name == "state":
+            shown = (PEER_LINK_STATES[value]
+                     if value < len(PEER_LINK_STATES) else str(value))
+        elif name == "heartbeat_age_ms" and value == 0xFFFFFFFF:
+            shown = "never"
+        else:
+            shown = str(value)
+        lines.append(f"{name:20s} {shown}")
+    return lines
+
+
 def read_peer_scan(response):
     """Decode the 0x16 payload: magic 0x5C + 15 uint32 LE."""
     if response is None:
@@ -507,6 +586,14 @@ def main():
     parser.add_argument("--observe", action="store_true",
                         help="read the peer-scan telemetry (0x16) from the "
                              "observe image (usb-dap-native-runtime-observe)")
+    parser.add_argument("--central", action="store_true",
+                        help="read the Central discovery/GATT telemetry (0x1D) "
+                             "from the central image")
+    parser.add_argument("--peer", action="store_true",
+                        help="read the board-to-board conversation counters "
+                             "(0x1E)")
+    parser.add_argument("--wink", action="store_true",
+                        help="ask the peer-link layer to send one WINK (0x1F)")
     args = parser.parse_args()
 
     path = args.device or find_hidraw()
@@ -547,6 +634,38 @@ def main():
         note = peer_scan_notes(values)
         if note is not None:
             print(f"note    {note}")
+        return
+
+    if args.wink:
+        response = read_report(path, args.timeout, command=0x1F)
+        if response is None:
+            sys.exit(f"{path}: no response to 0x1F")
+        accepted = response[1] if len(response) > 1 else 0
+        print(f"peer wink: {'queued' if accepted else 'not supported by this image'}")
+        return
+
+    if args.central:
+        response = read_report(path, args.timeout, command=0x1D)
+        if args.raw and response is not None:
+            print(response.hex())
+        values = read_central(response)
+        if values is None:
+            sys.exit(f"{path}: no Central telemetry "
+                     f"({'timeout' if response is None else 'not a central image'})")
+        for line in describe_central(values):
+            print(line)
+        return
+
+    if args.peer:
+        response = read_report(path, args.timeout, command=0x1E)
+        if args.raw and response is not None:
+            print(response.hex())
+        values = read_peer_link(response)
+        if values is None:
+            sys.exit(f"{path}: no peer-link telemetry "
+                     f"({'timeout' if response is None else 'not a peer-link image'})")
+        for line in describe_peer_link(values):
+            print(line)
         return
 
     if args.fault:

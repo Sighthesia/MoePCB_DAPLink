@@ -92,6 +92,12 @@ int MoEPCB_BleWchSetAdvertising(uint8_t on);
  * writer is MoEPCB_BleWchSetAdvertising(). */
 uint8_t MoEPCB_BleWchAdvertisingEnabled(void);
 
+/* Nonzero when the connected peer has enabled notifications on the NUS TX
+ * characteristic.  A mere link-up is not enough: the notify backend refuses to
+ * send until the CCCD says "notify", so a conversation must wait for this.
+ * Only meaningful in Peripheral images; always 0 elsewhere. */
+uint8_t MoEPCB_BleWchTxSubscribed(void);
+
 /*
  * Bring-up telemetry from MoEPCB_BleWchRuntimeInit(). `stage` names the last
  * step entered, `detail` carries the raw code that step rejected (0 on

@@ -62,6 +62,12 @@ extern int32_t MoEPCB_BleWchState(void) __attribute__((weak)); /* moepcb_ble_sta
 extern uint32_t MoEPCB_WirelessLinkDiag(uint8_t index) __attribute__((weak));
 /* 对端扫描遥测只在 observe 镜像里存在（moepcb_ble_peerscan.c）。 */
 extern uint32_t MoEPCB_BlePeerScanDiag(uint8_t index) __attribute__((weak));
+/* Central 角色 discovery/GATT 绑定只在 central 镜像里存在
+ * （moepcb_ble_central_runtime.c）。 */
+extern uint32_t MoEPCB_BleCentralRuntimeDiag(uint8_t index) __attribute__((weak));
+/* 板间会话计数器（moepcb_peer_link.c），peripheral/central 镜像都有。 */
+extern uint32_t MoEPCB_PeerLinkDiag(uint8_t index) __attribute__((weak));
+extern void MoEPCB_PeerLinkRequestWink(void) __attribute__((weak));
 
 /* Crash/hang record (firmware/dap/moepcb_fault_report.c). Same weak-symbol
  * arrangement: images that do not carry the record module answer with a
@@ -185,6 +191,9 @@ file to the MDK-ARM project under the file group Configuration.
 #define BLE_FAULT_RECORD_CLEAR       0x14U   /* 清记录并重启回正常路径 */
 #define BLE_DIAG_LINK_STATS          0x15U   /* 读链路/传输计数器（见 moepcb_wireless_link.c） */
 #define BLE_DIAG_PEER_SCAN           0x16U   /* 读对端扫描遥测（见 moepcb_ble_peerscan.c） */
+#define BLE_DIAG_CENTRAL             0x1DU   /* 读 Central discovery/GATT 遥测 */
+#define BLE_DIAG_PEER_LINK           0x1EU   /* 读板间会话计数器 */
+#define BLE_PEER_WINK                0x1FU   /* 触发一次板间 WINK（无需触摸） */
 #define CONFIG_DIAG_READ             0x17U   /* 读断电记忆页原始字节（见 config_store.h） */
 #define CONFIG_DIAG_WRITE            0x18U   /* 强制写一次并回报两个 flash 状态码 */
 #define CONFIG_DIAG_REGS             0x19U   /* 读 FLASH->STATR/CTLR（等待前/后） */
@@ -652,6 +661,75 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
             *response++ = 0U;
             num += 1U;
           }
+          break;
+
+        case BLE_DIAG_CENTRAL:
+          /* Central 角色 discovery/GATT 绑定状态与计数，负载：
+           * magic 0x5D + 15 个 u32 LE（索引表见
+           * moepcb_ble_central_runtime.h）。非 central 镜像回一个 0 字节。 */
+          num += 1U << 16;
+          if (MoEPCB_BleCentralRuntimeDiag != 0)
+          {
+            uint8_t index;
+            response[0] = 0x5DU;
+            for (index = 0U; index < 15U; index++)
+            {
+              uint32_t value = MoEPCB_BleCentralRuntimeDiag(index);
+              response[1U + index * 4U] = (uint8_t)(value & 0xFFU);
+              response[2U + index * 4U] = (uint8_t)((value >> 8) & 0xFFU);
+              response[3U + index * 4U] = (uint8_t)((value >> 16) & 0xFFU);
+              response[4U + index * 4U] = (uint8_t)((value >> 24) & 0xFFU);
+            }
+            response += 61U;
+            num += 61U;
+          }
+          else
+          {
+            *response++ = 0U;
+            num += 1U;
+          }
+          break;
+
+        case BLE_DIAG_PEER_LINK:
+          /* 板间会话计数器，负载：magic 0x5E + 15 个 u32 LE（索引表见
+           * moepcb_peer_link.c）。没有会话层的镜像回一个 0 字节。 */
+          num += 1U << 16;
+          if (MoEPCB_PeerLinkDiag != 0)
+          {
+            uint8_t index;
+            response[0] = 0x5EU;
+            for (index = 0U; index < 15U; index++)
+            {
+              uint32_t value = MoEPCB_PeerLinkDiag(index);
+              response[1U + index * 4U] = (uint8_t)(value & 0xFFU);
+              response[2U + index * 4U] = (uint8_t)((value >> 8) & 0xFFU);
+              response[3U + index * 4U] = (uint8_t)((value >> 16) & 0xFFU);
+              response[4U + index * 4U] = (uint8_t)((value >> 24) & 0xFFU);
+            }
+            response += 61U;
+            num += 61U;
+          }
+          else
+          {
+            *response++ = 0U;
+            num += 1U;
+          }
+          break;
+
+        case BLE_PEER_WINK:
+          /* 触发一次板间 WINK，用于无人接触焊盘时验收交互链路。
+           * 负载 1 字节：1 = 已排入，0 = 本镜像没有会话层。 */
+          num += 1U << 16;
+          if (MoEPCB_PeerLinkRequestWink != 0)
+          {
+            MoEPCB_PeerLinkRequestWink();
+            *response++ = 1U;
+          }
+          else
+          {
+            *response++ = 0U;
+          }
+          num += 1U;
           break;
 
         case BLE_FAULT_RECORD:

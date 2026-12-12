@@ -288,6 +288,34 @@ python3 firmware/tools/ble_diag_read.py --fault-clear            # 清掉，重�
   启动里（不是卡在循环里），用 `--fault` 读崩溃记录（见上节），`0x12` 不会有答案。
 - 阶段码会因 `MoEPCB_BleWchService()` 的有限重试而刷新；`updates` 明显增长说明在反复重试初始化。
 
+## Central 发现/GATT 遥测（0x1D）
+
+    python3 firmware/tools/ble_diag_read.py --device /dev/hidrawX --central
+
+仅 central 镜像有；应答 `[0x80, 0x5D, 15 × u32 LE]`。索引见
+`moepcb_ble_central_runtime.h`：`task_id, start_status, scan_status,
+init_done_events, device_info_events, discovery_events, matches,
+connect_tries, connected, connect_failures, terminated, gatt_errors, notify,
+mtu, state`。`start_status`/`scan_status` 的 `0xFFFFFFFF` 表示该步从未走到；
+`state` 直接读项目状态机（0 IDLE … 7 READY … 8 ERROR）。
+
+## 板间会话计数器（0x1E）
+
+    python3 firmware/tools/ble_diag_read.py --device /dev/hidrawX --peer
+
+peripheral/central 都有；应答 `[0x80, 0x5E, 15 × u32 LE]`。索引见
+`moepcb_peer_link.c`：`state, ready, hello_tx, hello_rx, heartbeat_tx,
+heartbeat_rx, wink_tx, wink_rx, pong_rx, busy, ready_edges, peer_lost,
+peer_seen, heartbeat_age_ms, wink_ack`。`heartbeat_age_ms=0xFFFFFFFF` 表示从未收到。
+
+## 触发一次 WINK（0x1F）
+
+    python3 firmware/tools/ble_diag_read.py --device /dev/hidrawX --wink
+
+请求 `[0x80, 0x1F]`；应答 1 字节（1 = 已排入会话层，0 = 本镜像没有会话层）。
+与触摸头部走同一条 `peer_send_wink()`；用于无人接触焊盘时验收交互路径。
+接收端由 `LED_Activity_Event()` 闪一次，计数器在对端 `--peer` 的 `wink_rx`。
+
 ## 注意
 
 - 之前 `GAPRole_SetParameter()` / `GAP_SetParamValue()` 的返回值被丢弃，初始化失败也会被

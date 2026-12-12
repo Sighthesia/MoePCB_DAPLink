@@ -95,6 +95,9 @@ make -C firmware SDK_DIR=../vendor/ch32v20x CROSS_COMPILE=$TC <target>
 `usb-dap-native-runtime`（出货镜像去掉第三个接口，台面对照用）、
 `usb-dap-native-runtime-observe`（VCP 镜像 + **对端扫描**（Central 角色），读数见 `BLE_DIAG.md` 0x16 节；
 Observer 角色已被库否决 `0x18`，勿回退；共存已上机 7/7 PASS，扫描不受 NUS 连接影响）、
+`usb-dap-native-runtime-ble-central`（**Central 角色**：扫描 NUS UUID + `MoEPCB` 名、连接、
+发现服务/特征/CCCD，跑板间 HELLO/心跳/WINK；与出货 VCP 镜像配对。读数
+`ble_diag_read.py --central/--peer/--wink`，上机结果见 `docs/CURRENT_STATE.md` §7.5）、
 `usb-dap-native-runtime-midi`（**USB-MIDI 单人格镜像**，产物 `build/cirno_usb_dap_native_runtime_midi.bin`：
 接口 1 的 CMSIS-DAP v2 换成 AudioControl + MIDIStreaming，收 Note On 点亮一颗随机 LED；
 DAP v1(HID)、CDC 虚拟串口、BLE、灯效、触摸全不变。⚠️ **这个镜像里没有 DAP v2，

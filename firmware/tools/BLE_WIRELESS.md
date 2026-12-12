@@ -613,3 +613,33 @@ Byte order is settled: `last_addr_bytes` is stack order, i.e. the reverse of wha
 a host scanner prints. 54/59 distinct peer addresses matched across a shared
 20 s window when compared reversed and **0** when compared in order; the first
 8 advertisement bytes matched the host's `manufacturer_data` byte for byte 3/3.
+
+## 2026-12-12 Central binding + board-to-board conversation (hardware PASS)
+
+`usb-dap-native-runtime-ble-central` is no longer a BLOCKED placeholder. It links:
+
+- `moepcb_ble_central_runtime.c/.h` — WCH Central role + GATT client binding:
+  scan start/re-arm, NUS-UUID + `MoEPCB` name filter, `GAPRole_CentralEstablishLink`
+  from `GAP_DEVICE_DISCOVERY_EVENT`, MTU exchange, service/characteristic/CCCD
+  discovery, CCCD write, NUS RX notifications and NUS TX writes.
+- `moepcb_peer_link.c/.h` — the conversation: HELLO with response, 2 s heartbeat
+  EVENT, head-touch (or DAP 0x1F) WINK COMMAND, and `LED_Activity_Event()` on the
+  receiving side.
+
+The project state machine (`moepcb_ble_central.c`) is unchanged; the binding only
+calls its `OnScanResult / OnConnected / OnServicesDiscovered / ...` seams, so the
+host tests still cover the decision logic.
+
+The peripheral image links the same conversation layer. A phone that connects to
+the peripheral answers neither HELLO nor heartbeat; after three unanswered HELLO
+attempts the board stops addressing that link instead of streaming frames at it.
+
+Readout:
+
+    python3 firmware/tools/ble_diag_read.py --central   # 0x1D
+    python3 firmware/tools/ble_diag_read.py --peer      # 0x1E
+    python3 firmware/tools/ble_diag_read.py --wink      # 0x1F
+
+Measured two-board result and the three defects fixed during bring-up (early
+establish, missing WINK opcode, call-count timeout) are in `docs/BENCH_LOG.md`
+2026-12-12 and `docs/CURRENT_STATE.md` §7.5.

@@ -77,6 +77,15 @@
  * return <0 to decline, which sends an unknown-type error.  Must be
  * non-blocking: no delays, strip/USB/DAP/ADC calls (see note above).
  */
+/*
+ * Optional wall-clock source for the request timeout.  Without it the link
+ * counts Service passes (the host-test fallback); the runtime installs
+ * LED_Animation_Millis so a timeout is a duration, not a loop rate.
+ */
+typedef uint32_t (*moepcb_link_time_ms_t)(void);
+
+void MoEPCB_WirelessLinkSetTimeSource(moepcb_link_time_ms_t source);
+
 typedef int (*moepcb_link_command_handler_t)(uint8_t type,
                                              const uint8_t *req_payload,
                                              uint16_t req_len,

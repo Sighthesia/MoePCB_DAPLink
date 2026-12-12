@@ -38,6 +38,7 @@ static uint8_t g_next_seq;
 static uint8_t g_need_reset;
 static uint8_t g_connected;
 static uint32_t g_ticks;
+static moepcb_link_time_ms_t g_time_ms;
 
 static uint8_t g_resp_cache[MOEPCB_LINK_MAX_FRAME];
 static uint16_t g_resp_cache_len;
@@ -57,6 +58,17 @@ static uint32_t g_pending_generation;
 static moepcb_link_stats_t g_stats;
 static moepcb_link_command_handler_t g_cmd_handler;
 static moepcb_link_response_handler_t g_resp_handler;
+
+static uint32_t link_now(void)
+{
+    return g_time_ms != 0 ? g_time_ms() : g_ticks;
+}
+
+static uint32_t link_timeout_span(void)
+{
+    return g_time_ms != 0 ? (uint32_t)MOEPCB_LINK_RESPONSE_TIMEOUT_MS
+                          : (uint32_t)MOEPCB_LINK_RESPONSE_TIMEOUT_CALLS;
+}
 
 static uint16_t rx_tail(void)
 {
@@ -488,6 +500,7 @@ int MoEPCB_WirelessLinkInit(void)
     g_need_reset = 0U;
     g_connected = 0U;
     g_ticks = 0U;
+    g_time_ms = 0;
     g_resp_cache_len = 0U;
     g_resp_cache_valid = 0U;
     g_resp_cache_seq = 0U;
@@ -521,6 +534,7 @@ int MoEPCB_WirelessLinkInit(void)
 void MoEPCB_WirelessLinkService(uint16_t budget)
 {
     uint8_t now = link_connected();
+    uint32_t stamp = link_now();
     uint16_t n;
 
     handle_connection_edge(now);
@@ -607,7 +621,7 @@ void MoEPCB_WirelessLinkService(uint16_t budget)
 
     /* Pending-request timeout: same bytes, same sequence, bounded. */
     if (g_pending_active && now &&
-        g_ticks >= g_pending_deadline)
+        stamp >= g_pending_deadline)
     {
         if (g_pending_retries > 0U)
         {
@@ -620,13 +634,12 @@ void MoEPCB_WirelessLinkService(uint16_t budget)
             {
                 g_pending_retries--;
                 g_stats.tx_retries++;
-                g_pending_deadline =
-                    g_ticks + (uint32_t)MOEPCB_LINK_RESPONSE_TIMEOUT_CALLS;
+                g_pending_deadline = link_now() + link_timeout_span();
             }
             else
             {
                 /* Enqueue blocked: try again on the next Service pass. */
-                g_pending_deadline = g_ticks + 1U;
+                g_pending_deadline = link_now() + 1U;
             }
         }
         else
@@ -705,8 +718,7 @@ int MoEPCB_WirelessLinkSend(uint8_t type, uint8_t flags,
             g_pending_data[i] = encoded[i];
         }
         g_pending_len = encoded_len;
-        g_pending_deadline =
-            g_ticks + (uint32_t)MOEPCB_LINK_RESPONSE_TIMEOUT_CALLS;
+        g_pending_deadline = link_now() + link_timeout_span();
         g_pending_retries = (uint32_t)MOEPCB_LINK_MAX_RETRIES;
     }
     if (seq_out != 0)
@@ -725,6 +737,12 @@ uint32_t MoEPCB_WirelessLinkStats(moepcb_link_stats_t *out)
     }
     *out = g_stats;
     return 0U;
+}
+
+void MoEPCB_WirelessLinkSetTimeSource(moepcb_link_time_ms_t source)
+{
+    g_time_ms = source;
+    g_ticks = 0U;
 }
 
 void MoEPCB_WirelessLinkSetCommandHandler(moepcb_link_command_handler_t h)

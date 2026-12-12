@@ -3,8 +3,10 @@
 > **本文件是当前状态的唯一真相源。** 任何与本文件冲突的记述都是历史归档或已作废结论。
 > 排障历史在 `docs/ARCHIVE/`，**不可作为当前结论引用**。
 
-- 最后更新：2026-10-25
-- 变更原因：**对端扫描（Peripheral + Central 共存）上机验收 7/7 PASS** ——
+- 最后更新：2026-12-12
+- 变更原因：**两块 MoEPCB 的点对点发现/交互上机通过**（Central 扫描→连接→NUS 发现，
+  HELLO/心跳/WINK 双向，掉电重连恢复）。见 §7.5。
+- 2026-10-25 变更原因：**对端扫描（Peripheral + Central 共存）上机验收 7/7 PASS** ——
   同一镜像既广播/被 NUS 连接、又持续收对端广播（连接期间扫描速率 47.7/s vs 空闲
   46.0/s）。Observer 版否决、Central 版通过的完整证据见 §7.4 与
   [`docs/BENCH_LOG.md`](BENCH_LOG.md) 2026-10-18 末两条。
@@ -338,6 +340,47 @@ WCH 的 `interrupt("WCH-Interrupt-fast")` 属性，于是 vendor/BLE 库的
   一次 no-response 洪泛（5759 写/秒）把 `tx_dropped` 推高 **+227**（链路层队列满的
   计数，非静默丢），板子未受影响。
 - 机制与全部数字见 [`docs/BENCH_LOG.md`](BENCH_LOG.md) 2026-10-18 末两条。
+
+### 7.5 两块板之间的发现与交互（Central + Peripheral）—— **2026-12-12 上机 PASS**
+
+`usb-dap-native-runtime-ble-central` 已解禁，与出货 VCP 镜像配对使用：
+
+| 板 | 镜像 | 角色 |
+|---|---|---|
+| A | `build/cirno_usb_dap_native_runtime_vcp.bin` | Peripheral：广播 NUS，接受一个连接 |
+| B | `build/cirno_usb_dap_native_runtime_ble_central.bin` | Central：扫描 NUS UUID + `MoEPCB` 名，连接、发现 NUS、写 CCCD |
+
+Central 绑定（`moepcb_ble_central_runtime.c`）按 WCH `CentPeri` 顺序：
+`GAPRole_CentralInit → GATT_InitClient/RegisterForInd → CentralStartDevice →
+CentralStartDiscovery → GAP_DEVICE_DISCOVERY_EVENT 后 EstablishLink →
+MTU / 服务 / 特征 / CCCD → READY`。会话层（`moepcb_peer_link.c`）在 READY 后发
+HELLO，之后每 2 s 一条 EVENT 心跳；触摸头部（或 `--wink`）发 WINK COMMAND，
+对端用 `LED_Activity_Event()` 闪一次。
+
+实测（两块 `CH32V208WBU6`，UID `…A7:53` 的板跑 central、`…AE:53` 的板跑 peripheral）：
+
+| 项 | 读数 |
+|---|---|
+| 发现/连接 | `matches 1`、`connect_tries 1`、`connected 1`、`connect_failures 0`、`mtu 23`、`state READY` |
+| 会话 | 双方 `hello_tx 1` / `hello_rx 2`（命令+应答）、`heartbeat 8/8`、`peer_seen 1` |
+| 链路 | `rx_frames 10` / `tx_frames 10`、`responses 1`、`retries/timeouts/duplicates 0` |
+| WINK 双向 | central `--wink`：central `wink_tx 1`、peripheral `wink_rx 1`、`wink_ack 1`；反向同 |
+| 掉电重连 | 拔插 peripheral 后 central `connected 3→4`、`terminated 2→3`、`matches 3→4`，会话恢复 |
+| USB/DAP | 两块仍被 `pyocd list` 识别为 `Cirno CMSIS-DAP` |
+
+上机前修掉的三个缺陷（都曾单独让链路“看起来通/不通”）：
+
+1. **在 `GAP_DEVICE_INFO_EVENT` 里直接建链**：42/42 次 `GAP_LINK_ESTABLISHED_EVENT` 失败。
+   改到 `GAP_DEVICE_DISCOVERY_EVENT`（扫完窗口，vendor 顺序）后一次成功。
+2. **WINK payload 只发 cause（0x01）**：对端按 HELLO 处理，于是“有应答但接收端不闪”。
+   改为 `[opcode 0x02, cause]`。
+3. **请求超时按 Service 调用次数计（1000 次 ≈ 几毫秒）**：主循环远快于 1 kHz，
+   HELLO 应答总在超时后到，`responses 0`、`retries/duplicates` 上涨。
+   增加 `MoEPCB_WirelessLinkSetTimeSource(LED_Animation_Millis)`，超时改为 1500 ms。
+
+读数命令：`ble_diag_read.py --central`（0x1D）、`--peer`（0x1E）、`--wink`（0x1F）。
+⚠️ `--fault-clear` 只在 report 模式真正复位；健康板上它只置清除标志。所以重连验收
+用了一次普通掉电重上电，不用该命令。
 
 ---
 

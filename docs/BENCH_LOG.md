@@ -1298,3 +1298,87 @@ USB 符号缺失、描述符结构（校验器 PASS）。已知的差异面：`m
 
 临时诊断镜像（`key-probe` / `key-blink` / `key-pulse` / `key-level`）已全部删除，
 结论留在本条与本文件其它小节。
+
+## 2026-12-12 两块 MoEPCB：Central 发现 + 板间会话上机验收
+
+目标：让一块板作为 Central 扫描、连接另一块 Peripheral，发现 NUS 后跑
+`moepcb_wireless_link` 的 HELLO/心跳/WINK，并验证掉电重连。
+
+镜像（本条目对应的构建，`db68d75` + 未提交改动）：
+
+| 镜像 | 文件大小 | SHA-256 |
+|---|---|---|
+| `cirno_usb_dap_native_runtime_vcp.bin` | 196652 | `955769b6d2efc1f39a3d4b93d16725e023c5b741010e4dc2225f3c525eb14cbf` |
+| `cirno_usb_dap_native_runtime_ble_central.bin` | 210232 | `0fb96a3578be2ce9eaf8392706f709abbc74c0cc3dd12cc18e61f4421f35bb3d` |
+
+两块板均 `CH32V208WBU6`，USB 挂在同一 hub：`3-2.4` = central、
+`3-2.1` = peripheral（peripheral 额外导出 `/dev/ttyACM0`）。烧录用
+`wchisp --usb -d 0 flash <bin>`，两块依次烧（**不要在烧录前跑 `probe`/`info`**：
+`probe -v` 会给 bootloader 留下未结束的会话，之后 `flash` 全超时）。
+
+### 成功读数（稳定 10 s 后取）
+
+```
+# central
+matches 1  connect_tries 1  connected 1  connect_failures 0  terminated 0
+mtu 23  state READY  gatt_errors 0
+# peer (central / peripheral)
+state ACTIVE  hello_tx 1  hello_rx 2  heartbeat_tx 8  heartbeat_rx 8
+peer_seen 1  wink_tx 0  wink_rx 0
+# link (两板相同)
+rx_frames 10  tx_frames 10  responses 1  retries 0  timeouts 0  duplicates 0
+parser_crc_errors 0  transport_tx_errors 0
+```
+
+`hello_rx == 2` 是命令与应答各一次；`responses == 1` 只计应答匹配到
+pending request 的那一次。
+
+### WINK 双向
+
+```
+python3 firmware/tools/ble_diag_read.py --device /dev/hidraw7 --wink
+# central: wink_tx 1, wink_ack 1; peripheral: wink_rx 1
+python3 firmware/tools/ble_diag_read.py --device /dev/hidraw8 --wink
+# peripheral: wink_tx 1, wink_ack 1; central: wink_rx 1
+# 两轮 link: responses 2, retries/timeouts/duplicates 0
+```
+
+接收端由 `LED_Activity_Event()` 闪一次；`--wink` 是为无人接触焊盘时验收命令路径
+加的 DAP vendor 0x1F，触摸头部时走同一路径。
+
+### 掉电重连
+
+普通拔插 peripheral（不按 BOOT0）后 6 s：
+
+```
+central: connected 3→4, terminated 2→3, matches 3→4, state READY
+peer:    peer_seen 1, heartbeat 12/12
+peripheral（新 boot）: hello_tx 1, hello_rx 2, heartbeat 12/12,
+                       link rx/tx 14/14, responses 1, 无 retry/timeout/duplicate
+```
+
+`connected=3 / terminated=2` 是本次会话之前的两次建链/断开，之后 10 s 内不再增长，
+不是持续重连。
+
+### 上机前修掉的三处缺陷（每条都有前后读数）
+
+1. **建链时机**：在 `GAP_DEVICE_INFO_EVENT` 里直接 `GAPRole_CentralEstablishLink()`，
+   `matches=42`、`connect_tries=42`、`connect_failures=42`、`connected=0`。
+   改为在 `GAP_DEVICE_DISCOVERY_EVENT`（扫描窗口结束）建链，第一次即成功。
+   参考 vendor `CentPeri/Central` 的顺序。
+2. **WINK 编码**：`peer_send_wink()` 只发 `cause=0x01`，对端 `request[0]` 命中 HELLO 分支，
+   回 8 字节 HELLO 应答；central 把它计成 `wink_ack=1` 而 peripheral `wink_rx=0`。
+   改为 `[PEER_CMD_WINK, cause]` 后双向 `wink_tx/wink_rx/wink_ack` 各 1。
+3. **请求超时单位**：`MOEPCB_LINK_RESPONSE_TIMEOUT_CALLS=1000` 是 Service 调用次数；
+   主循环远快于 1 kHz，实测约几毫秒。首轮 `responses=0`、`tx_retries=3`、
+   `tx_timeouts=1`、`duplicates=6`。加入 `MoEPCB_WirelessLinkSetTimeSource(
+   LED_Animation_Millis)`，超时改为 `MOEPCB_LINK_RESPONSE_TIMEOUT_MS=1500` 后
+   `responses=1`、其余全 0。
+
+### 边界
+
+- `--fault-clear`（0x14）只在 report 模式真正 `NVIC_SystemReset()`；健康板只置清除标志，
+  不会重启。重连验收因此用普通掉电重上电。
+- 本轮未测：手机/主机侧对 peripheral 的 NUS 回归（连接被 central 占住时无法并行）；
+  两块板的 RSSI 数值（central 的 `GAPRole_ReadRssiCmd` 已跑，但未从 vendor 读出）；
+  MTU 仍 23（`BLE_BUFF_MAX_LEN=27` 的上限，未改）。

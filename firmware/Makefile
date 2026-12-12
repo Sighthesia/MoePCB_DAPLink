@@ -243,7 +243,7 @@ MOEPCB_LINK_HOST_TEST := $(BUILD)/moepcb_link_protocol_host_test
 MOEPCB_LINK_HOST_CC ?= cc
 MOEPCB_LINK_HOST_CFLAGS ?= -std=c99 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer
 
-.PHONY: test-moepcb-link test-moepcb-ble-profile test-moepcb-ble-central test-moepcb-wireless-link check-ble-link
+.PHONY: test-moepcb-link test-moepcb-ble-profile test-moepcb-ble-central test-moepcb-wireless-link test-moepcb-ble-adv test-moepcb-peer-link check-ble-link
 test-moepcb-link: $(MOEPCB_LINK_HOST_TEST)
 	PYTHONPATH=.. python3 -m unittest -v firmware.tools.test_moepcb_link_protocol
 	python3 -m py_compile tools/moepcb_link_reference.py tools/test_moepcb_link_protocol.py
@@ -251,6 +251,22 @@ test-moepcb-link: $(MOEPCB_LINK_HOST_TEST)
 
 $(MOEPCB_LINK_HOST_TEST): $(DAP_DIR)/moepcb_link_protocol.c $(DAP_DIR)/moepcb_link_protocol.h tools/test_moepcb_link_protocol.c | $(BUILD)
 	$(MOEPCB_LINK_HOST_CC) $(MOEPCB_LINK_HOST_CFLAGS) -I$(DAP_DIR) $(DAP_DIR)/moepcb_link_protocol.c tools/test_moepcb_link_protocol.c -o $@
+
+MOEPCB_BLE_ADV_HOST_TEST := $(BUILD)/moepcb_ble_adv_host_test
+
+test-moepcb-ble-adv: $(MOEPCB_BLE_ADV_HOST_TEST)
+	$<
+
+$(MOEPCB_BLE_ADV_HOST_TEST): $(DAP_DIR)/moepcb_ble_adv.c $(DAP_DIR)/moepcb_ble_adv.h tools/test_moepcb_ble_adv.c | $(BUILD)
+	$(MOEPCB_LINK_HOST_CC) $(MOEPCB_LINK_HOST_CFLAGS) -I$(DAP_DIR) $(DAP_DIR)/moepcb_ble_adv.c tools/test_moepcb_ble_adv.c -o $@
+
+MOEPCB_PEER_LINK_HOST_TEST := $(BUILD)/moepcb_peer_link_host_test
+
+test-moepcb-peer-link: $(MOEPCB_PEER_LINK_HOST_TEST)
+	$<
+
+$(MOEPCB_PEER_LINK_HOST_TEST): $(DAP_DIR)/moepcb_peer_link.c $(DAP_DIR)/moepcb_peer_link.h $(DAP_DIR)/led_animation.h $(DAP_DIR)/touch_input.h tools/test_moepcb_peer_link.c | $(BUILD)
+	$(MOEPCB_LINK_HOST_CC) $(MOEPCB_LINK_HOST_CFLAGS) -I$(DAP_DIR) -DMOEPCB_BLE_ROLE=MOEPCB_BLE_ROLE_PERIPHERAL $(DAP_DIR)/moepcb_peer_link.c tools/test_moepcb_peer_link.c -o $@
 
 MOEPCB_BLE_PROFILE_HOST_TEST := $(BUILD)/moepcb_ble_profile_host_test
 
@@ -282,7 +298,7 @@ $(MOEPCB_WIRELESS_LINK_HOST_TEST): $(DAP_DIR)/moepcb_link_protocol.c $(DAP_DIR)/
 # tripping the gate. Ordinary runtime/VCP rules never compile these files.
 .PHONY: check-ble-link
 check-ble-link:
-	@if rg -n --no-filename '(Delay_Ms|Delay_Us|WS2812_Show|USBFS_Endp_DataUp|DAP_ExecuteCommand|ADC_SoftwareStartConvCmd|ADC_GetConversionValue)[[:space:]]*\(' $(DAP_DIR)/moepcb_ble_wch.c $(DAP_DIR)/moepcb_ble_profile.c $(DAP_DIR)/moepcb_ble_transport.c $(DAP_DIR)/moepcb_ble_peer.c $(DAP_DIR)/moepcb_ble_central.c $(DAP_DIR)/moepcb_wireless_link.c $(DAP_DIR)/moepcb_ble_peerscan.c; then \
+	@if rg -n --no-filename '(Delay_Ms|Delay_Us|WS2812_Show|USBFS_Endp_DataUp|DAP_ExecuteCommand|ADC_SoftwareStartConvCmd|ADC_GetConversionValue)[[:space:]]*\(' $(DAP_DIR)/moepcb_ble_wch.c $(DAP_DIR)/moepcb_ble_profile.c $(DAP_DIR)/moepcb_ble_transport.c $(DAP_DIR)/moepcb_ble_peer.c $(DAP_DIR)/moepcb_ble_central.c $(DAP_DIR)/moepcb_wireless_link.c $(DAP_DIR)/moepcb_ble_peerscan.c $(DAP_DIR)/moepcb_peer_link.c $(DAP_DIR)/moepcb_ble_central_runtime.c; then \
 		echo "FAIL: forbidden call in BLE-context sources (see matches above)"; \
 		exit 1; \
 	fi
@@ -294,7 +310,8 @@ check-ble-link:
 # Recursive assignment on purpose: several of these target names are defined
 # further down this file and some carry the SWDPINS variant.
 BLE_IRQ_IMAGES = $(BLE_LINK_SELFTEST_TARGET).elf $(BLE_RUNTIME_BLE_PERIPHERAL_TARGET).elf \
-                 $(BLE_PA_TEST_TARGET).elf $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf \
+                 $(BLE_RUNTIME_BLE_CENTRAL_TARGET).elf $(BLE_PA_TEST_TARGET).elf \
+                 $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf \
                  $(USB_DAP_NATIVE_RUNTIME_OBSERVE_TARGET).elf
 # These two compile the vendor HAL, so they carry its unreachable
 # RTCAlarm_IRQHandler; see RTCALARM_IRQ_ALLOW.
@@ -332,7 +349,7 @@ check-moepcb-ref:
 	python3 tools/check_moepcb_ref.py
 
 clean:
-	rm -f $(BUILD)/cirno_gpio_test.* $(BUILD)/cirno_h1_pinmap.* $(BUILD)/cirno_dap.* $(BUILD)/cirno_usb_hid_probe.* $(BUILD)/cirno_usb_dap_isolation.* $(BUILD)/cirno_usb_dap_native.* $(BUILD)/cirno_usb_dap_native_runtime*.* $(BUILD)/cirno_usb_dap_debug_*.* $(BUILD)/cirno_swd_selftest*.* $(MOEPCB_LINK_HOST_TEST) $(MOEPCB_BLE_PROFILE_HOST_TEST) $(MOEPCB_BLE_CENTRAL_HOST_TEST) $(MOEPCB_WIRELESS_LINK_HOST_TEST)
+	rm -f $(BUILD)/cirno_gpio_test.* $(BUILD)/cirno_h1_pinmap.* $(BUILD)/cirno_dap.* $(BUILD)/cirno_usb_hid_probe.* $(BUILD)/cirno_usb_dap_isolation.* $(BUILD)/cirno_usb_dap_native.* $(BUILD)/cirno_usb_dap_native_runtime*.* $(BUILD)/cirno_usb_dap_debug_*.* $(BUILD)/cirno_swd_selftest*.* $(MOEPCB_LINK_HOST_TEST) $(MOEPCB_BLE_PROFILE_HOST_TEST) $(MOEPCB_BLE_CENTRAL_HOST_TEST) $(MOEPCB_WIRELESS_LINK_HOST_TEST) $(MOEPCB_BLE_ADV_HOST_TEST) $(MOEPCB_PEER_LINK_HOST_TEST)
 check-sdk:
 	@test -f "$(SDK_DIR)/.git/HEAD" && test "$$(git -C "$(SDK_DIR)" rev-parse HEAD)" = "$(SDK_REVISION)" || \
 	 test -f "$(SDK_DIR)/SDK_REVISION" && test "$$(cat "$(SDK_DIR)/SDK_REVISION")" = "$(SDK_REVISION)" || true
@@ -893,7 +910,7 @@ USB_DAP_NATIVE_RUNTIME_DUAL_SOURCES := $(DAP_DIR)/usb_midi.c \
 .PHONY: usb-dap-native-runtime-dual
 usb-dap-native-runtime-dual: usb-dap-native-runtime-vcp
 
-$(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf: $(FW_VERSION_HDR) $(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_DUAL_SOURCES) $(BLE_ADAPTER_SOURCES) $(DAP_DIR)/moepcb_ble_irq.c \
+$(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf: $(FW_VERSION_HDR) $(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_DUAL_SOURCES) $(BLE_ADAPTER_SOURCES) $(DAP_DIR)/moepcb_peer_link.c $(DAP_DIR)/moepcb_ble_irq.c \
                                            $(DAP_DIR)/moepcb_fault_report.c \
                                            $(SRC)/Peripheral/src/ch32v20x_flash.c \
                                            $(SRC)/Peripheral/src/ch32v20x_rtc.c \
@@ -903,6 +920,7 @@ $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf: $(FW_VERSION_HDR) $(filter-out $(DAP_D
                                            $(DEBUG)/debug.c $(STARTUP) \
                                            $(USB_DAP_NATIVE_RUNTIME_HEADERS) \
                                            $(DAP_DIR)/uart_dma.h \
+                                           $(DAP_DIR)/moepcb_peer_link.h \
                                            $(DAP_DIR)/moepcb_fault_report.h \
                                            $(BLE_SCHEDULER_SOURCE) $(BLE_LINKER_SCRIPT) Makefile | \
                                            $(BUILD) check-ble-sdk
@@ -912,6 +930,7 @@ $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).elf: $(FW_VERSION_HDR) $(filter-out $(DAP_D
 		-DMOEPCB_BLE_EXTERNAL_PA $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) \
 		$(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
 		$(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_DUAL_SOURCES) $(BLE_ADAPTER_SOURCES) \
+		$(DAP_DIR)/moepcb_peer_link.c \
 		$(DAP_DIR)/moepcb_ble_irq.c \
 		$(DAP_DIR)/moepcb_fault_report.c \
 		$(SRC)/Peripheral/src/ch32v20x_flash.c \
@@ -1052,6 +1071,7 @@ BLE_SELFTEST_SOURCES := $(DAP_DIR)/moepcb_ble_link_selftest_main.c \
 BLE_RUNTIME_BLE_SOURCES := $(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
                            $(BLE_ADAPTER_SOURCES) \
                            $(DAP_DIR)/moepcb_ble_irq.c \
+                           $(DAP_DIR)/moepcb_peer_link.c \
                            $(DAP_DIR)/moepcb_fault_report.c
 BLE_RUNTIME_BLE_HARDWARE_SOURCES := $(SRC)/Peripheral/src/ch32v20x_flash.c \
                                     $(SRC)/Peripheral/src/ch32v20x_rtc.c \
@@ -1060,7 +1080,12 @@ BLE_RUNTIME_BLE_HARDWARE_SOURCES := $(SRC)/Peripheral/src/ch32v20x_flash.c \
                                     $(SRC)/Peripheral/src/ch32v20x_iwdg.c \
                                     $(DEBUG)/debug.c
 BLE_RUNTIME_BLE_HEADERS := $(USB_DAP_NATIVE_RUNTIME_HEADERS) $(BLE_ADAPTER_HEADERS) \
+                           $(DAP_DIR)/moepcb_peer_link.h \
                            $(DAP_DIR)/moepcb_fault_report.h
+BLE_CENTRAL_RUNTIME_SOURCES := $(DAP_DIR)/moepcb_ble_central_runtime.c \
+                               $(DAP_DIR)/moepcb_ble_adv.c
+BLE_CENTRAL_RUNTIME_HEADERS := $(DAP_DIR)/moepcb_ble_central_runtime.h \
+                               $(DAP_DIR)/moepcb_ble_adv.h
 BLE_PA_TEST_SOURCES := $(DAP_DIR)/moepcb_ble_pa_test_main.c \
                        $(BLE_ADAPTER_SOURCES) \
                        $(DAP_DIR)/moepcb_ble_irq.c \
@@ -1177,18 +1202,13 @@ $(WCH_BROADCASTER_PA_TARGET).bin: $(WCH_BROADCASTER_PA_TARGET).elf
 usb-dap-native-runtime-ble-peripheral: $(BLE_RUNTIME_BLE_PERIPHERAL_TARGET).hex \
                                        $(BLE_RUNTIME_BLE_PERIPHERAL_TARGET).bin
 
-define BLE_BLOCKED_RUNTIME_TARGET
-$1: check-ble-sdk
-	@echo "BLOCKED: WCH BLE runtime adapter binding is not implemented yet."
-	@echo "No BLE firmware image was linked."
-	@exit 2
-endef
+.PHONY: usb-dap-native-runtime-ble-central
+usb-dap-native-runtime-ble-central: $(BLE_RUNTIME_BLE_CENTRAL_TARGET).hex \
+                                    $(BLE_RUNTIME_BLE_CENTRAL_TARGET).bin
 
-$(eval $(call BLE_BLOCKED_RUNTIME_TARGET,usb-dap-native-runtime-ble-central))
-
-# These concrete rules are intentionally dormant until the guards above can
-# pass.  They document the exact BLE-only ownership boundary and keep all WCH
-# flags out of ordinary runtime/VCP rules.
+# The central rule below is the radio half of the discovery/interaction path:
+# scan for the NUS UUID, connect, discover the service/characteristics/CCCD,
+# then run the same MoEPCB link the Peripheral image serves.
 $(BLE_LINK_SELFTEST_TARGET).elf: $(BLE_SELFTEST_SOURCES) $(BLE_SCHEDULER_SOURCE) $(BLE_LINKER_SCRIPT) $(BLE_ADAPTER_HEADERS) Makefile | $(BUILD) check-ble-sdk
 	$(CC) $(CPPFLAGS) $(BLE_SDK_CPPFLAGS) $(CFLAGS) $(BLE_SELFTEST_SOURCES) $(BLE_SCHEDULER_SOURCE) $(STARTUP) -nostdlib -T$(BLE_LINKER_SCRIPT) $(BLE_SDK_LDFLAGS) $(BLE_SELFTEST_SYMBOL_FLAGS) -Wl,--gc-sections,-Map=$(BLE_LINK_SELFTEST_TARGET).map -o $@
 	$(IRQ_MRET_CHECK) $@
@@ -1282,8 +1302,8 @@ $(BLE_PA_GPIO_TEST_TARGET).hex: $(BLE_PA_GPIO_TEST_TARGET).elf
 $(BLE_PA_GPIO_TEST_TARGET).bin: $(BLE_PA_GPIO_TEST_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
-$(BLE_RUNTIME_BLE_CENTRAL_TARGET).elf: $(BLE_RUNTIME_BLE_SOURCES) $(BLE_RUNTIME_BLE_HARDWARE_SOURCES) $(STARTUP) $(BLE_RUNTIME_BLE_HEADERS) $(BLE_SCHEDULER_SOURCE) $(BLE_LINKER_SCRIPT) Makefile | $(BUILD) check-ble-sdk
-	$(CC) $(CPPFLAGS) $(BLE_SDK_CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DMOEPCB_BLE_RUNTIME -DMOEPCB_BLE_ROLE=MOEPCB_BLE_ROLE_CENTRAL $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) $(BLE_RUNTIME_BLE_SOURCES) $(BLE_RUNTIME_BLE_HARDWARE_SOURCES) $(BLE_SCHEDULER_SOURCE) $(STARTUP) -nostdlib -T$(BLE_LINKER_SCRIPT) $(BLE_SDK_LDFLAGS) -Wl,--gc-sections,-Map=$(BLE_RUNTIME_BLE_CENTRAL_TARGET).map -o $@
+$(BLE_RUNTIME_BLE_CENTRAL_TARGET).elf: $(BLE_RUNTIME_BLE_SOURCES) $(BLE_CENTRAL_RUNTIME_SOURCES) $(BLE_RUNTIME_BLE_HARDWARE_SOURCES) $(STARTUP) $(BLE_RUNTIME_BLE_HEADERS) $(BLE_CENTRAL_RUNTIME_HEADERS) $(BLE_SCHEDULER_SOURCE) $(BLE_LINKER_SCRIPT) Makefile | $(BUILD) check-ble-sdk
+	$(CC) $(CPPFLAGS) $(BLE_SDK_CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DMOEPCB_BLE_RUNTIME -DMOEPCB_BLE_CENTRAL_RUNTIME -DMOEPCB_BLE_ROLE=MOEPCB_BLE_ROLE_CENTRAL $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) $(BLE_RUNTIME_BLE_SOURCES) $(BLE_CENTRAL_RUNTIME_SOURCES) $(BLE_RUNTIME_BLE_HARDWARE_SOURCES) $(BLE_SCHEDULER_SOURCE) $(STARTUP) -nostdlib -T$(BLE_LINKER_SCRIPT) $(BLE_SDK_LDFLAGS) -Wl,--gc-sections,-Map=$(BLE_RUNTIME_BLE_CENTRAL_TARGET).map -o $@
 	@if $(CROSS_COMPILE)nm -n $@ | awk '$$3 == "BB_IRQHandler" && $$2 ~ /^[Tt]$$/ { found = 1 } END { exit found ? 0 : 1 }'; then \
 		echo "PASS: BLE BB_IRQHandler is a strong definition"; \
 	else \
