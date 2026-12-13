@@ -885,6 +885,14 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
             LED_Animation_DebugPixels(response);
             response += 18U;
             num += 18U;
+#ifdef MOEPCB_LED_SYNC
+            /* Preserve the RGB prefix. UINT32_MAX means no synced output. */
+            uint32_t frame = LED_Animation_LastSyncFrame();
+            *response++ = 0x62U;
+            for (unsigned shift = 0; shift < 32; shift += 8)
+                *response++ = (uint8_t)(frame >> shift);
+            num += 5U;
+#endif
           }
           else
           {

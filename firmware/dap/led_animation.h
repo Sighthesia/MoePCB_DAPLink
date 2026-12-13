@@ -35,6 +35,7 @@ void LED_Animation_SyncClear(void);
 uint8_t LED_Animation_SyncActive(void);
 uint32_t LED_Animation_SyncMillis(void);
 uint32_t LED_Animation_SyncFrame(void);
+uint32_t LED_Animation_LastSyncFrame(void);
 
 
 /* Milliseconds off the SysTick the frame clock already runs on. Exposed so

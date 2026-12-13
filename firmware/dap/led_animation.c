@@ -4390,8 +4390,26 @@ void LED_Animation_ResyncTimebase(void)
     LED_TickStart();
 }
 
+#ifdef MOEPCB_LED_SYNC
+uint32_t LED_Animation_LastSyncFrame(void)
+{
+    return sync_animation.active && sync_animation.rendered_frame != sync_animation.apply_frame
+        ? sync_animation.rendered_frame - 1U : UINT32_MAX;
+}
+#endif
+
 void LED_Animation_Service(void)
 {
+#if defined(MOEPCB_LED_SYNC) && !defined(CIRNO_LED_DIAG)
+    if (sync_animation.active)
+    {
+        /* Keep local time serviced without gating shared frames on SysTick. */
+        next_frame_ms = LED_Millis() + CIRNO_FRAME_MS;
+        if ((int32_t)(LED_Animation_SyncFrame() - sync_animation.rendered_frame) > 0)
+            AdvanceFrame();
+        return;
+    }
+#endif
     if ((int32_t)(LED_Millis() - next_frame_ms) < 0)
     {
         return;
