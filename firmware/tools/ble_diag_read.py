@@ -643,12 +643,12 @@ def main():
         if response is None:
             sys.exit(f"{path}: no response to 0x21")
         body = response[1:]
-        if len(body) < 16 or body[0] != 0x61:
+        if len(body) < 17 or body[0] != 0x61:
             sys.exit(f"{path}: no sync telemetry (not a sync image)")
-        state = body[1]
-        offset = int.from_bytes(body[2:6], "little", signed=True)
-        delay = int.from_bytes(body[6:10], "little")
-        frame = int.from_bytes(body[10:14], "little")
+        state = int.from_bytes(body[1:5], "little")
+        offset = int.from_bytes(body[5:9], "little", signed=True)
+        delay = int.from_bytes(body[9:13], "little")
+        frame = int.from_bytes(body[13:17], "little")
         names = ["OFF", "PROBING", "SETTING", "ACTIVE", "ERROR"]
         print(f"sync_state   {state}  {names[state] if state < len(names) else '?'}")
         print(f"offset_ms    {offset}")
