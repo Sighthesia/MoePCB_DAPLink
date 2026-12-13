@@ -361,16 +361,19 @@ static int peer_command_handler(uint8_t type, const uint8_t *request,
             uint32_t receive_ms = LED_Animation_SyncMillis();
             uint32_t send_ms = LED_Animation_SyncMillis();
             uint8_t i;
-            if ((request_len != 5U) || (*resp_len < 13U))
+            if ((request_len != 5U) || (*resp_len < 10U) ||
+                (send_ms - receive_ms > 255U))
             {
                 return -1;
             }
             resp_payload[0] = PEER_SYNC_PROBE_RSP;
             for (i = 0U; i < 4U; ++i) resp_payload[1U + i] = request[1U + i];
             put_u32(&resp_payload[5], receive_ms);
-            put_u32(&resp_payload[9], send_ms);
+            /* MTU 23 leaves 20 bytes after ATT, 10 after link framing.
+             * Encode t2 as elapsed processing time so the reply fits. */
+            resp_payload[9] = (uint8_t)(send_ms - receive_ms);
             *resp_type = MOEPCB_LINK_TYPE_COMMAND_RESPONSE;
-            *resp_len = 13U;
+            *resp_len = 10U;
             return 0;
         }
         if (request[0] == PEER_CMD_SYNC_SET)
@@ -461,8 +464,9 @@ static void peer_response_handler(uint8_t type, uint8_t seq,
         int32_t estimate;
         int32_t one_way;
         uint32_t round_trip;
-        if ((payload == NULL) || (len != 13U) ||
-            (payload[0] != PEER_SYNC_PROBE_RSP))
+        if ((payload == NULL) || ((len != 10U) && (len != 13U)) ||
+            (payload[0] != PEER_SYNC_PROBE_RSP) ||
+            (get_u32(&payload[1]) != g_sync_t0))
         {
             g_sync_waiting_probe = 0U;
             g_sync_state = MOEPCB_PEER_SYNC_ERROR;
@@ -471,7 +475,7 @@ static void peer_response_handler(uint8_t type, uint8_t seq,
         }
         t0 = get_u32(&payload[1]);
         t1 = get_u32(&payload[5]);
-        t2 = get_u32(&payload[9]);
+        t2 = (len == 10U) ? t1 + payload[9] : get_u32(&payload[9]);
         round_trip = t3 - t0;
         one_way = (int32_t)(t1 - t0) + (int32_t)(t2 - t3);
         estimate = one_way / 2;
