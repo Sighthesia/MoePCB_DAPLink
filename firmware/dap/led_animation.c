@@ -824,6 +824,8 @@ static uint8_t skip_ws2812_show;
 static uint8_t sync_local_saved;
 static uint8_t sync_local_pattern;
 static uint8_t sync_local_brightness;
+static uint8_t host_control_active, local_pattern, local_level, locate_frames;
+static void EndHostPreview(void);
 
 /* ---- frame pacing -------------------------------------------------------- */
 
@@ -3582,7 +3584,11 @@ static void RenderFrame(void)
      *
      * A confirmation never takes the strip over -- see press_lift in
      * LedUpdate() -- so this is the only thing that decides the backlight. */
-    Backlight_Set(((fury_active != 0U) || (lock_indicator != 0U)) ? 1U : 0U);
+    if (locate_frames)
+    {
+        Backlight_Set((locate_frames-- / 15U) & 1U);
+    }
+    else Backlight_Set(((fury_active != 0U) || (lock_indicator != 0U)) ? 1U : 0U);
 
     {
         if (boot_frames < CIRNO_BOOT_FRAMES)
@@ -3722,6 +3728,7 @@ static void AdvanceFrame(void)
 
 void LED_Animation_Init(void)
 {
+    host_control_active = locate_frames = 0U;
     uint8_t i;
 
     /* Also in the diagnostic build: the backlight is the board's only
@@ -3937,6 +3944,7 @@ static void ApplyPendingSyncAtFrame(uint32_t shared_frame)
 void LED_Animation_SyncSet(uint8_t mode, uint8_t level, uint16_t seed,
                            int32_t offset_ms, uint32_t shared_frame)
 {
+    EndHostPreview();
     if (mode >= LED_PATTERN_COUNT)
     {
         mode = LED_PATTERNICY;
@@ -3978,8 +3986,36 @@ void LED_Animation_SyncClear(void)
 #endif
 }
 
+uint8_t LED_Animation_DisplayPattern(void) { return pattern_mode; }
+uint8_t LED_Animation_DisplayBrightness(void) { return brightness; }
+void LED_Animation_HostLocate(void) { locate_frames = 180U; }
+
+static void EndHostPreview(void)
+{
+    if (!host_control_active) return;
+    host_control_active = 0U;
+    pattern_mode = local_pattern;
+    LED_Animation_SetBrightness(local_level);
+}
+
+int LED_Animation_HostControlSet(uint8_t mode, uint8_t level)
+{
+    if (mode == 255U) mode = pattern_mode;
+    if (level == 255U) level = brightness;
+    if (mode >= LED_PATTERN_COUNT || level > 3U) return -1;
+    if (sync_animation.active || sync_animation.pending) LED_Animation_SyncClear();
+    EndHostPreview();
+    local_pattern = pattern_mode;
+    local_level = brightness;
+    LED_Animation_SetPattern(mode);
+    LED_Animation_SetBrightness(level);
+    host_control_active = 1U;
+    return 0;
+}
+
 void LED_Animation_SetPattern(uint8_t mode)
 {
+    EndHostPreview();
     if (mode >= LED_PATTERN_COUNT)
     {
         mode = LED_PATTERNICY;
@@ -3996,6 +4032,7 @@ void LED_Animation_SetPattern(uint8_t mode)
 
 void LED_Animation_NextPattern(void)
 {
+    EndHostPreview();
 #ifdef MOEPCB_LED_SYNC
     /* A local skirt press is a local preference change: drop the peer's
      * palette first, then cycle from the saved local pattern. */
@@ -4027,6 +4064,7 @@ void LED_Animation_NextPattern(void)
 
 uint8_t LED_Animation_Pattern(void)
 {
+    if (host_control_active) return local_pattern;
 #ifdef MOEPCB_LED_SYNC
     return (sync_animation.active != 0U) ? sync_local_pattern
                                          : pattern_mode;
@@ -4037,6 +4075,7 @@ uint8_t LED_Animation_Pattern(void)
 
 uint8_t LED_Animation_Brightness(void)
 {
+    if (host_control_active) return local_level;
 #ifdef MOEPCB_LED_SYNC
     return (sync_animation.active != 0U) ? sync_local_brightness
                                          : brightness;
@@ -4047,6 +4086,7 @@ uint8_t LED_Animation_Brightness(void)
 
 void LED_Animation_SetBrightness(uint8_t level)
 {
+    EndHostPreview();
     uint8_t i;
 
     if (level > 3U)

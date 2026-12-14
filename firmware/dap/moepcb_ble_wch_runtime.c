@@ -63,7 +63,6 @@ static uint16_t g_peripheral_conn_handle;
  */
 static volatile uint8_t g_adv_user_enabled = 1U;
 
-static uint8_t g_att_device_name[MOEPCB_BLE_DEVICE_NAME_LEN];
 static uint8_t g_adv_data[MOEPCB_BLE_ADV_MAX_BYTES];
 static uint8_t g_scan_rsp_data[MOEPCB_BLE_ADV_MAX_BYTES];
 static uint8_t g_adv_data_len;
@@ -821,18 +820,6 @@ int MoEPCB_BleWchRuntimeInit(void)
 #endif
         (void)MoEPCB_BleProfileDeviceName(mac, sizeof(mac), g_device_name,
                                           sizeof(g_device_name));
-        g_att_device_name[0] = (uint8_t)g_device_name[0];
-        g_att_device_name[1] = (uint8_t)g_device_name[1];
-        g_att_device_name[2] = (uint8_t)g_device_name[2];
-        g_att_device_name[3] = (uint8_t)g_device_name[3];
-        g_att_device_name[4] = (uint8_t)g_device_name[4];
-        g_att_device_name[5] = (uint8_t)g_device_name[5];
-        g_att_device_name[6] = (uint8_t)g_device_name[6];
-        g_att_device_name[7] = (uint8_t)g_device_name[7];
-        g_att_device_name[8] = (uint8_t)g_device_name[8];
-        g_att_device_name[9] = (uint8_t)g_device_name[9];
-        g_att_device_name[10] = (uint8_t)g_device_name[10];
-        g_att_device_name[11] = 0U;
         (void)MoEPCB_BleProfileBuildAdvData(g_adv_data, sizeof(g_adv_data),
                                              &g_adv_data_len);
         (void)MoEPCB_BleProfileBuildScanRespData(g_device_name,
@@ -899,8 +886,8 @@ int MoEPCB_BleWchRuntimeInit(void)
             return -1;
         }
         status = GGS_SetParameter(GGS_DEVICE_NAME_ATT,
-                                  (uint8_t)sizeof(g_att_device_name),
-                                  g_att_device_name);
+                                  (uint8_t)(sizeof(g_device_name) - 1U),
+                                  (uint8_t *)g_device_name);
         if (status != SUCCESS)
         {
             ble_diag_fail(MOEPCB_BLE_STAGE_GGS_FAIL, (int32_t)status);

@@ -557,8 +557,18 @@ static void ChargeFromHold(uint32_t hold_ms)
 
 /* ---- public --------------------------------------------------------------- */
 
+static uint8_t lighting_confirmed;
+
+uint8_t Panel_Key_ConfirmLighting(void)
+{
+    if (menu_open || lighting_confirmed || !Key_Input_Active()) return 0U;
+    lighting_confirmed = 1U;
+    return 1U;
+}
+
 void Panel_Key_Init(void)
 {
+    lighting_confirmed = 0U;
     last_action = PANEL_KEY_ACTION_NONE;
     tier_flashed = 0U;
     blink_left = 0U;
@@ -638,6 +648,11 @@ void Panel_Key_Service(void)
 
     if (Key_Input_Released() != 0U)
     {
+        if (lighting_confirmed)
+        {
+            lighting_confirmed = 0U;
+            return;
+        }
         uint32_t hold_ms = Key_Input_HoldMillis();
         uint8_t long_press = (hold_ms >= (uint32_t)PANEL_KEY_MENU_HOLD_MS) ? 1U : 0U;
 

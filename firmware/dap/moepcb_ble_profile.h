@@ -35,7 +35,7 @@ typedef void (*moepcb_ble_rx_cb_t)(const uint8_t *data, uint16_t len);
 #define MOEPCB_BLE_ADV_MAX_BYTES 31U
 
 /* "MoEPCB-" (7) + 4 hex digits + NUL. */
-#define MOEPCB_BLE_DEVICE_NAME_LEN 12U
+#define MOEPCB_BLE_DEVICE_NAME_LEN 20U
 
 /* Standard GATT characteristic property bits used by the table descriptor. */
 #define MOEPCB_BLE_CHAR_PROP_WRITE_WITHOUT_RESPONSE 0x04U

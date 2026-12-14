@@ -76,8 +76,6 @@ int MoEPCB_BleProfileDeviceName(const uint8_t *uid, uint8_t uid_len,
                                 char *out, uint8_t out_size)
 {
     uint8_t index = 0U;
-    uint8_t hi_byte = 0U;
-    uint8_t lo_byte = 0U;
     uint8_t prefix_len = 0U;
     const char *prefix = MOEPCB_BLE_DEVICE_NAME_PREFIX;
 
@@ -85,12 +83,11 @@ int MoEPCB_BleProfileDeviceName(const uint8_t *uid, uint8_t uid_len,
     {
         return -1;
     }
-    /* Prefix is project-owned, but bound it anyway so a future longer
-     * prefix cannot overrun the "XXXX\0" tail. */
+    /* Keep enough space for the complete six-byte identity suffix. */
     while (prefix[prefix_len] != '\0')
     {
         prefix_len++;
-        if (prefix_len > (uint8_t)(MOEPCB_BLE_DEVICE_NAME_LEN - 5U))
+        if (prefix_len > (uint8_t)(MOEPCB_BLE_DEVICE_NAME_LEN - 13U))
         {
             return -1;
         }
@@ -100,20 +97,13 @@ int MoEPCB_BleProfileDeviceName(const uint8_t *uid, uint8_t uid_len,
         out[index] = prefix[index];
         index++;
     }
-    if ((uid != 0) && (uid_len >= 2U))
+    for (index = 0U; index < 6U; ++index)
     {
-        hi_byte = uid[(uint8_t)(uid_len - 2U)];
-        lo_byte = uid[(uint8_t)(uid_len - 1U)];
+        uint8_t value = ((uid != 0) && (uid_len >= 6U)) ? uid[index] : 0U;
+        out[7U + index * 2U] = (char)hex_digit((uint8_t)(value >> 4U));
+        out[8U + index * 2U] = (char)hex_digit((uint8_t)(value & 0x0FU));
     }
-    else if ((uid != 0) && (uid_len == 1U))
-    {
-        lo_byte = uid[0];
-    }
-    out[7] = (char)hex_digit((uint8_t)(hi_byte >> 4U));
-    out[8] = (char)hex_digit((uint8_t)(hi_byte & 0x0FU));
-    out[9] = (char)hex_digit((uint8_t)(lo_byte >> 4U));
-    out[10] = (char)hex_digit((uint8_t)(lo_byte & 0x0FU));
-    out[11] = '\0';
+    out[19] = '\0';
     return 0;
 }
 

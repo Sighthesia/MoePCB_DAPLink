@@ -55,8 +55,8 @@ int main(void)
 {
     const moepcb_ble_gatt_table_t *table;
     char name[MOEPCB_BLE_DEVICE_NAME_LEN];
-    char small_name[11];
-    uint8_t uid4[4] = { 0x12U, 0x34U, 0x56U, 0x78U };
+    char small_name[MOEPCB_BLE_DEVICE_NAME_LEN - 1U];
+    uint8_t uid6[6] = { 0x12U, 0x34U, 0x56U, 0x78U, 0x9AU, 0xBCU };
     uint8_t uid1[1] = { 0xABU };
     uint8_t adv[31];
     uint8_t adv_guard[32];
@@ -91,15 +91,15 @@ int main(void)
     assert(table->max_connections == 1U);
 
     /* 3: device-name derivation. */
-    assert(MoEPCB_BleProfileDeviceName(uid4, 4U, name, sizeof(name)) == 0);
-    assert(strcmp(name, "MoEPCB-5678") == 0);
+    assert(MoEPCB_BleProfileDeviceName(uid6, 6U, name, sizeof(name)) == 0);
+    assert(strcmp(name, "MoEPCB-123456789ABC") == 0);
     assert(MoEPCB_BleProfileDeviceName(uid1, 1U, name, sizeof(name)) == 0);
-    assert(strcmp(name, "MoEPCB-00AB") == 0);
+    assert(strcmp(name, "MoEPCB-000000000000") == 0);
     assert(MoEPCB_BleProfileDeviceName(0, 0U, name, sizeof(name)) == 0);
-    assert(strcmp(name, "MoEPCB-0000") == 0);
-    assert(MoEPCB_BleProfileDeviceName(uid4, 4U, small_name,
+    assert(strcmp(name, "MoEPCB-000000000000") == 0);
+    assert(MoEPCB_BleProfileDeviceName(uid6, 6U, small_name,
                                        sizeof(small_name)) == -1);
-    assert(MoEPCB_BleProfileDeviceName(uid4, 4U, 0, sizeof(name)) == -1);
+    assert(MoEPCB_BleProfileDeviceName(uid6, 6U, 0, sizeof(name)) == -1);
 
     /* 4: advertising payload layout (29 bytes). */
     memset(adv, 0, sizeof(adv));
@@ -120,11 +120,11 @@ int main(void)
     assert(MoEPCB_BleProfileBuildAdvData(0, sizeof(adv), &written) == -1);
 
     /* 5: scan response carries the full name. */
-    assert(MoEPCB_BleProfileBuildScanRespData("MoEPCB-5678", scan,
+    assert(MoEPCB_BleProfileBuildScanRespData("MoEPCB-123456789ABC", scan,
                                               sizeof(scan), &written) == 0);
-    assert(written == 13U);
-    assert(scan[0] == 12U && scan[1] == 0x09U);
-    assert(memcmp(&scan[2], "MoEPCB-5678", 11) == 0);
+    assert(written == 21U);
+    assert(scan[0] == 20U && scan[1] == 0x09U);
+    assert(memcmp(&scan[2], "MoEPCB-123456789ABC", 19) == 0);
     {
         char long_name[31];
         memset(long_name, 'N', 30);
@@ -134,7 +134,7 @@ int main(void)
                                                   &written) == -1);
         assert(MoEPCB_BleProfileBuildScanRespData(0, scan, sizeof(scan),
                                                   &written) == -1);
-        assert(MoEPCB_BleProfileBuildScanRespData("MoEPCB-5678", scan, 12U,
+        assert(MoEPCB_BleProfileBuildScanRespData("MoEPCB-123456789ABC", scan, 20U,
                                                   &written) == -1);
     }
 

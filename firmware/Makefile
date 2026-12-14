@@ -268,6 +268,15 @@ test-moepcb-peer-link: $(MOEPCB_PEER_LINK_HOST_TEST)
 $(MOEPCB_PEER_LINK_HOST_TEST): $(DAP_DIR)/moepcb_peer_link.c $(DAP_DIR)/moepcb_peer_link.h $(DAP_DIR)/led_animation.h $(DAP_DIR)/touch_input.h tools/test_moepcb_peer_link.c | $(BUILD)
 	$(MOEPCB_LINK_HOST_CC) $(MOEPCB_LINK_HOST_CFLAGS) -I$(DAP_DIR) -DMOEPCB_BLE_ROLE=MOEPCB_BLE_ROLE_PERIPHERAL $(DAP_DIR)/moepcb_peer_link.c tools/test_moepcb_peer_link.c -o $@
 
+MOEPCB_DEVICE_ID_HOST_TEST := $(BUILD)/moepcb_device_id_host_test
+
+.PHONY: test-moepcb-device-id
+test-moepcb-device-id: $(MOEPCB_DEVICE_ID_HOST_TEST)
+	$<
+
+$(MOEPCB_DEVICE_ID_HOST_TEST): $(DAP_DIR)/moepcb_device_id.c $(DAP_DIR)/moepcb_device_id.h tools/test_moepcb_device_id.c | $(BUILD)
+	$(MOEPCB_LINK_HOST_CC) $(MOEPCB_LINK_HOST_CFLAGS) -DMOEPCB_DEVICE_ID_HOST_TEST -I$(DAP_DIR) $(DAP_DIR)/moepcb_device_id.c tools/test_moepcb_device_id.c -o $@
+
 MOEPCB_BLE_PROFILE_HOST_TEST := $(BUILD)/moepcb_ble_profile_host_test
 
 test-moepcb-ble-profile: $(MOEPCB_BLE_PROFILE_HOST_TEST)
@@ -524,6 +533,7 @@ USB_DAP_NATIVE_RUNTIME_SOURCES := $(DAP_DIR)/usb_dap_native_runtime_main.c \
                                    $(DAP_DIR)/touch_input.c \
                                    $(DAP_DIR)/key_input.c \
                                    $(DAP_DIR)/panel_key.c \
+                                   $(DAP_DIR)/moepcb_device_id.c \
                                    $(DAP_DIR)/config_store.c \
                                    $(DAP_DIR)/backlight.c \
                                    $(DAP_DIR)/ws2812.c \
@@ -566,6 +576,7 @@ USB_DAP_NATIVE_RUNTIME_HEADERS := $(DAP_DIR)/usb_personality.h \
                                   $(DAP_DIR)/touch_input.h \
                                   $(DAP_DIR)/key_input.h \
                                   $(DAP_DIR)/panel_key.h \
+                                  $(DAP_DIR)/moepcb_device_id.h $(DAP_DIR)/moepcb_control.h \
                                   $(DAP_DIR)/config_store.h \
                                   $(DAP_DIR)/backlight.h \
                                   $(DAP_DIR)/usb_dap_v2.h \
@@ -593,7 +604,7 @@ USB_DAP_NATIVE_RUNTIME_HEADERS := $(DAP_DIR)/usb_personality.h \
 # swaps in the Note On path. Only the usb-dap-native-runtime-midi rule may set
 # it. Never pass it to an image that also links usb_dap_v2.c: two definitions of
 # USB_DAP_V2_OnEp3Out would collide and the descriptor would describe neither.
-RUNTIME_DEFS := -DREIMU_DAP_V2
+RUNTIME_DEFS := -DREIMU_DAP_V2 -DMOEPCB_RUNTIME_DEVICE_ID
 
 $(USB_DAP_NATIVE_RUNTIME_TARGET).elf: $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(USB_DAP_NATIVE_RUNTIME_HEADERS) Link.ld Makefile | $(BUILD) check-sdk
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) $(USB_DAP_NATIVE_RUNTIME_SOURCES) $(STARTUP) $(DAP_LDFLAGS) -Wl,-Map=$(USB_DAP_NATIVE_RUNTIME_TARGET).map -o $@

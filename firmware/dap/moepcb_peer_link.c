@@ -11,6 +11,8 @@
 #include "moepcb_ble_wch.h"
 #include "moepcb_wireless_link.h"
 #include "touch_input.h"
+#include "moepcb_control.h"
+#include "panel_key.h"
 
 /* Frame payloads.  Version 1 is the only one defined; a peer that sends a
  * newer version is ignored rather than guessed at. */
@@ -18,6 +20,7 @@
 #define PEER_HEARTBEAT_VERSION 0x01U
 #define PEER_CMD_HELLO       0x01U
 #define PEER_CMD_WINK        0x02U
+#define PEER_CMD_HOST_LIGHTING 0x30U
 #define PEER_CMD_SYNC_PROBE  0x10U
 #define PEER_CMD_SYNC_SET    0x11U
 #define PEER_SYNC_PROBE_RSP  0x12U
@@ -406,6 +409,22 @@ static int peer_command_handler(uint8_t type, const uint8_t *request,
             *resp_type = MOEPCB_LINK_TYPE_COMMAND_RESPONSE;
             *resp_len = 1U;
             peer_mark_active(now);
+            return 0;
+        }
+        if (request[0] == 0x31U && request_len == 1U && *resp_len >= 8U)
+        {
+            MoEPCB_IdentityReply(resp_payload);
+            *resp_type = MOEPCB_LINK_TYPE_COMMAND_RESPONSE;
+            *resp_len = 8U;
+            return 0;
+        }
+        if (request[0] == PEER_CMD_HOST_LIGHTING)
+        {
+            if (request_len != 5U || *resp_len < 4U || !MoEPCB_LightValid(request + 1))
+                return -1;
+            MoEPCB_LightReply(request + 1, Panel_Key_ConfirmLighting(), resp_payload);
+            *resp_type = MOEPCB_LINK_TYPE_COMMAND_RESPONSE;
+            *resp_len = 4U;
             return 0;
         }
         if (request[0] == PEER_CMD_WINK)

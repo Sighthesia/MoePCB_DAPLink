@@ -112,6 +112,10 @@ extern const uint8_t MyLangDescr[];
 extern const uint8_t MyManuInfo[];
 extern const uint8_t MyProdInfo[];
 extern const uint8_t MySerNumInfo[];
+#ifdef MOEPCB_RUNTIME_DEVICE_ID
+extern uint8_t MoEPCB_SerialNumberDescriptor[26];
+void MoEPCB_UsbSerialNumberInit(void);
+#endif
 extern const uint8_t  MyHIDReportDesc[];
 #ifdef REIMU_DAP_V2
 extern const uint8_t MyDapV2Info[];

@@ -126,6 +126,7 @@ void Panel_Key_AnnounceBlink(uint8_t times);
  * strip is currently showing a menu, e.g. a diagnostic that wants to avoid
  * misreading the menu as a pattern. */
 uint8_t Panel_Key_MenuOpen(void);
+uint8_t Panel_Key_ConfirmLighting(void);
 uint8_t Panel_Key_MenuCursor(void);
 
 /* The live settings. The boot path needs them before the main loop starts, and

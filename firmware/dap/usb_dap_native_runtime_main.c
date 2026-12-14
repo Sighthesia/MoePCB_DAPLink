@@ -118,6 +118,7 @@ int main(void)
      * side. Non-BLE images keep their original order unchanged (this block is
      * the only place the order differs, and they do not compile it). */
     USBFS_RCC_Init();
+    MoEPCB_UsbSerialNumberInit();
 #ifdef REIMU_MIDI_MODE
     /* Before the device is enabled: Init() only touches the interpretation
      * ring, and doing it first means the first note of the first session

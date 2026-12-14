@@ -12,6 +12,9 @@
 *******************************************************************************/
 
 #include "usb_hid_probe_desc.h"
+#ifdef MOEPCB_RUNTIME_DEVICE_ID
+#include "moepcb_device_id.h"
+#endif
 
 #ifdef REIMU_DUAL_TRANSPORT
 /* The active personality is the one thing this file cannot decide for itself:
@@ -79,15 +82,11 @@ const uint8_t  MyDevDescr[] =
     0x00, DEF_IC_PRG_VER,                               // bcdDevice 1.00
     0x01,                                               // iManufacturer (String Index)
     0x02,                                               // iProduct (String Index)
-    0x00,                                               // iSerialNumber: none on purpose.
-                                                        // Every unit shares VID:PID
-                                                        // 1a86:8019, so a fixed serial
-                                                        // would collide as soon as two
-                                                        // probes are attached. Select by
-                                                        // cmsis_dap_vid_pid instead.
-                                                        // MySerNumInfo stays defined for
-                                                        // the other images' linker
-                                                        // layout but is never referenced.
+#ifdef MOEPCB_RUNTIME_DEVICE_ID
+    0x03, /* Factory MAC encoded before USB attach */
+#else
+    0x00,
+#endif
     0x01,                                               // bNumConfigurations 1
 };
 
@@ -480,7 +479,7 @@ const uint8_t  MyManuInfo[] =
 
 /* Product Information */
 /* Must read "Cirno CMSIS-DAP": hosts show this in lsusb/pyocd list, and it is
- * the only human-readable probe identity now that iSerialNumber is 0.
+ * the human-readable probe identity.
  * "Cirno CMSIS-DAP" is 15 characters, so bLength = 2 + 2*15 = 0x20.
  * pyocd still recognises the probe (VID:PID 1a86:8019 is known); select it
  * with cmsis_dap_vid_pid, never by serial. */
@@ -495,6 +494,28 @@ const uint8_t  MySerNumInfo[] =
     0x16, 0x03, '0', 0, '1', 0, '2', 0, '3', 0, '4', 0, '5', 0
               , '6', 0, '7', 0, '8', 0, '9', 0
 };
+#ifdef MOEPCB_RUNTIME_DEVICE_ID
+uint8_t MoEPCB_SerialNumberDescriptor[26] = { 0x1AU, 0x03U };
+void MoEPCB_UsbSerialNumberInit(void)
+{
+    uint8_t identity[6] = { 0U };
+    uint8_t i;
+    static const char digits[] = "0123456789ABCDEF";
+    if (MoEPCB_DeviceIdRead(identity) != 0)
+    {
+        MoEPCB_SerialNumberDescriptor[0] = 2U;
+        return;
+    }
+    for (i = 0U; i < 6U; ++i)
+    {
+        uint8_t value = identity[i];
+        MoEPCB_SerialNumberDescriptor[2U + i * 4U] = (uint8_t)digits[value >> 4U];
+        MoEPCB_SerialNumberDescriptor[3U + i * 4U] = 0U;
+        MoEPCB_SerialNumberDescriptor[4U + i * 4U] = (uint8_t)digits[value & 0x0FU];
+        MoEPCB_SerialNumberDescriptor[5U + i * 4U] = 0U;
+    }
+}
+#endif
 
 #if defined(REIMU_DUAL_TRANSPORT)
 /* Both index-4 names, because both configurations are in this image.

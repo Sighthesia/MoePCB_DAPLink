@@ -33,6 +33,7 @@
 #include "panel_key.h"
 #include "touch_input.h"
 #include "key_input.h"
+#include "moepcb_control.h"
 
 /* Touch telemetry is present only in the runtime image. Keep these weak so
  * every other image that shares DAP_vendor.c still links without pulling the
@@ -203,6 +204,8 @@ file to the MDK-ARM project under the file group Configuration.
 #define CONFIG_DIAG_STATE            0x1AU   /* 保存计数器 + 内存中的实时设置 */
 #define LED_DIAG_STATE               0x1BU   /* 灯效渲染实时值（见 led_animation.h） */
 #define KEY_DIAG_CLEAR_LATCHES       0x1CU   /* 清按键锁存（配合 0x1B 用） */
+#define MOEPCB_DEVICE_ID             0x22U   /* 读取六字节工厂设备标识 */
+#define MOEPCB_LED_CONTROL           0x23U   /* 临时设置图案/亮度/定位 */
 
 static uint8_t touch_diag_available(void)
 {
@@ -900,6 +903,19 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
             num += 1U;
           }
           break;
+
+#ifdef MOEPCB_RUNTIME_DEVICE_ID
+        case MOEPCB_DEVICE_ID:
+          MoEPCB_IdentityReply(response);
+          num += (1U << 16) | 8U;
+          break;
+
+        case MOEPCB_LED_CONTROL:
+          /* request now points at the subcommand, not the command ID. */
+          MoEPCB_LightReply(request + 2, request[1] == 0xA5U, response);
+          num += (6U << 16) | 4U;
+          break;
+#endif
 
         case LED_DIAG_STATE:
           /* 「灯效不动」已经排查了五轮，每一轮都是靠宿主仿真论证代码正确，

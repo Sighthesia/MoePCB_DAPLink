@@ -39,6 +39,9 @@ static int g_led_events;
 static uint8_t g_head_active;
 static uint8_t g_transport_connected = 1U;
 static uint8_t g_tx_subscribed = 1U;
+static uint8_t g_host_pattern = 3U;
+static uint8_t g_host_brightness = 1U;
+static int g_host_control_calls;
 
 uint32_t LED_Animation_Millis(void)
 {
@@ -47,12 +50,12 @@ uint32_t LED_Animation_Millis(void)
 
 uint8_t LED_Animation_Pattern(void)
 {
-    return 3U;
+    return g_host_pattern;
 }
 
 uint8_t LED_Animation_Brightness(void)
 {
-    return 1U;
+    return g_host_brightness;
 }
 
 uint32_t LED_Animation_SyncMillis(void)
@@ -73,6 +76,22 @@ void LED_Animation_SyncSet(uint8_t pattern, uint8_t brightness, uint16_t seed,
 void LED_Animation_SyncClear(void)
 {
 }
+
+int LED_Animation_HostControlSet(uint8_t pattern, uint8_t level)
+{
+    if (pattern >= LED_PATTERN_COUNT || level > 3U) return -1;
+    g_host_pattern = pattern;
+    g_host_brightness = level;
+    g_host_control_calls++;
+    return 0;
+}
+
+static uint8_t confirm;
+uint8_t Panel_Key_ConfirmLighting(void) { return confirm; }
+int MoEPCB_DeviceIdRead(uint8_t *id) { memset(id, 42, 6); return 0; }
+uint8_t LED_Animation_DisplayPattern(void) { return g_host_pattern; }
+uint8_t LED_Animation_DisplayBrightness(void) { return g_host_brightness; }
+void LED_Animation_HostLocate(void) { }
 
 uint8_t LED_Animation_SyncActive(void)
 {
@@ -270,6 +289,30 @@ int main(void)
         CHECK(MoEPCB_PeerLinkDiag(DIAG_WINK_RX) == 1U);
         MoEPCB_PeerLinkService();
         CHECK(g_led_events == before + 1);
+    }
+
+    /* Host lighting command is versioned, bounded, and returns applied state. */
+    {
+        uint8_t host_led[5] = { 0x30U, 1U, 4U, 2U, 1U };
+        uint8_t query = 0x31U;
+        response_len = sizeof(response);
+        CHECK(send_command(MOEPCB_LINK_TYPE_COMMAND, &query, 1, &response_type, response, &response_len) == 0);
+        CHECK(response_len == 8 && response[0] == 0x64 && response[7] == 42);
+        CHECK(send_command(MOEPCB_LINK_TYPE_COMMAND, host_led, 5, &response_type, response, &response_len) == 0);
+        CHECK(response[1] == 0 && g_host_control_calls == 0);
+        confirm = 1;
+        response_len = sizeof(response);
+        CHECK(send_command(MOEPCB_LINK_TYPE_COMMAND, host_led, sizeof(host_led),
+                           &response_type, response, &response_len) == 0);
+        CHECK(response_type == MOEPCB_LINK_TYPE_COMMAND_RESPONSE);
+        CHECK(response_len == 4U && response[0] == 0x65U && response[1] == 1U);
+        CHECK(response[2] == 4U && response[3] == 2U);
+        CHECK(g_host_pattern == 4U && g_host_brightness == 2U);
+        CHECK(g_host_control_calls == 1);
+        host_led[2] = 7U;
+        CHECK(send_command(MOEPCB_LINK_TYPE_COMMAND, host_led, sizeof(host_led),
+                           &response_type, response, &response_len) < 0);
+        CHECK(g_host_control_calls == 1);
     }
 
     /* Silence for longer than the timeout marks the peer absent. */

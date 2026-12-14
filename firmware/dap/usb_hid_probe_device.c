@@ -11,6 +11,9 @@
 *******************************************************************************/
 
 #include "usb_hid_probe_device.h"
+#ifdef MOEPCB_RUNTIME_DEVICE_ID
+#include "usb_hid_probe_desc.h"
+#endif
 #include "usb_hid_probe_class.h"
 #include "usb_dap_v2.h"
 #include "usb_cdc_acm.h"
@@ -1003,8 +1006,13 @@ void USBFS_IRQHandler_C( void )
 
                                         /* Descriptor 3, Serial-number String descriptor */
                                         case DEF_STRING_DESC_SERN:
+#ifdef MOEPCB_RUNTIME_DEVICE_ID
+                                            pUSBFS_Descr = MoEPCB_SerialNumberDescriptor;
+                                            len = MoEPCB_SerialNumberDescriptor[0];
+#else
                                             pUSBFS_Descr = MySerNumInfo;
                                             len = DEF_USBD_SN_DESC_LEN;
+#endif
                                             break;
 #if defined(REIMU_MIDI_MODE)
                                             /* String descriptor 4 in a MIDI

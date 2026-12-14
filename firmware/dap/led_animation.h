@@ -94,6 +94,12 @@ void LED_Animation_SetBrightness(uint8_t level);
 void LED_Animation_AddBrightness(void);
 uint8_t LED_Animation_Brightness(void);
 
+/* Display state includes temporary controls. Regular getters retain local preferences. */
+int LED_Animation_HostControlSet(uint8_t mode, uint8_t level);
+uint8_t LED_Animation_DisplayPattern(void);
+uint8_t LED_Animation_DisplayBrightness(void);
+void LED_Animation_HostLocate(void);
+
 /* Angry: the global mood overlay, the equivalent of MoePCB::angry(bool). A
  * non-zero value starts a gauge that, while it rises:
  *
