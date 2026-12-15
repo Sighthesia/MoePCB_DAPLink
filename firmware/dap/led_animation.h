@@ -89,9 +89,10 @@ void LED_Activity_Event(void);
  * levels do not scale relative to each other -- at level 0 some patterns are
  * nearly invisible by design, exactly as in the reference.
  *
- * LED_Animation_AddBrightness() cycles 0 -> 1 -> 2 -> 3 -> 0 and applies the
- * change immediately rather than easing it; it is the hook the head touch
- * (PC5) rising edge calls. Level 1 is the power-up default.
+ * LED_Animation_AddBrightness() cycles 0 -> 1 -> 2 -> 3 -> 0; it is the hook
+ * the head touch (PC5) rising edge calls. Unlike the reference's hard switch,
+ * the displayed level eases over ~0.3 s of 10 ms frames so all styles share
+ * the same continuous transition. Level 1 is the power-up default.
  */
 void LED_Animation_SetBrightness(uint8_t level);
 void LED_Animation_AddBrightness(void);

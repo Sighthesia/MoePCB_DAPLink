@@ -170,11 +170,14 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
  *
  * This is the one pattern that carries information rather than decoration: it
  * is driven by real DAP traffic, so the strip says what the probe is doing.
- * Stage selection follows the reference's gauge exactly --
+ * Stage selection starts from the reference's gauge split --
  *   gauge 0            -> the selected pattern runs normally
  *   0 < gauge < 40     -> charge: the whole strip winds up to orange
  *   gauge >= 40        -> release: a bright pulse travels the chain and one
  *                         LED is pinned super-bright (hakkero)
+ * Once release starts it stays latched until the gauge reaches zero, so the
+ * tail cannot switch palettes mid-fade; the overlay itself crossfades against
+ * the selected pattern (see AdvanceActivityPresentation).
  *
  * The gauge decays one step per frame, so the strip falls back to the selected
  * pattern about 0.6 s after the last command. TALK_GAIN is set so that a host
@@ -186,26 +189,47 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
 #define CIRNO_ACTIVITY_TALK_GAIN      3U
 
 /* masterspark_charge(): the whole strip ramps to 80 in orange. The reference
- * writes V_raw directly here, bypassing its own interpolation, precisely so
- * the build-up is a linear ramp rather than an exponential settle -- hence the
- * explicit step and the snap. */
+ * writes V_raw directly with a 4-level step at 50 Hz; this board keeps the
+ * 80-level peak but smooths the ramp at 100 Hz (see the deliberate-deviation
+ * block below). */
 #define CIRNO_ACTIVITY_CHARGE_VALUE   80U
-#define CIRNO_ACTIVITY_CHARGE_STEP    4U
 #define CIRNO_ACTIVITY_CHARGE_SAT     220U
 #define CIRNO_ACTIVITY_CHARGE_HUE_MIN 30U
 #define CIRNO_ACTIVITY_CHARGE_HUE_SPAN 60U
 
+/* Cooperative charge presentation is deliberately smoother than the reference's
+ * masterspark_charge(), which rewrites a random H[] on every LED every frame and
+ * steps V_raw by 4 per 50 Hz frame. On the board that reads as a flicker at a
+ * low refresh rate; the user asked for a continuous, steady warm-up instead.
+ *
+ * The charge now uses the same 100 Hz frame clock as every other effect:
+ *   - brightness is carried in 1/256 V units and eased toward the gauge target,
+ *     so the 100 ms steps in Touch_Input_ChargeLevel() are interpolated every
+ *     frame instead of becoming a staircase;
+ *   - each LED keeps a fixed warm hue in the reference's 30..90 degree band,
+ *     plus a slow spatial wave, so nothing jumps to a new random colour per
+ *     frame;
+ *   - entering and leaving the activity overlay crossfades over about 160 ms
+ *     instead of cutting straight between pattern and charge. */
+#define CIRNO_ACTIVITY_CHARGE_SMOOTH_DIV  8U
+#define CIRNO_ACTIVITY_CHARGE_MAX_STEP_Q8 512U  /* at most 2 V-levels/frame */
+#define CIRNO_ACTIVITY_RELEASE_SMOOTH_DIV 8U
+#define CIRNO_ACTIVITY_RELEASE_MAX_STEP_Q8 1024U /* at most 4 V-levels/frame */
+#define CIRNO_ACTIVITY_RELEASE_PULSE_WIDTH 8U   /* 8 frames each side of peak */
+#define CIRNO_ACTIVITY_CHARGE_WAVE_HALF   40U  /* 0.4 s each way (0.8 s period) */
+#define CIRNO_ACTIVITY_CHARGE_WAVE_STEPS  40U  /* ~9 degrees of slow hue drift */
+#define CIRNO_ACTIVITY_FADE_STEP          16U  /* 255/16 = 16 frames = 160 ms */
+
 /* masterspark(): one 0.4 s pulse period at 100 Hz (the reference's 20 frames at
- * 50 Hz, doubled to hold the same duration). Three branches per LED, offset by
- * a per-LED phase, which is what makes the pulse travel. */
+ * 50 Hz, doubled to hold the same duration). Per-LED phase offset makes the
+ * pulse travel; the reference's one-frame full-bright branches are replaced by
+ * a smoothed triangular peak (deliberate deviation, documented above the
+ * release renderer). */
 #define CIRNO_ACTIVITY_PULSE_PERIOD   40U
-#define CIRNO_ACTIVITY_PULSE_BRIGHT   0U  /* full-strength colour hit  */
-#define CIRNO_ACTIVITY_PULSE_WHITE    4U  /* white, sometimes full hue */
 #define CIRNO_ACTIVITY_PULSE_BASE     80U
 #define CIRNO_ACTIVITY_PULSE_HUE      10U
 #define CIRNO_ACTIVITY_PULSE_HUE_MIN  30U
 #define CIRNO_ACTIVITY_PULSE_HUE_SPAN 30U
-#define CIRNO_ACTIVITY_PULSE_RANDOM_ODDS 7U /* 1 in 7 whites go full colour */
 
 /* hakkero: the one LED that goes super-bright for the whole release. The
  * reference puts it at phase 1 of the wave, i.e. second along the chain. */
@@ -434,6 +458,13 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
  * LedUpdate(). */
 #define CIRNO_VAL_EASE_DIV       8U
 #define CIRNO_VAL_EASE_MAX_STEP  8U
+
+/* Frames for which a brightness change runs the chase on every board frame
+ * even for the 50 Hz-gated styles (icy / STAR-B). Without this the fade would
+ * advance on only every other frame while those styles hold the off beat, and
+ * the brightness transition would feel slower and less fluid than the other
+ * effects -- exactly the mismatch the user asked to avoid. */
+#define CIRNO_BRIGHTNESS_EASE_FRAMES 32U
 
 /* The most a confirmation may ADD to a lit LED, in half-levels (200 = 100 V).
  *
@@ -755,6 +786,7 @@ static uint8_t menu_breath;   /* cursor breath offset, 0..CIRNO_MENU_BREATH_DEPT
  * Armed only by LED_Animation_Acknowledge(), i.e. only by a panel gesture, so
  * pattern changes keep their cut. */
 static uint8_t hue_ease_frames;
+static uint8_t brightness_ease_frames;
 
 /* Frames remaining of a menu OPEN or CLOSE transition.
  *
@@ -791,7 +823,19 @@ static uint8_t general_cnt;
 static uint8_t activity_gauge;
 static uint8_t local_charge_gauge;
 static uint8_t remote_charge_gauge;
-static uint8_t charge_level[WS2812_LED_COUNT];
+
+/* Activity presentation state. The activity stage renders into its own target
+ * arrays instead of cmd_* so RenderFrame() can keep rendering the selected
+ * pattern underneath; LedUpdate() blends the two RGB outputs with
+ * activity_mix. That gives the charge effect a real crossfade in both
+ * directions, and lets the normal pattern keep its own chase state while the
+ * overlay is visible. */
+static uint16_t activity_hue[WS2812_LED_COUNT];
+static uint8_t activity_sat[WS2812_LED_COUNT];
+static uint8_t activity_val[WS2812_LED_COUNT];
+static uint8_t activity_mix;
+static uint8_t activity_release_latched;
+static uint16_t activity_level_q8[WS2812_LED_COUNT];
 
 /* Ripple state, only live in LED_PATTERN_RIPPLE. */
 static uint8_t decay_phase;
@@ -1520,6 +1564,27 @@ static void LedUpdate(void)
             raw_val_half[i] = (uint16_t)((int16_t)raw_val_half[i] + eased);
             value_fraction[i] = 0U;
         }
+        else if (brightness_ease_frames != 0U)
+        {
+            /* A brightness change is a deliberate fade in its own right, and
+             * it must look the same on every pattern: advance the level target
+             * every 10 ms frame, evenly, over CIRNO_BRIGHTNESS_EASE_FRAMES.
+             * Dividing by the remaining frames makes the whole transition
+             * finish on the last frame instead of leaving an exponential tail.
+             * This runs before the style's reference-chase gate so icy and
+             * STAR-B also move at the 100 Hz display rate during the fade. */
+            int16_t div = (int16_t)brightness_ease_frames;
+            int16_t eased = (delta > 0)
+                                ? (int16_t)((delta + div - 1) / div)
+                                : (int16_t)((delta - div + 1) / div);
+
+            if ((eased == 0) && (delta != 0))
+            {
+                eased = (delta > 0) ? 1 : -1;
+            }
+            raw_val_half[i] = (uint16_t)((int16_t)raw_val_half[i] + eased);
+            value_fraction[i] = 0U;
+        }
         else if (reference_chase == CHASE_REFERENCE)
         {
             int32_t actual = (int32_t)raw_val_half[i] * 256 + value_fraction[i];
@@ -2070,6 +2135,52 @@ static void LedUpdate(void)
 
         ColorFromHue(raw_hue[i], raw_sat[i],
                      (uint8_t)(draw_half / 2U), &red, &green, &blue);
+
+        /* Activity overlay: blend the already-chased base output toward the
+         * activity stage's own RGB. Blending finished RGB is deliberate here:
+         * the charge ramp must stay immediate and smooth at the frame rate, not
+         * be slowed again by the pattern chase, and the pattern keeps its own
+         * raw state underneath so leaving the overlay lands on a live pattern. */
+        if ((activity_mix != 0U) &&
+            (boot_frames >= CIRNO_BOOT_FRAMES) &&
+            (menu_active == 0U))
+        {
+            uint16_t act_hue = activity_hue[i];
+            uint8_t act_sat = activity_sat[i];
+            uint16_t act_val_half = (uint16_t)activity_val[i] * 2U;
+            uint8_t act_red;
+            uint8_t act_green;
+            uint8_t act_blue;
+
+            if (fury_gauge != 0U)
+            {
+                act_hue = MorphHue(act_hue, CIRNO_ANGRY_TARGET_DEG, fury_gauge);
+                if (act_sat < fury_gauge)
+                {
+                    act_sat = fury_gauge;
+                }
+                if (act_val_half < (uint16_t)fury_gauge * 2U)
+                {
+                    act_val_half = (uint16_t)fury_gauge * 2U;
+                }
+                if (act_val_half > (uint16_t)pulsation * 2U)
+                {
+                    act_val_half = (uint16_t)(act_val_half -
+                                              (uint16_t)pulsation * 2U);
+                }
+                else
+                {
+                    act_val_half = 0U;
+                }
+            }
+
+            ColorFromHue(act_hue, act_sat, (uint8_t)(act_val_half / 2U),
+                         &act_red, &act_green, &act_blue);
+            red = Blend8(red, act_red, activity_mix);
+            green = Blend8(green, act_green, activity_mix);
+            blue = Blend8(blue, act_blue, activity_mix);
+        }
+
         drawn_rgb[i * 3U + 0U] = red;
         drawn_rgb[i * 3U + 1U] = green;
         drawn_rgb[i * 3U + 2U] = blue;
@@ -2751,6 +2862,31 @@ static void AdvanceGaming(void)
 
 /* ---- probe activity: MoePCB::masterspark, three stages -------------------- */
 
+/* Stable warm hue for one LED of the activity charge. The reference redraws a
+ * random hue per LED per frame; that is the flicker the user reported. Here the
+ * hue sits at a fixed position in the same 30..90 degree warm band, with a slow
+ * triangle wave travelling along the chain so the glow still breathes without
+ * ever jumping colour. */
+static uint16_t ActivityChargeHue(uint8_t index)
+{
+    uint32_t period = (uint32_t)CIRNO_ACTIVITY_CHARGE_WAVE_HALF * 2U;
+    uint32_t phase = ((uint32_t)general_cnt + (uint32_t)index * 8U) % period;
+    uint32_t base_deg = CIRNO_ACTIVITY_CHARGE_HUE_MIN +
+                        ((uint32_t)index * CIRNO_ACTIVITY_CHARGE_HUE_SPAN) /
+                        (WS2812_LED_COUNT - 1U);
+    int32_t wave;
+
+    if (phase >= CIRNO_ACTIVITY_CHARGE_WAVE_HALF)
+    {
+        phase = period - phase;
+    }
+    wave = (int32_t)((phase * (2U * CIRNO_ACTIVITY_CHARGE_WAVE_STEPS)) /
+                     CIRNO_ACTIVITY_CHARGE_WAVE_HALF) -
+           (int32_t)CIRNO_ACTIVITY_CHARGE_WAVE_STEPS;
+    return (uint16_t)(((int32_t)HueFromDegrees(base_deg) + wave +
+                       (int32_t)CIRNO_HUE_STEPS) % (int32_t)CIRNO_HUE_STEPS);
+}
+
 /* masterspark_charge(): the whole strip winds up towards a warm glow. */
 static void ActivityCharge(void)
 {
@@ -2758,39 +2894,62 @@ static void ActivityCharge(void)
     uint8_t target = (uint8_t)(((uint32_t)activity_gauge *
                                 CIRNO_ACTIVITY_CHARGE_VALUE) /
                                CIRNO_ACTIVITY_RELEASE_GAUGE);
+    int32_t target_q8 = (int32_t)target * 256;
 
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
-        /* Ramp towards the gauge's target rather than only upwards, so the
-         * build-down after the last command is as smooth as the build-up. */
-        if (charge_level[i] < target)
+        int32_t level = (int32_t)activity_level_q8[i];
+        int32_t gap = target_q8 - level;
+        int32_t step;
+
+        if (gap != 0)
         {
-            charge_level[i] = (uint8_t)(charge_level[i] +
-                                         CIRNO_ACTIVITY_CHARGE_STEP);
-        }
-        else if (charge_level[i] > target)
-        {
-            charge_level[i] = (uint8_t)(charge_level[i] -
-                                         CIRNO_ACTIVITY_CHARGE_STEP);
-        }
-        if (charge_level[i] > CIRNO_ACTIVITY_CHARGE_VALUE)
-        {
-            charge_level[i] = CIRNO_ACTIVITY_CHARGE_VALUE;
+            step = gap / (int32_t)CIRNO_ACTIVITY_CHARGE_SMOOTH_DIV;
+            if (step == 0)
+            {
+                step = (gap > 0) ? 1 : -1;
+            }
+            if (step > (int32_t)CIRNO_ACTIVITY_CHARGE_MAX_STEP_Q8)
+            {
+                step = (int32_t)CIRNO_ACTIVITY_CHARGE_MAX_STEP_Q8;
+            }
+            else if (step < -(int32_t)CIRNO_ACTIVITY_CHARGE_MAX_STEP_Q8)
+            {
+                step = -(int32_t)CIRNO_ACTIVITY_CHARGE_MAX_STEP_Q8;
+            }
+            if (((gap > 0) && (step > gap)) || ((gap < 0) && (step < gap)))
+            {
+                step = gap;
+            }
+            level += step;
+            if (level < 0)
+            {
+                level = 0;
+            }
+            else if (level > (int32_t)CIRNO_ACTIVITY_HAKKERO_VALUE * 256)
+            {
+                /* Upper bound is the display ceiling, not the charge target:
+                 * when the release burst hands back to the charge tail, each
+                 * LED must keep its brightness and ease down, not clamp to 80
+                 * in one frame. */
+                level = (int32_t)CIRNO_ACTIVITY_HAKKERO_VALUE * 256;
+            }
+            activity_level_q8[i] = (uint16_t)level;
         }
 
-        cmd_hue[i] = HueFromDegrees(CIRNO_ACTIVITY_CHARGE_HUE_MIN +
-                                    (NextRandom() %
-                                     (CIRNO_ACTIVITY_CHARGE_HUE_SPAN + 1U)));
-        cmd_sat[i] = CIRNO_ACTIVITY_CHARGE_SAT;
-        cmd_val[i] = charge_level[i];
-        /* The reference writes V_raw here rather than V, so the ramp is linear
-         * instead of an exponential settle. */
-        snap_pending[i] = 1U;
+        activity_hue[i] = ActivityChargeHue(i);
+        activity_sat[i] = CIRNO_ACTIVITY_CHARGE_SAT;
+        activity_val[i] = (uint8_t)(activity_level_q8[i] >> 8U);
     }
 }
 
 /* masterspark(): a bright pulse travelling the chain, with one LED pinned
- * super-bright for the whole release. */
+ * super-bright for the whole release. The reference emits one-frame full-bright
+ * turns and re-rolls every hue each frame; on the strip that read as a strobe
+ * rather than a release. This keeps the same 400 ms period and 20-frame release
+ * window, but turns each LED's peak into a smooth triangular travelling wave and
+ * low-passes its brightness at the 100 Hz frame rate, so the burst builds and
+ * collapses continuously instead of jumping 0/244 levels in one frame. */
 static void ActivityRelease(void)
 {
     uint8_t i;
@@ -2804,49 +2963,100 @@ static void ActivityRelease(void)
          * the difference can go negative, hence WrapDelta. */
         uint8_t local = WrapDelta((int32_t)general_cnt - (int32_t)phase,
                                   CIRNO_ACTIVITY_PULSE_PERIOD);
+        uint8_t dist = (local > (uint8_t)(CIRNO_ACTIVITY_PULSE_PERIOD / 2U))
+                           ? (uint8_t)(CIRNO_ACTIVITY_PULSE_PERIOD - local)
+                           : local;
+        uint8_t frac = 0U;
+        uint8_t target_val;
+        uint16_t target_hue = ActivityChargeHue(i);
+        uint8_t target_sat = CIRNO_ACTIVITY_CHARGE_SAT;
+        int32_t level = (int32_t)activity_level_q8[i];
+        int32_t target_q8;
+        int32_t gap;
+        int32_t step;
+        uint8_t level_v;
+        uint8_t rise;
 
         if (i == CIRNO_ACTIVITY_HAKKERO_INDEX)
         {
-            cmd_hue[i] = HueFromDegrees(NextRandom() % 360U);
-            cmd_sat[i] = CIRNO_ACTIVITY_HAKKERO_SAT;
-            cmd_val[i] = CIRNO_ACTIVITY_HAKKERO_VALUE;
-        }
-        else if (local == CIRNO_ACTIVITY_PULSE_BRIGHT)
-        {
-            cmd_hue[i] = HueFromDegrees(CIRNO_ACTIVITY_PULSE_HUE);
-            cmd_sat[i] = CIRNO_ACTIVITY_HAKKERO_SAT;
-            cmd_val[i] = CIRNO_ACTIVITY_HAKKERO_VALUE;
-        }
-        else if (local == CIRNO_ACTIVITY_PULSE_WHITE)
-        {
-            cmd_sat[i] = 0U; /* white */
-            cmd_val[i] = CIRNO_ACTIVITY_HAKKERO_VALUE;
-            if ((NextRandom() % CIRNO_ACTIVITY_PULSE_RANDOM_ODDS) == 0U)
-            {
-                cmd_hue[i] = HueFromDegrees(NextRandom() % 360U);
-                cmd_sat[i] = CIRNO_ACTIVITY_HAKKERO_SAT;
-            }
-            else
-            {
-                cmd_hue[i] = HueFromDegrees(CIRNO_ACTIVITY_PULSE_HUE_MIN +
-                                            (NextRandom() %
-                                             (CIRNO_ACTIVITY_PULSE_HUE_SPAN +
-                                              1U)));
-            }
+            target_val = (uint8_t)CIRNO_ACTIVITY_HAKKERO_VALUE;
+            target_hue = HueFromDegrees(CIRNO_ACTIVITY_PULSE_HUE_MIN +
+                                        (CIRNO_ACTIVITY_PULSE_HUE_SPAN / 2U));
+            target_sat = (uint8_t)CIRNO_ACTIVITY_HAKKERO_SAT;
+            frac = 255U;
         }
         else
         {
-            /* The reference leaves H alone here and lets it persist. That is
-             * safe for it because H[] survives the whole session, but activity
-             * overrides whichever pattern is selected, so a stale hue from a
-             * pattern would leak in. Pin it to the same warm band the charge
-             * stage uses, which also makes the two stages read as one effect. */
-            cmd_hue[i] = HueFromDegrees(CIRNO_ACTIVITY_CHARGE_HUE_MIN +
-                                        (NextRandom() %
-                                         (CIRNO_ACTIVITY_CHARGE_HUE_SPAN + 1U)));
-            cmd_sat[i] = CIRNO_ACTIVITY_CHARGE_SAT;
-            cmd_val[i] = CIRNO_ACTIVITY_PULSE_BASE;
+            if (dist < CIRNO_ACTIVITY_RELEASE_PULSE_WIDTH)
+            {
+                frac = (uint8_t)(((uint16_t)(CIRNO_ACTIVITY_RELEASE_PULSE_WIDTH -
+                                             dist) * 255U) /
+                                 CIRNO_ACTIVITY_RELEASE_PULSE_WIDTH);
+            }
+            target_val = (uint8_t)(CIRNO_ACTIVITY_PULSE_BASE +
+                                   (((uint32_t)(CIRNO_ACTIVITY_HAKKERO_VALUE -
+                                                CIRNO_ACTIVITY_PULSE_BASE) *
+                                     frac) / 255U));
         }
+
+        target_q8 = (int32_t)target_val * 256;
+        gap = target_q8 - level;
+        if (gap != 0)
+        {
+            step = gap / (int32_t)CIRNO_ACTIVITY_RELEASE_SMOOTH_DIV;
+            if (step == 0)
+            {
+                step = (gap > 0) ? 1 : -1;
+            }
+            if (step > (int32_t)CIRNO_ACTIVITY_RELEASE_MAX_STEP_Q8)
+            {
+                step = (int32_t)CIRNO_ACTIVITY_RELEASE_MAX_STEP_Q8;
+            }
+            else if (step < -(int32_t)CIRNO_ACTIVITY_RELEASE_MAX_STEP_Q8)
+            {
+                step = -(int32_t)CIRNO_ACTIVITY_RELEASE_MAX_STEP_Q8;
+            }
+            if (((gap > 0) && (step > gap)) || ((gap < 0) && (step < gap)))
+            {
+                step = gap;
+            }
+            level += step;
+            if (level < 0)
+            {
+                level = 0;
+            }
+            else if (level > (int32_t)CIRNO_ACTIVITY_HAKKERO_VALUE * 256)
+            {
+                level = (int32_t)CIRNO_ACTIVITY_HAKKERO_VALUE * 256;
+            }
+            activity_level_q8[i] = (uint16_t)level;
+        }
+
+        level_v = (uint8_t)(activity_level_q8[i] >> 8U);
+        if (level_v <= CIRNO_ACTIVITY_PULSE_BASE)
+        {
+            rise = 0U;
+        }
+        else
+        {
+            rise = (uint8_t)(((uint32_t)(level_v - CIRNO_ACTIVITY_PULSE_BASE) *
+                              255U) /
+                             (CIRNO_ACTIVITY_HAKKERO_VALUE -
+                              CIRNO_ACTIVITY_PULSE_BASE));
+        }
+
+        {
+            uint16_t base_hue = ActivityChargeHue(i);
+            uint16_t bright_hue = (i == CIRNO_ACTIVITY_HAKKERO_INDEX)
+                                      ? target_hue
+                                      : HueFromDegrees(CIRNO_ACTIVITY_PULSE_HUE);
+            uint8_t bright_sat = (i == CIRNO_ACTIVITY_HAKKERO_INDEX)
+                                     ? target_sat : 255U;
+
+            activity_hue[i] = HueBlend(base_hue, bright_hue, rise);
+            activity_sat[i] = Blend8(CIRNO_ACTIVITY_CHARGE_SAT, bright_sat, rise);
+        }
+        activity_val[i] = level_v;
     }
 }
 
@@ -2854,11 +3064,84 @@ static void RenderActivity(void)
 {
     if (activity_gauge >= CIRNO_ACTIVITY_RELEASE_GAUGE)
     {
+        /* Latch the release stage until the gauge finishes decaying. Without
+         * the latch the tail dropped back into ActivityCharge at gauge 39,
+         * changing both the palette and the brightness source in one frame
+         * (measured as a 31-level jump on the strip). */
+        activity_release_latched = 1U;
+    }
+    if (activity_release_latched != 0U)
+    {
         ActivityRelease();
     }
     else
     {
         ActivityCharge();
+    }
+}
+
+static void ResetActivityPresentation(void)
+{
+    uint8_t i;
+
+    activity_mix = 0U;
+    activity_release_latched = 0U;
+    for (i = 0U; i < WS2812_LED_COUNT; ++i)
+    {
+        activity_hue[i] = 0U;
+        activity_sat[i] = 0U;
+        activity_val[i] = 0U;
+        activity_level_q8[i] = 0U;
+    }
+}
+
+/* Advance the pattern <-> activity crossfade once per rendered frame.
+ *
+ * Both directions use a fixed per-frame step so the transition has the same
+ * duration regardless of distance, and because it is stepped here every
+ * 10 ms frame the blend itself cannot fall back to the touch/network service
+ * cadence. The activity stage is hidden while the boot ramp or the menu owns
+ * the strip, so the mixer is parked at zero in those modes. */
+static void AdvanceActivityPresentation(void)
+{
+    uint8_t i;
+    uint8_t visible = (boot_frames >= CIRNO_BOOT_FRAMES) && (menu_active == 0U);
+
+    if (visible == 0U)
+    {
+        if (activity_mix != 0U)
+        {
+            ResetActivityPresentation();
+        }
+        else
+        {
+            for (i = 0U; i < WS2812_LED_COUNT; ++i)
+            {
+                activity_level_q8[i] = 0U;
+            }
+        }
+        return;
+    }
+    if (activity_gauge != 0U)
+    {
+        uint16_t next = (uint16_t)activity_mix + CIRNO_ACTIVITY_FADE_STEP;
+        activity_mix = (next >= 255U) ? 255U : (uint8_t)next;
+    }
+    else if (activity_mix != 0U)
+    {
+        if (activity_mix > CIRNO_ACTIVITY_FADE_STEP)
+        {
+            activity_mix = (uint8_t)(activity_mix - CIRNO_ACTIVITY_FADE_STEP);
+        }
+        else
+        {
+            activity_mix = 0U;
+            activity_release_latched = 0U;
+            for (i = 0U; i < WS2812_LED_COUNT; ++i)
+            {
+                activity_level_q8[i] = 0U;
+            }
+        }
     }
 }
 
@@ -3609,6 +3892,8 @@ static void RenderFrame(void)
     }
     else Backlight_Set(((fury_active != 0U) || (lock_indicator != 0U)) ? 1U : 0U);
 
+    AdvanceActivityPresentation();
+
     {
         if (boot_frames < CIRNO_BOOT_FRAMES)
         {
@@ -3623,17 +3908,20 @@ static void RenderFrame(void)
              * press has to be confirmed even from inside the menu. */
             RenderMenu();
         }
-        else if (activity_gauge > 0U)
-        {
-            /* Activity takes over the strip from whichever pattern is selected,
-             * exactly as the reference's gauge == 0 branch falls back to
-             * pattern_normal(). */
-            RenderActivity();
-        }
         else
         {
+            /* Always render the selected pattern. The activity overlay draws
+             * into its own arrays and LedUpdate() crossfades to it, so the
+             * normal effect stays alive underneath instead of being replaced
+             * with a hard cut. */
             RenderPattern();
         }
+    }
+
+    if ((activity_mix != 0U) && (boot_frames >= CIRNO_BOOT_FRAMES) &&
+        (menu_active == 0U) && (activity_gauge != 0U))
+    {
+        RenderActivity();
     }
 
     /* The breath rides on the menu's cursor level, before the pulse lifts it. */
@@ -3658,6 +3946,10 @@ static void AdvanceFrame(void)
     if (hue_ease_frames != 0U)
     {
         --hue_ease_frames;
+    }
+    if (brightness_ease_frames != 0U)
+    {
+        --brightness_ease_frames;
     }
 
     if (menu_transition != 0U)
@@ -3805,6 +4097,7 @@ void LED_Animation_Init(void)
     press_pulsation = 0U;
     breath_cnt = 0U;
     hue_ease_frames = 0U;
+    brightness_ease_frames = 0U;
     menu_transition = 0U;
     boot_frames = 0U;
     decay_phase = 0U;
@@ -3830,6 +4123,7 @@ void LED_Animation_Init(void)
     activity_gauge = 0U;
     local_charge_gauge = 0U;
     remote_charge_gauge = 0U;
+    ResetActivityPresentation();
     event_wait = 4U; /* first sparkle lands almost immediately */
     ripple_head = 0U;
     ripple_direction = 1U;
@@ -3866,7 +4160,6 @@ void LED_Animation_Init(void)
         star_hit_sat_pending[i] = 0U;
         value_fraction[i] = 0U;
         saturation_fraction[i] = 0U;
-        charge_level[i] = 0U;
         snap_pending[i] = 0U;
         /* Power-up is dark. The first rendered frame is the boot ramp's, and it
          * starts with every value at 0, so the strip never shows a colour that
@@ -3929,6 +4222,7 @@ static void ResetSyncedBaseStyle(void)
     sweep_active = 0U;
     sweep_index = 0U;
     sweep_wait = 0U;
+    ResetActivityPresentation();
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
         flash[i] = (sync_animation.pattern == LED_PATTERN_RIPPLE)
@@ -3947,7 +4241,6 @@ static void ResetSyncedBaseStyle(void)
         saturation_fraction[i] = 0U;
         snap_pending[i] = 0U;
         snap_to_zero[i] = 0U;
-        charge_level[i] = 0U;
         raw_hue[i] = CirnoBaseHue(i);
         raw_sat[i] = CIRNO_BASE_SATURATION;
         cmd_hue[i] = CirnoBaseHue(i);
@@ -4149,6 +4442,7 @@ void LED_Animation_SetBrightness(uint8_t level)
     }
 #endif
     brightness = level;
+    brightness_ease_frames = CIRNO_BRIGHTNESS_EASE_FRAMES;
 
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
@@ -4196,17 +4490,24 @@ void LED_Animation_SetBrightness(uint8_t level)
         value_fraction[i] = 0U;
         saturation_fraction[i] = 0U;
 
-        /* flash_hue / flash_sat are deliberately left alone: they are
-         * overwritten by the next flare and mean nothing while the amount is at
-         * the resting level. */
+        /* Reset the hit colour too: while the value is easing between levels,
+         * RenderIcyMode() still treats a momentarily-higher raw value as a
+         * flare, so a stale warm/blue flash colour must not survive the level
+         * change and tint the fade. */
+        flash_hue[i] = CirnoBaseHue(i);
+        flash_sat[i] = CIRNO_BASE_SATURATION;
 
         /* The reference changes brightness with easing deliberately ignored
          * ("イージングを無視してすぐに明るさを変更する") and plays an
-         * acknowledge() afterwards. The acknowledge is not played here: on this
-         * board it belongs to the skirt touch, which cannot both change the
-         * level and confirm itself, and a level change is already plainly
-         * visible on the strip, which is what the acknowledge was confirming. */
-        snap_pending[i] = 1U;
+         * acknowledge() afterwards. On this board the user asked for a
+         * continuous change instead, so the actual layer is NOT snapped here:
+         * the usual chase in LedUpdate() walks raw_val_half from wherever the
+         * strip currently is to the new level's table value, frame by frame at
+         * 100 Hz. The commanded tables and in-flight state are still reset per
+         * level (flash/holds), so the destination is the new level's picture;
+         * only the arrival is now continuous. The acknowledge is not played
+         * here: on this board it belongs to the skirt touch, which cannot both
+         * change the level and confirm itself. */
     }
 }
 
