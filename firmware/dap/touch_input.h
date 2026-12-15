@@ -53,6 +53,14 @@ uint8_t Touch_Input_Active(uint8_t pad);
 /* 1 only on the call where the pad went from untouched to touched. */
 uint8_t Touch_Input_Pressed(uint8_t pad);
 
+/* Cooperative-charge gesture: a short head tap still cycles brightness on the
+ * rising edge; holding the head pad for TOUCH_CHARGE_HOLD_MS starts a charge
+ * ramp (0..TOUCH_CHARGE_LEVELS) and releasing it increments the release
+ * sequence so the peer can fire the shared release burst. */
+#define TOUCH_CHARGE_LEVELS 10U
+uint8_t Touch_Input_ChargeLevel(void);
+uint8_t Touch_Input_ChargeReleaseSeq(void);
+
 /* ---- lock: pads in service, actions muted -------------------------------- */
 
 /* Take the three pad ACTIONS (head brightness, chest angry, skirt pattern) out

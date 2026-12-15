@@ -7,8 +7,8 @@
 
 static unsigned starts, clears, adjusts, activity_events;
 static int32_t offset;
-static uint8_t active, preview, remote_angry;
-static uint8_t test_chest, test_head, test_locked;
+static uint8_t active, preview, remote_angry, remote_charge;
+static uint8_t test_chest, test_head, test_locked, test_charge, test_release;
 
 uint8_t LED_Animation_SyncEngaged(void) { return active; }
 uint8_t LED_Animation_HostPreview(void) { return preview; }
@@ -25,6 +25,7 @@ void LED_Animation_SyncSet(uint8_t p, uint8_t b, uint16_t seed, int32_t dt, uint
 void LED_Animation_SyncClear(void) { clears++; active = 0; }
 void LED_Animation_SyncAdjust(int32_t dt) { offset = dt; adjusts++; }
 void LED_Animation_SetRemoteAngry(uint8_t angry) { remote_angry = angry ? 1U : 0U; }
+void LED_Animation_SetRemoteCharge(uint8_t gauge) { remote_charge = gauge; }
 void LED_Activity_Event(void) { activity_events++; }
 uint8_t Touch_Input_Active(uint8_t pad)
 {
@@ -32,6 +33,8 @@ uint8_t Touch_Input_Active(uint8_t pad)
            pad == TOUCH_PAD_HEAD ? test_head : 0U;
 }
 uint8_t Touch_Input_Locked(void) { return test_locked; }
+uint8_t Touch_Input_ChargeLevel(void) { return test_charge; }
+uint8_t Touch_Input_ChargeReleaseSeq(void) { return test_release; }
 
 int main(void)
 {
@@ -118,6 +121,9 @@ int main(void)
         rsp[1] = 0x09U;
         Nearby_BuildRspTail(tail);
         memcpy(&rsp[21], tail, 10);
+        Nearby_RspReport(low, rsp, 31, 20050);
+        Nearby_Service(20050, 1);
+        assert(activity_events == 0); /* baseline sequences are silent */
         rsp[21 + 5] = 0x01U; /* peer chest angry */
         rsp[21 + 7] = 0x03U; /* peer wink sequence */
         Nearby_RspReport(low, rsp, 31, 20100);
@@ -126,6 +132,16 @@ int main(void)
         Nearby_RspReport(low, rsp, 31, 20200);
         Nearby_Service(20200, 1);
         assert(activity_events == 1);
+        rsp[21 + 5] = 0U;
+        rsp[21 + 6] = 5U; /* peer charging level */
+        Nearby_RspReport(low, rsp, 31, 20300);
+        Nearby_Service(20300, 1);
+        assert(remote_charge == 19U);
+        rsp[21 + 6] = 0U;
+        rsp[21 + 8] = 1U; /* release sequence */
+        Nearby_RspReport(low, rsp, 31, 20400);
+        Nearby_Service(20400, 1);
+        assert(remote_charge == 0U && activity_events == 2);
         Nearby_Service(23099, 1);
         assert(remote_angry);
         Nearby_Service(23200, 1);
@@ -136,13 +152,19 @@ int main(void)
     assert(nearby.rsp_flags == 0x01U && nearby.rsp_dirty);
     nearby.rsp_dirty = 0;
     test_chest = 0;
-    test_head = 1;
+    test_charge = 5;
+    test_release = 1;
     Nearby_Service(23202, 1);
+    assert(nearby.rsp_charge == 5U && nearby.rsp_release_seq == 1U &&
+           nearby.rsp_dirty);
+    nearby.rsp_dirty = 0;
+    test_head = 1;
+    Nearby_Service(23203, 1);
     assert(nearby.rsp_flags == 0U && nearby.rsp_wink_seq == 1U &&
            nearby.rsp_dirty);
     test_locked = 1;
     nearby.rsp_dirty = 0;
-    Nearby_Service(23203, 1);
+    Nearby_Service(23204, 1);
     assert(nearby.rsp_wink_seq == 1U && !nearby.rsp_dirty);
     test_locked = 0;
     test_head = 0;

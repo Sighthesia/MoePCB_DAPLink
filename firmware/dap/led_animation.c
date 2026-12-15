@@ -217,6 +217,7 @@ static const uint8_t star_odds_table[4] = { 200U, 150U, 120U, 100U };
  * physical chain (0,1,2,3,3,4,5...); this board's logical index already is the
  * chain order, so a linear spread over 0..10 reproduces it. */
 #define CIRNO_ACTIVITY_PHASE_MAX      10U
+#define CIRNO_CHARGE_HOLD_MAX         (CIRNO_ACTIVITY_RELEASE_GAUGE - 1U)
 
 /* Sparkle ripple. Its flash range lives in the tables above. */
 #define CIRNO_FLASH_SATURATION   255U
@@ -788,6 +789,8 @@ static uint8_t general_cnt;
 /* Probe activity gauge and the charge ramp it drives. See the activity block in
  * the constants above for the stage thresholds. */
 static uint8_t activity_gauge;
+static uint8_t local_charge_gauge;
+static uint8_t remote_charge_gauge;
 static uint8_t charge_level[WS2812_LED_COUNT];
 
 /* Ripple state, only live in LED_PATTERN_RIPPLE. */
@@ -2861,9 +2864,18 @@ static void RenderActivity(void)
 
 static void AdvanceActivity(void)
 {
-    if (activity_gauge > 0U)
+    uint8_t hold = (local_charge_gauge > remote_charge_gauge)
+                       ? local_charge_gauge : remote_charge_gauge;
+
+    /* A held charge meter is an explicit level; an existing release burst
+     * (gauge above the hold) still fades down to it instead of being cut. */
+    if (activity_gauge > hold)
     {
         --activity_gauge;
+    }
+    else if (activity_gauge < hold)
+    {
+        activity_gauge = hold;
     }
 }
 
@@ -3816,6 +3828,8 @@ void LED_Animation_Init(void)
         snap_to_zero[i] = 0U;
     }
     activity_gauge = 0U;
+    local_charge_gauge = 0U;
+    remote_charge_gauge = 0U;
     event_wait = 4U; /* first sparkle lands almost immediately */
     ripple_head = 0U;
     ripple_direction = 1U;
@@ -4443,6 +4457,18 @@ void LED_Activity_Event(void)
      * or reset a session. Jumps straight to the release stage rather than
      * making the user wait through the charge. */
     activity_gauge = CIRNO_ACTIVITY_GAUGE_MAX;
+}
+
+void LED_Animation_SetLocalCharge(uint8_t gauge)
+{
+    local_charge_gauge = (gauge > CIRNO_CHARGE_HOLD_MAX)
+                             ? CIRNO_CHARGE_HOLD_MAX : gauge;
+}
+
+void LED_Animation_SetRemoteCharge(uint8_t gauge)
+{
+    remote_charge_gauge = (gauge > CIRNO_CHARGE_HOLD_MAX)
+                              ? CIRNO_CHARGE_HOLD_MAX : gauge;
 }
 
 uint32_t LED_Animation_Millis(void)

@@ -118,7 +118,22 @@ void LED_Animation_SetRemoteAngry(uint8_t angry)
     (void)angry;
 }
 
+void LED_Animation_SetRemoteCharge(uint8_t gauge)
+{
+    (void)gauge;
+}
+
 uint8_t Touch_Input_Locked(void)
+{
+    return 0U;
+}
+
+uint8_t Touch_Input_ChargeLevel(void)
+{
+    return 0U;
+}
+
+uint8_t Touch_Input_ChargeReleaseSeq(void)
 {
     return 0U;
 }

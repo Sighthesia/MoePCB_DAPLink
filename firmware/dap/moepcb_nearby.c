@@ -10,7 +10,7 @@ static struct {
     uint32_t stamp, rx;
 } inbox;
 static struct {
-    uint8_t flags, charge, wink_seq, valid;
+    uint8_t flags, charge, wink_seq, release_seq, valid;
     uint32_t rx;
 } rsp_inbox;
 
@@ -83,7 +83,7 @@ void Nearby_BuildRspTail(uint8_t out[10])
     out[5] = nearby.rsp_flags;
     out[6] = nearby.rsp_charge;
     out[7] = nearby.rsp_wink_seq;
-    out[8] = 0U;
+    out[8] = nearby.rsp_release_seq;
     out[9] = 0U;
 }
 
@@ -108,12 +108,13 @@ void Nearby_RspReport(const uint8_t *mac, const uint8_t *adv, uint8_t len,
     while (pos + 1U < len) {
         uint8_t ad_len = adv[pos];
         if ((unsigned)ad_len + 1U > (unsigned)len - pos) return;
-        if (ad_len >= 7U && adv[pos + 1U] == 0xFFU &&
+        if (ad_len >= 8U && adv[pos + 1U] == 0xFFU &&
             adv[pos + 2U] == 0xFFU && adv[pos + 3U] == 0xFFU &&
             adv[pos + 4U] == NEARBY_RSP_MARKER) {
             rsp_inbox.flags = adv[pos + 5U];
             rsp_inbox.charge = adv[pos + 6U];
             rsp_inbox.wink_seq = adv[pos + 7U];
+            rsp_inbox.release_seq = adv[pos + 8U];
             rsp_inbox.rx = now;
             rsp_inbox.valid = 1U;
             return;
@@ -132,9 +133,11 @@ static void leave(void)
     nearby.origin = 0;
     nearby.local_hold = 0;
     nearby.angry_until = 0;
-    nearby.last_rsp_seq = 0;
+    nearby.remote_charge_until = 0;
+    nearby.rsp_baseline = 0;
     rsp_inbox.valid = 0;
     LED_Animation_SetRemoteAngry(0);
+    LED_Animation_SetRemoteCharge(0);
 }
 
 static void resume_shared(uint32_t now)
@@ -181,6 +184,18 @@ void Nearby_Service(uint32_t now, uint8_t enabled)
             nearby.rsp_flags = chest;
             nearby.rsp_dirty = 1U;
         }
+        {
+            uint8_t charge = Touch_Input_ChargeLevel();
+            uint8_t release_seq = Touch_Input_ChargeReleaseSeq();
+            if (charge != nearby.rsp_charge) {
+                nearby.rsp_charge = charge;
+                nearby.rsp_dirty = 1U;
+            }
+            if (release_seq != nearby.rsp_release_seq) {
+                nearby.rsp_release_seq = release_seq;
+                nearby.rsp_dirty = 1U;
+            }
+        }
     }
     /* A local pattern/brightness change is a local hold, not a departure
      * from the encounter: keep broadcasting the encounter's shared style and
@@ -212,17 +227,41 @@ void Nearby_Service(uint32_t now, uint8_t enabled)
     }
     if (rsp_inbox.valid) {
         rsp_inbox.valid = 0;
+        if (nearby.rsp_baseline == 0U) {
+            nearby.rsp_baseline = 1U;
+            nearby.last_rsp_seq = rsp_inbox.wink_seq;
+            nearby.last_rsp_release_seq = rsp_inbox.release_seq;
+        }
         if (rsp_inbox.flags & 1U)
             nearby.angry_until = now + NEARBY_ANGRY_HOLD_MS;
         if (rsp_inbox.wink_seq != nearby.last_rsp_seq) {
             nearby.last_rsp_seq = rsp_inbox.wink_seq;
             LED_Activity_Event();
         }
+        if (rsp_inbox.release_seq != nearby.last_rsp_release_seq) {
+            nearby.last_rsp_release_seq = rsp_inbox.release_seq;
+            nearby.remote_charge_until = 0;
+            LED_Animation_SetRemoteCharge(0);
+            LED_Activity_Event();
+        } else if (rsp_inbox.charge > 0U) {
+            nearby.remote_charge_until = now + 1000U;
+            LED_Animation_SetRemoteCharge(
+                (uint8_t)(((uint32_t)rsp_inbox.charge * 39U) /
+                          TOUCH_CHARGE_LEVELS));
+        } else {
+            nearby.remote_charge_until = 0;
+            LED_Animation_SetRemoteCharge(0);
+        }
     }
     if (nearby.angry_until != 0U &&
         (int32_t)(now - nearby.angry_until) >= 0)
         nearby.angry_until = 0U;
     LED_Animation_SetRemoteAngry(nearby.angry_until != 0U ? 1U : 0U);
+    if (nearby.remote_charge_until != 0U &&
+        (int32_t)(now - nearby.remote_charge_until) >= 0) {
+        nearby.remote_charge_until = 0;
+        LED_Animation_SetRemoteCharge(0);
+    }
     if (!inbox.valid) return;
     inbox.valid = 0;
     if (nearby.seen && inbox.stamp == nearby.last_tick && inbox.flags == nearby.last_flags) return;

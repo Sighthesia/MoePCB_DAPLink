@@ -214,6 +214,8 @@ void LED_Animation_DebugPixels(uint8_t *out18);
  * mid-blink restarts it, exactly as the reference's blocking version would.
  */
 void LED_Animation_Acknowledge(void);
+void LED_Animation_SetLocalCharge(uint8_t gauge);
+void LED_Animation_SetRemoteCharge(uint8_t gauge);
 
 /* Replay the power-up walk (boot ramp) without a power cycle.
  *

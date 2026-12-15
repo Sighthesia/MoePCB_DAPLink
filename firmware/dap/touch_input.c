@@ -216,6 +216,9 @@ typedef struct
 
 /* 20 ms, the reference's loop period rounded to this board's frame rate. */
 #define TOUCH_SERVICE_PERIOD_MS 20U
+#define TOUCH_CHARGE_HOLD_MS    800U
+#define TOUCH_CHARGE_RAMP_MS    1000U
+#define TOUCH_CHARGE_GAUGE_MAX  39U /* CIRNO_ACTIVITY_RELEASE_GAUGE - 1 */
 
 /* Dominance: when more than one pad is over its threshold, the pad that leads
  * by this ratio may still fire, and every other pad is held. The pressed pad
@@ -355,6 +358,11 @@ static uint16_t touch_adc_last[18];
 static uint8_t touch_adc_valid[18];
 static uint32_t touch_next_ms;
 static uint32_t touch_suppress_until;
+static uint32_t touch_head_start_ms;
+static uint8_t touch_head_active;
+static uint8_t touch_head_charging;
+static uint8_t touch_charge_level;
+static uint8_t touch_charge_release_seq;
 /* Lock: 1 while the pads are in service but their ACTION half is muted. See
  * Touch_Input_SetLocked() for why the sampling deliberately keeps running. */
 static uint8_t touch_locked;
@@ -389,6 +397,12 @@ void Touch_Input_Init(void)
 {
     ADC_InitTypeDef adc = {0};
     uint8_t i;
+
+    touch_head_active = 0U;
+    touch_head_charging = 0U;
+    touch_charge_level = 0U;
+    touch_charge_release_seq = 0U;
+    touch_head_start_ms = 0U;
 
     RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA | RCC_APB2Periph_GPIOC |
                                RCC_APB2Periph_ADC1,
@@ -783,6 +797,13 @@ void Touch_Input_Service(void)
          * latched for as long as the lock lasts: the strip stays angry and -- now
          * that the lock light shares the backlight -- "angry" and "locked" look
          * the same, so the user cannot tell what state the panel is in. */
+        if (touch_head_charging != 0U)
+        {
+            LED_Animation_SetLocalCharge(0U);
+        }
+        touch_head_active = 0U;
+        touch_head_charging = 0U;
+        touch_charge_level = 0U;
         LED_Animation_SetAngry(0U);
         return;
     }
@@ -795,6 +816,54 @@ void Touch_Input_Service(void)
     {
         LED_Animation_AddBrightness();
         touch_suppress_until = now + TOUCH_ACTION_BLANK_MS;
+    }
+
+    /* Head hold: after a deliberate hold the same pad becomes the cooperative
+     * charge source. Short taps keep their brightness action above. */
+    if (touch_active[TOUCH_PAD_HEAD] != 0U)
+    {
+        if (touch_head_active == 0U)
+        {
+            touch_head_active = 1U;
+            touch_head_charging = 0U;
+            touch_charge_level = 0U;
+            touch_head_start_ms = now;
+        }
+        if ((touch_head_charging == 0U) &&
+            ((uint32_t)(now - touch_head_start_ms) >= TOUCH_CHARGE_HOLD_MS))
+        {
+            touch_head_charging = 1U;
+            touch_charge_level = 1U;
+        }
+        if (touch_head_charging != 0U)
+        {
+            uint32_t elapsed = (uint32_t)(now - touch_head_start_ms) -
+                               TOUCH_CHARGE_HOLD_MS;
+            uint8_t level = (uint8_t)((elapsed * TOUCH_CHARGE_LEVELS) /
+                                      TOUCH_CHARGE_RAMP_MS);
+            if (level < 1U) level = 1U;
+            if (level > TOUCH_CHARGE_LEVELS) level = TOUCH_CHARGE_LEVELS;
+            touch_charge_level = level;
+            LED_Animation_SetLocalCharge((uint8_t)(((uint32_t)level *
+                                                   TOUCH_CHARGE_GAUGE_MAX) /
+                                                  TOUCH_CHARGE_LEVELS));
+        }
+    }
+    else
+    {
+        if (touch_head_active != 0U)
+        {
+            if (touch_head_charging != 0U)
+            {
+                touch_charge_release_seq++;
+                LED_Animation_SetLocalCharge(0U);
+                LED_Activity_Event();
+            }
+            touch_head_active = 0U;
+            touch_head_charging = 0U;
+            touch_charge_level = 0U;
+            LED_Animation_SetLocalCharge(0U);
+        }
     }
 
     /* Chest: angry on the level, so holding it stays angry and letting go
@@ -814,6 +883,16 @@ void Touch_Input_Service(void)
 void Touch_Input_SetLocked(uint8_t locked)
 {
     touch_locked = (locked != 0U) ? 1U : 0U;
+    if (touch_locked != 0U)
+    {
+        if (touch_head_charging != 0U)
+        {
+            LED_Animation_SetLocalCharge(0U);
+        }
+        touch_head_active = 0U;
+        touch_head_charging = 0U;
+        touch_charge_level = 0U;
+    }
 
     /* Same rule as the chest level above, and for the same reason: locking with
      * a face on the chest must not leave the mood up. Not touched by the
@@ -828,6 +907,16 @@ void Touch_Input_SetLocked(uint8_t locked)
 uint8_t Touch_Input_Locked(void)
 {
     return touch_locked;
+}
+
+uint8_t Touch_Input_ChargeLevel(void)
+{
+    return touch_charge_level;
+}
+
+uint8_t Touch_Input_ChargeReleaseSeq(void)
+{
+    return touch_charge_release_seq;
 }
 
 void Touch_Input_ToggleLock(void)
