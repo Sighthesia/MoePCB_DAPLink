@@ -1386,3 +1386,19 @@ peripheral（新 boot）: hello_tx 1, hello_rx 2, heartbeat 12/12,
 - 本轮未测：手机/主机侧对 peripheral 的 NUS 回归（连接被 central 占住时无法并行）；
   两块板的 RSSI 数值（central 的 `GAPRole_ReadRssiCmd` 已跑，但未从 vendor 读出）；
   MTU 仍 23（`BLE_BUFF_MAX_LEN=27` 的上限，未改）。
+
+## 2026-12-14 — Studio 控灯 / 同步回归（仅宿主，未烧录）
+
+固件 19b1969；两镜像通过链接和中断出口检查，make check、check-ble-link、
+7 个 C 宿主目标通过；Python 174 项中 173 通过、真实 BLE 用例 1 项跳过。
+官方参考库 a6a9e36 检查 86 个事实、8 处行号、61 个移植检查通过。
+新增 TIM5 桩驱动真实 led_animation.c，覆盖临时预览、待同步期间本地操作、
+重新同步、菜单/愤怒状态与确认脉冲/活动计数衰减。未测物理相位及实际 Flash 写入。
+
+| 构建 | 字节 | SHA-256 |
+|---|---:|---|
+| Central | 215204 | f40f3aa667a0f7428f516af959071aa7d8f11433abac53e0b68e556199ba848e |
+| VCP | 201260 | 94aa86e2300854f4def4ee7b3f7852a84d6dade8cbe7b4adbbd16ab5536195a4 |
+
+Studio dbfc12e：hidapi 0.16.0 未枚举到目标，Bleak 3.1.0 返回 POWERED_OFF。
+未进行写入、重连或双板采样，不更新上一轮实测同步率。
