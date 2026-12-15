@@ -921,7 +921,7 @@ uint8_t LED_Animation_SyncActive(void)
     return sync_animation.active;
 }
 
-#ifdef MOEPCB_NEARBY
+#if defined(MOEPCB_NEARBY) || defined(MOEPCB_LED_SYNC)
 uint8_t LED_Animation_SyncEngaged(void)
 {
     return sync_animation.active || sync_animation.pending;

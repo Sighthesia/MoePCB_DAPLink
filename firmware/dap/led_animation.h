@@ -33,11 +33,9 @@ void LED_Animation_SyncSet(uint8_t pattern, uint8_t brightness, uint16_t seed,
                            int32_t offset_ms, uint32_t shared_frame);
 void LED_Animation_SyncClear(void);
 uint8_t LED_Animation_SyncActive(void);
-#ifdef MOEPCB_NEARBY
 uint8_t LED_Animation_SyncEngaged(void);
 uint8_t LED_Animation_HostPreview(void);
 void LED_Animation_SyncAdjust(int32_t offset);
-#endif
 uint32_t LED_Animation_SyncMillis(void);
 uint32_t LED_Animation_SyncFrame(void);
 uint32_t LED_Animation_LastSyncFrame(void);

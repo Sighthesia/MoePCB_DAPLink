@@ -6,13 +6,12 @@ enum { NEAR_IDLE, NEAR_MASTER, NEAR_FOLLOW, NEAR_LOCAL };
 typedef struct {
     uint8_t self[6], peer[6], prefix[21];
     uint8_t role, style, seen, session, last_flags;
-    uint8_t local_hold, local_pattern, local_brightness;
     uint8_t rsp_flags, rsp_charge, rsp_wink_seq, rsp_dirty, last_head;
     uint8_t rsp_release_seq, last_rsp_seq, last_rsp_release_seq, rsp_baseline;
     uint32_t last_seen, last_tick, origin, reports, updates, errors;
     uint32_t angry_until, remote_charge_until;
     int32_t best;
-    uint32_t window, local_since;
+    uint32_t window;
 } nearby_t;
 
 extern nearby_t nearby;

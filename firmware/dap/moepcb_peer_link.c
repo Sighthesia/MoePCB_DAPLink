@@ -30,6 +30,8 @@
 #define PEER_EVENT_ANGRY     0x02U
 #define PEER_EVENT_CHARGE    0x03U
 #define PEER_EVENT_RELEASE   0x04U
+#define PEER_EVENT_STYLE     0x05U
+#define PEER_STYLE_LEAD_FRAMES 10U
 #define PEER_CHARGE_HOLD_MS  1000U
 #define PEER_CHARGE_SEND_MS  250U
 #define PEER_WINK_CAUSE_HEAD 0x01U
@@ -103,6 +105,11 @@ static uint8_t g_remote_charge_level;
 static uint8_t g_last_charge_sent;
 static uint8_t g_last_charge_release;
 static uint8_t g_release_flag;
+static uint8_t g_style_pending, g_style_pattern, g_style_brightness;
+static uint32_t g_style_apply_frame;
+static uint8_t g_style_rx_pattern, g_style_rx_brightness, g_style_rx_valid;
+static uint32_t g_style_rx_frame;
+static uint8_t g_style_tx_pending, g_style_tx_payload[6];
 static uint8_t g_last_head;
 static uint32_t g_hello_sent_ms;
 static uint32_t g_last_heartbeat_tx_ms;
@@ -142,6 +149,21 @@ static void put_u32(uint8_t *p, uint32_t value)
     p[1] = (uint8_t)(value >> 8U);
     p[2] = (uint8_t)(value >> 16U);
     p[3] = (uint8_t)(value >> 24U);
+}
+
+static int32_t peer_sync_offset(void)
+{
+#if (MOEPCB_BLE_ROLE == MOEPCB_BLE_ROLE_CENTRAL)
+    return 0;
+#else
+    return g_sync_offset_ms;
+#endif
+}
+
+static uint32_t peer_shared_frame_now(void)
+{
+    return (LED_Animation_SyncMillis() + (uint32_t)peer_sync_offset()) /
+           PEER_SYNC_FRAME_MS;
 }
 
 /*
@@ -511,6 +533,29 @@ static int peer_command_handler(uint8_t type, const uint8_t *request,
             g_release_flag = 1U;
             return 1;
         }
+        if (request[0] == PEER_EVENT_STYLE)
+        {
+            uint8_t pattern;
+            uint8_t level;
+            uint32_t frame;
+            if (request_len != 6U) return -1;
+            pattern = request[1];
+            level = request[2];
+            frame = get_u32(&request[3]);
+            if ((pattern >= LED_PATTERN_COUNT) || (level > 3U)) return -1;
+            if (g_style_rx_valid && pattern == g_style_rx_pattern &&
+                level == g_style_rx_brightness && frame == g_style_rx_frame)
+                return 1;
+            g_style_pending = 1U;
+            g_style_pattern = pattern;
+            g_style_brightness = level;
+            g_style_apply_frame = frame;
+            g_style_rx_pattern = pattern;
+            g_style_rx_brightness = level;
+            g_style_rx_frame = frame;
+            g_style_rx_valid = 1U;
+            return 1;
+        }
         return -1;
     }
 
@@ -649,6 +694,9 @@ void MoEPCB_PeerLinkInit(void)
     g_last_charge_sent = 0U;
     g_last_charge_release = Touch_Input_ChargeReleaseSeq();
     g_release_flag = 0U;
+    g_style_pending = 0U;
+    g_style_tx_pending = 0U;
+    g_style_rx_valid = 0U;
     g_last_head = 0U;
     g_hello_sent_ms = 0U;
     g_last_heartbeat_tx_ms = 0U;
@@ -719,6 +767,9 @@ void MoEPCB_PeerLinkService(void)
         g_last_angry_sent = 0U;
         g_remote_charge_until = 0U;
         g_release_flag = 0U;
+        g_style_pending = 0U;
+        g_style_tx_pending = 0U;
+        g_style_rx_valid = 0U;
         LED_Animation_SyncClear();
         LED_Animation_SetRemoteAngry(0U);
         LED_Animation_SetRemoteCharge(0U);
@@ -749,6 +800,48 @@ void MoEPCB_PeerLinkService(void)
 
     if (g_state == PEER_STATE_ACTIVE)
     {
+        if (g_style_pending != 0U)
+        {
+            g_style_pending = 0U;
+            LED_Animation_SyncSet(g_style_pattern, g_style_brightness,
+                                  g_sync_seed, peer_sync_offset(),
+                                  g_style_apply_frame);
+            g_sync_apply_frame = g_style_apply_frame;
+            g_sync_state = MOEPCB_PEER_SYNC_ACTIVE;
+            g_diag[PEER_DIAG_SYNC_STATE] = g_sync_state;
+            g_diag[PEER_DIAG_SYNC_FRAME] = g_sync_apply_frame;
+        }
+        if (g_style_tx_pending != 0U)
+        {
+            if (MoEPCB_WirelessLinkSend(MOEPCB_LINK_TYPE_EVENT, 0U,
+                                        g_style_tx_payload,
+                                        sizeof(g_style_tx_payload), NULL) ==
+                MOEPCB_WIRELESS_LINK_OK)
+                g_style_tx_pending = 0U;
+        }
+        /* Paired mode is the one place a local style change is shared: send
+         * it to the peer and re-arm both sides on the same future frame. */
+        if (!LED_Animation_SyncEngaged() && !LED_Animation_HostPreview() &&
+            (g_sync_state == MOEPCB_PEER_SYNC_ACTIVE))
+        {
+            uint8_t pattern = LED_Animation_Pattern();
+            uint8_t level = LED_Animation_Brightness();
+            if ((pattern < LED_PATTERN_COUNT) && (level <= 3U))
+            {
+                uint32_t frame = peer_shared_frame_now() + PEER_STYLE_LEAD_FRAMES;
+                g_style_tx_payload[0] = PEER_EVENT_STYLE;
+                g_style_tx_payload[1] = pattern;
+                g_style_tx_payload[2] = level;
+                put_u32(&g_style_tx_payload[3], frame);
+                g_style_tx_pending = 1U;
+                LED_Animation_SyncSet(pattern, level, g_sync_seed,
+                                      peer_sync_offset(), frame);
+                g_sync_apply_frame = frame;
+                g_sync_state = MOEPCB_PEER_SYNC_ACTIVE;
+                g_diag[PEER_DIAG_SYNC_STATE] = g_sync_state;
+                g_diag[PEER_DIAG_SYNC_FRAME] = frame;
+            }
+        }
 #if (MOEPCB_BLE_ROLE == MOEPCB_BLE_ROLE_CENTRAL)
         if ((g_sync_state != MOEPCB_PEER_SYNC_ACTIVE) &&
             (g_sync_waiting_probe == 0U) && (g_sync_waiting_set == 0U) &&

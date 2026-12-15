@@ -103,6 +103,16 @@ uint8_t LED_Animation_SyncActive(void)
     return 0U;
 }
 
+uint8_t LED_Animation_SyncEngaged(void)
+{
+    return 1U;
+}
+
+uint8_t LED_Animation_HostPreview(void)
+{
+    return 0U;
+}
+
 uint32_t LED_Animation_SyncFrame(void)
 {
     return g_now / 10U;

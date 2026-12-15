@@ -9,11 +9,12 @@ static unsigned starts, clears, adjusts, activity_events;
 static int32_t offset;
 static uint8_t active, preview, remote_angry, remote_charge;
 static uint8_t test_chest, test_head, test_locked, test_charge, test_release;
+static uint8_t test_pattern = 6U, test_brightness = 2U;
 
 uint8_t LED_Animation_SyncEngaged(void) { return active; }
 uint8_t LED_Animation_HostPreview(void) { return preview; }
-uint8_t LED_Animation_Pattern(void) { return 6; }
-uint8_t LED_Animation_Brightness(void) { return 2; }
+uint8_t LED_Animation_Pattern(void) { return test_pattern; }
+uint8_t LED_Animation_Brightness(void) { return test_brightness; }
 void LED_Animation_SyncSet(uint8_t p, uint8_t b, uint16_t seed, int32_t dt, uint32_t frame)
 {
     assert(p == 6 && b == 2 && seed == 0xa57b);
@@ -92,23 +93,29 @@ int main(void)
     Nearby_Report(low, packet, 31, 6001);
     Nearby_Service(6001, 1);
     assert(active);
+    /* A different local style detaches the follower: the local look stays,
+     * the master's shared style is unchanged, and matching again resumes sync. */
     active = 0;
+    test_pattern = 1U;
+    test_brightness = 0U;
     packet[27]++;
     Nearby_Report(low, packet, 31, 6002);
     Nearby_Service(6002, 1);
-    assert(nearby.role == NEAR_FOLLOW && nearby.local_hold && !active);
-    /* A still-present peer keeps the hold alive and the shared style intact. */
+    assert(nearby.role == NEAR_FOLLOW && nearby.seen && !active &&
+           nearby.style == (6U | (2U << 3)));
     packet[27]++;
-    Nearby_Report(low, packet, 31, 7000);
-    Nearby_Service(7000, 1);
-    assert(nearby.local_hold && !active && nearby.style == (6U | (2U << 3)));
-    Nearby_Service(10001, 1);
-    assert(nearby.local_hold && !active);
-    Nearby_Service(10002, 1);
-    assert(!nearby.local_hold && active && starts == 4 && nearby.role == NEAR_FOLLOW);
+    Nearby_Report(low, packet, 31, 6010);
+    Nearby_Service(6010, 1);
+    assert(nearby.role == NEAR_FOLLOW && nearby.seen && !active);
+    test_pattern = 6U;
+    test_brightness = 2U;
+    packet[27]++;
+    Nearby_Report(low, packet, 31, 6020);
+    Nearby_Service(6020, 1);
+    assert(nearby.role == NEAR_FOLLOW && active && starts == 4);
 
-    /* Scan-response interactions: remote ANGRY holds for three seconds,
-     * WINK sequence pulses once, and local touch sources update the tail. */
+    /* Scan-response interactions: remote ANGRY clears on explicit release and
+     * has a one-second dropout timeout, WINK pulses once, charge/release work. */
     active = 0;
     Nearby_Init(high, adv);
     Nearby_Report(low, packet, 31, 20000);
