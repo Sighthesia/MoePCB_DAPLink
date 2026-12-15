@@ -4463,12 +4463,23 @@ void LED_Animation_SetLocalCharge(uint8_t gauge)
 {
     local_charge_gauge = (gauge > CIRNO_CHARGE_HOLD_MAX)
                              ? CIRNO_CHARGE_HOLD_MAX : gauge;
+    /* Promote immediately: a local-hold frame path only calls AdvanceActivity
+     * once the gauge is already non-zero, and the head hold always clears sync
+     * before the charge starts. */
+    if (local_charge_gauge > activity_gauge)
+    {
+        activity_gauge = local_charge_gauge;
+    }
 }
 
 void LED_Animation_SetRemoteCharge(uint8_t gauge)
 {
     remote_charge_gauge = (gauge > CIRNO_CHARGE_HOLD_MAX)
                               ? CIRNO_CHARGE_HOLD_MAX : gauge;
+    if (remote_charge_gauge > activity_gauge)
+    {
+        activity_gauge = remote_charge_gauge;
+    }
 }
 
 uint32_t LED_Animation_Millis(void)
