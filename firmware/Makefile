@@ -29,6 +29,11 @@ SRC := $(SDK_DIR)/EVT/EXAM/SRC
 DEBUG := $(SDK_DIR)/EVT/EXAM/SRC/Debug
 EXAMPLE := $(SDK_DIR)/EVT/EXAM/GPIO/GPIO_Toggle/User
 BUILD := build
+ifeq ($(NEARBY),1)
+override BUILD := build/nearby
+else ifneq ($(FIXED_PEER),)
+override BUILD := build/partner-$(FIXED_PEER)
+endif
 TARGET := $(BUILD)/cirno_gpio_test
 DAP_TARGET := $(BUILD)/cirno_dap
 USB_HID_PROBE_TARGET := $(BUILD)/cirno_usb_hid_probe
@@ -104,6 +109,15 @@ BLE_ADAPTER_HEADERS := $(DAP_DIR)/moepcb_ble_config.h $(DAP_DIR)/moepcb_ble_wch.
                        $(DAP_DIR)/moepcb_ble_profile.h $(DAP_DIR)/moepcb_ble_transport.h \
                        $(DAP_DIR)/moepcb_ble_peer.h $(DAP_DIR)/moepcb_ble_central.h \
                        $(DAP_DIR)/moepcb_link_protocol.h $(DAP_DIR)/moepcb_wireless_link.h
+BLE_ADAPTER_HEADERS += $(DAP_DIR)/moepcb_nearby.h $(DAP_DIR)/moepcb_partner.h
+ifeq ($(NEARBY),1)
+BLE_ADAPTER_SOURCES += $(DAP_DIR)/moepcb_ble_peerscan.c $(DAP_DIR)/moepcb_nearby.c
+BLE_SDK_CPPFLAGS += -DMOEPCB_NEARBY -DMOEPCB_BLE_PEERSCAN
+endif
+ifneq ($(FIXED_PEER),)
+BLE_SDK_CPPFLAGS += -DMOEPCB_FIXED_PEER=0x$(FIXED_PEER)ULL
+endif
+
 # The firmware reports its own build through CMSIS-DAP ID_DAP_Info(4), so "which
 # image is on the board?" is a question the host can ask instead of infer from
 # behaviour. That mistake has cost real time here: a bug was chased in code that
@@ -1313,7 +1327,7 @@ $(BLE_PA_GPIO_TEST_TARGET).hex: $(BLE_PA_GPIO_TEST_TARGET).elf
 $(BLE_PA_GPIO_TEST_TARGET).bin: $(BLE_PA_GPIO_TEST_TARGET).elf
 	$(OBJCOPY) -O binary $< $@
 
-$(BLE_RUNTIME_BLE_CENTRAL_TARGET).elf: $(BLE_RUNTIME_BLE_SOURCES) $(BLE_CENTRAL_RUNTIME_SOURCES) $(BLE_RUNTIME_BLE_HARDWARE_SOURCES) $(STARTUP) $(BLE_RUNTIME_BLE_HEADERS) $(BLE_CENTRAL_RUNTIME_HEADERS) $(BLE_SCHEDULER_SOURCE) $(BLE_LINKER_SCRIPT) Makefile | $(BUILD) check-ble-sdk
+$(BLE_RUNTIME_BLE_CENTRAL_TARGET).elf: $(FW_VERSION_HDR) $(BLE_RUNTIME_BLE_SOURCES) $(BLE_CENTRAL_RUNTIME_SOURCES) $(BLE_RUNTIME_BLE_HARDWARE_SOURCES) $(STARTUP) $(BLE_RUNTIME_BLE_HEADERS) $(BLE_CENTRAL_RUNTIME_HEADERS) $(BLE_SCHEDULER_SOURCE) $(BLE_LINKER_SCRIPT) Makefile | $(BUILD) check-ble-sdk
 	$(CC) $(CPPFLAGS) $(BLE_SDK_CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) -DMOEPCB_BLE_RUNTIME -DMOEPCB_BLE_CENTRAL_RUNTIME -DMOEPCB_LED_SYNC -DMOEPCB_BLE_ROLE=MOEPCB_BLE_ROLE_CENTRAL $(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) $(BLE_RUNTIME_BLE_SOURCES) $(BLE_CENTRAL_RUNTIME_SOURCES) $(BLE_RUNTIME_BLE_HARDWARE_SOURCES) $(BLE_SCHEDULER_SOURCE) $(STARTUP) -nostdlib -T$(BLE_LINKER_SCRIPT) $(BLE_SDK_LDFLAGS) -Wl,--gc-sections,-Map=$(BLE_RUNTIME_BLE_CENTRAL_TARGET).map -o $@
 	@if $(CROSS_COMPILE)nm -n $@ | awk '$$3 == "BB_IRQHandler" && $$2 ~ /^[Tt]$$/ { found = 1 } END { exit found ? 0 : 1 }'; then \
 		echo "PASS: BLE BB_IRQHandler is a strong definition"; \
@@ -1667,3 +1681,15 @@ check: check-sdk
 		$(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) \
 		$(USB_DAP_NATIVE_RUNTIME_DUAL_SOURCES)
 	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) -nostartfiles -fsyntax-only $(DAP_DIR)/h1_pinmap_main.c
+
+.PHONY: nearby test-nearby
+nearby:
+	$(MAKE) NEARBY=1 usb-dap-native-runtime-vcp
+
+test-nearby: | $(BUILD)
+	$(MOEPCB_LINK_HOST_CC) $(MOEPCB_LINK_HOST_CFLAGS) -DMOEPCB_NEARBY -I$(DAP_DIR) $(DAP_DIR)/moepcb_nearby.c tools/test_nearby.c -o $(BUILD)/nearby_test
+	$(BUILD)/nearby_test
+	$(MOEPCB_LINK_HOST_CC) $(MOEPCB_LINK_HOST_CFLAGS) -DMOEPCB_NEARBY -DMOEPCB_BLE_ROLE=1 -I$(DAP_DIR) $(DAP_DIR)/moepcb_peer_link.c tools/test_moepcb_peer_link.c -o $(BUILD)/nearby_gate_test
+	$(BUILD)/nearby_gate_test
+	$(MOEPCB_LINK_HOST_CC) $(MOEPCB_LINK_HOST_CFLAGS) -DMOEPCB_FIXED_PEER=0x010203040506ULL -DMOEPCB_BLE_ROLE=1 -I$(DAP_DIR) $(DAP_DIR)/moepcb_peer_link.c tools/test_moepcb_peer_link.c -o $(BUILD)/partner_test
+	$(BUILD)/partner_test

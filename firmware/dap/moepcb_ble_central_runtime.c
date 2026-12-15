@@ -14,6 +14,7 @@
 #include "wchble.h"
 
 #include "moepcb_ble_adv.h"
+#include "moepcb_partner.h"
 #include "moepcb_ble_central.h"
 #include "moepcb_ble_central_runtime.h"
 
@@ -223,6 +224,9 @@ static void central_handle_adv(const gapDeviceInfoEvent_t *info)
     {
         return;
     }
+#ifdef MOEPCB_FIXED_PEER
+    if (!MoEPCB_PartnerMatches(info->addrType, info->addr)) return;
+#endif
     MoEPCB_BleCentralOnScanResult(info->addrType, info->addr, 1, name);
     if (MoEPCB_BleCentralState() == MOEPCB_BLE_CENTRAL_CONNECTING)
     {
@@ -282,6 +286,12 @@ static void central_event_cb(gapRoleEvent_t *pEvent)
             break;
         }
         g_conn_handle = pEvent->linkCmpl.connectionHandle;
+#ifdef MOEPCB_FIXED_PEER
+        if (!MoEPCB_PartnerMatches(pEvent->linkCmpl.devAddrType, pEvent->linkCmpl.devAddr)) {
+            (void)GAPRole_TerminateLink(g_conn_handle);
+            break;
+        }
+#endif
         g_diag[MOEPCB_BLE_CENTRAL_DIAG_CONNECTED]++;
         MoEPCB_BleCentralOnConnected(g_conn_handle);
         {

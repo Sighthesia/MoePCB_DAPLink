@@ -9,8 +9,19 @@
 #include "moepcb_ble_central.h"
 #include "moepcb_ble_central_runtime.h"
 #include "moepcb_ble_profile.h"
+#include "moepcb_partner.h"
+#ifdef MOEPCB_FIXED_PEER
+static uint8_t partner_connected;
+uint8_t MoEPCB_PartnerConnected(void) { return partner_connected; }
+#endif
 #include "moepcb_ble_transport.h"
 #include "moepcb_ble_wch.h"
+#ifdef MOEPCB_NEARBY
+#include "moepcb_nearby.h"
+#include "led_animation.h"
+static uint8_t adv_busy, beacon[31];
+static uint32_t beacon_due;
+#endif
 #ifdef MOEPCB_BLE_PEERSCAN
 #include "moepcb_ble_peerscan.h"
 #endif
@@ -290,6 +301,10 @@ static void ble_state_changed(gapRole_States_t state, gapRoleEvent_t *event)
         (event->gap.hdr.status == SUCCESS))
     {
         g_peripheral_conn_handle = event->linkCmpl.connectionHandle;
+#ifdef MOEPCB_FIXED_PEER
+        partner_connected = MoEPCB_PartnerMatches(event->linkCmpl.devAddrType,
+                                                  event->linkCmpl.devAddr);
+#endif
         MoEPCB_BleTransportOnConnect(g_peripheral_conn_handle);
         queue_event(MOEPCB_BLE_EVENT_CONNECTED, SUCCESS,
                     g_peripheral_conn_handle, NULL, 0U);
@@ -300,6 +315,9 @@ static void ble_state_changed(gapRole_States_t state, gapRoleEvent_t *event)
         uint16_t handle = event->linkTerminate.connectionHandle;
         MoEPCB_BleTransportOnDisconnect(handle);
         g_peripheral_conn_handle = 0U;
+#ifdef MOEPCB_FIXED_PEER
+        partner_connected = 0;
+#endif
         MoEPCB_BleProfileOnDisconnect();
         /* The WCH V1.4 Peripheral example restarts advertising from the
          * link-terminated event (Peripheral_LinkTerminated); the stack does
@@ -407,6 +425,13 @@ static void ble_peripheral_task(void)
             /* GAP role callbacks already update the project transport. Keep
              * this branch for diagnostics and future RSSI/event handling. */
             (void)gap;
+#ifdef MOEPCB_NEARBY
+            if (gap->gap.opcode == GAP_ADV_DATA_UPDATE_DONE_EVENT) {
+                adv_busy = 0;
+                if (gap->gap.hdr.status == SUCCESS) nearby.updates++;
+                else nearby.errors++;
+            }
+#endif
         }
         else if (header->event == GATT_MSG_EVENT)
         {
@@ -672,6 +697,9 @@ int MoEPCB_BleWchSetAdvertising(uint8_t on)
     }
 
     g_adv_user_enabled = advertising;
+#ifdef MOEPCB_NEARBY
+    Nearby_ScanEnable(advertising);
+#endif
     ble_diag_stage((advertising != FALSE) ? MOEPCB_BLE_STAGE_STARTED
                                           : MOEPCB_BLE_STAGE_ADV_USER_OFF);
     return 0;
@@ -822,6 +850,13 @@ int MoEPCB_BleWchRuntimeInit(void)
                                           sizeof(g_device_name));
         (void)MoEPCB_BleProfileBuildAdvData(g_adv_data, sizeof(g_adv_data),
                                              &g_adv_data_len);
+#ifdef MOEPCB_NEARBY
+        Nearby_Init(mac, g_adv_data);
+        Nearby_Encode(g_adv_data, 0);
+        g_adv_data_len = 31;
+        adv_busy = 0;
+        beacon_due = 0;
+#endif
         (void)MoEPCB_BleProfileBuildScanRespData(g_device_name,
                                                  g_scan_rsp_data,
                                                  sizeof(g_scan_rsp_data),
@@ -944,4 +979,19 @@ int MoEPCB_BleWchRuntimeInit(void)
 void MoEPCB_BleWchRuntimeService(void)
 {
     TMOS_SystemProcess();
+#ifdef MOEPCB_NEARBY
+    uint32_t now = LED_Animation_SyncMillis();
+    uint8_t enabled = g_adv_user_enabled && !MoEPCB_BleTransportConnected() &&
+                      g_ble_diag_stage == MOEPCB_BLE_STAGE_STARTED;
+    Nearby_Service(now, enabled);
+    /* WCH GAP_UpdateAdvertisingData owns the buffer through UPDATE_DONE.
+     * Never restart advertising just to update a timestamp. */
+    if (enabled && !adv_busy && (int32_t)(now - beacon_due) >= 0) {
+        beacon_due = now + 10;
+        Nearby_Encode(beacon, now);
+        if (GAP_UpdateAdvertisingData(g_ble_task_id, TRUE, sizeof(beacon), beacon) == SUCCESS)
+            adv_busy = 1;
+        else nearby.errors++;
+    }
+#endif
 }

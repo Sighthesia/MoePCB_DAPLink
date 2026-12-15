@@ -8,6 +8,11 @@
 #include "moepcb_peer_link.h"
 #include "moepcb_wireless_link.h"
 #include "touch_input.h"
+#include "moepcb_partner.h"
+#ifdef MOEPCB_FIXED_PEER
+static uint8_t known_peer;
+uint8_t MoEPCB_PartnerConnected(void) { return known_peer; }
+#endif
 
 #define DIAG_STATE 0
 #define DIAG_READY 1
@@ -203,6 +208,27 @@ int main(void)
     CHECK(g_response != NULL);
     CHECK(g_sent_count == 0);
 
+#if defined(MOEPCB_NEARBY) || defined(MOEPCB_FIXED_PEER)
+    MoEPCB_PeerLinkService();
+    CHECK(!g_sent_count && !g_led_events);
+    response_len = sizeof(response);
+    CHECK(send_command(MOEPCB_LINK_TYPE_COMMAND, hello, 1, &response_type, response, &response_len) < 0);
+    uint8_t query_id = 0x31;
+    CHECK(send_command(MOEPCB_LINK_TYPE_COMMAND, &query_id, 1, &response_type, response, &response_len) == 0);
+    CHECK(response[0] == 0x64);
+    uint8_t write_led[] = {0x30,1,1,1,0};
+    CHECK(send_command(MOEPCB_LINK_TYPE_COMMAND, write_led, sizeof(write_led), &response_type, response, &response_len) == 0);
+    CHECK(!response[1] && !g_host_control_calls);
+#ifdef MOEPCB_NEARBY
+    return failures != 0;
+#else
+    const uint8_t peer_addr[6] = {1,2,3,4,5,6}, other_addr[6] = {7,2,3,4,5,6};
+    CHECK(!MoEPCB_PartnerMatches(0, other_addr));
+    CHECK(!MoEPCB_PartnerMatches(1, peer_addr));
+    known_peer = MoEPCB_PartnerMatches(0, peer_addr);
+    CHECK(known_peer);
+#endif
+#endif
     /* A ready link opens the conversation with HELLO. */
     MoEPCB_PeerLinkService();
     CHECK(g_sent_count == 1);

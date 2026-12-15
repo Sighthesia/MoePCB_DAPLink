@@ -216,7 +216,7 @@ void DAP_Activity_Note(const uint8_t *request, uint16_t length)
         switch (request[1])
         {
             case 0x15U: case 0x1AU: case 0x1BU: case 0x1DU: case 0x1EU:
-            case 0x20U: case 0x21U: case 0x22U: case 0x23U:
+            case 0x20U: case 0x21U: case 0x22U: case 0x23U: case 0x24U:
                 return;
         }
     }

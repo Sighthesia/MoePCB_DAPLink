@@ -30,6 +30,9 @@
 #include "moepcb_fault_report.h"
 #include "config_store.h"
 #include "led_animation.h"
+#ifdef MOEPCB_NEARBY
+#include "moepcb_nearby.h"
+#endif
 #include "panel_key.h"
 #include "touch_input.h"
 #include "key_input.h"
@@ -851,6 +854,24 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
           Key_Input_DebugClearLatches();
           break;
 
+#ifdef MOEPCB_NEARBY
+        case 0x24U: /* Passive connectionless discovery telemetry. */
+        {
+          uint32_t values[] = {nearby.reports, nearby.updates, nearby.errors,
+                               nearby.origin, LED_Animation_SyncMillis()};
+          *response++ = 0x66;
+          *response++ = nearby.role;
+          *response++ = nearby.seen;
+          *response++ = nearby.style;
+          for (unsigned i = 0; i < 6; ++i)
+            *response++ = nearby.seen ? nearby.peer[i] : 0;
+          for (unsigned i = 0; i < 5; ++i)
+            for (unsigned shift = 0; shift < 32; shift += 8)
+              *response++ = (uint8_t)(values[i] >> shift);
+          num += (1U << 16) | 30U;
+          break;
+        }
+#endif
         case BLE_DIAG_SYNC:
           /* 同步状态：magic 0x61 + sync_state, offset(s32), delay(u32),
            * frame(u32)，共 17 字节。索引 15..18 见 moepcb_peer_link.h。 */

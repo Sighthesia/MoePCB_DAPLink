@@ -90,7 +90,7 @@
  * so do not delete it as "redundant" without re-reading `init_done_events`
  * after the removal.
  *
- * The module is compiled only by the observe target (-DMOEPCB_BLE_PEERSCAN,
+ * The module is compiled by observe and nearby (-DMOEPCB_BLE_PEERSCAN,
  * see the Makefile). It owns its own TMOS task, does no blocking work, and
  * never touches the USB/WS2812/ADC paths: the WCH event callback is called
  * from the TMOS/GAP context, so it may only copy into the counters below.

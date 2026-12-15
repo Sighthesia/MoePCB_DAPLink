@@ -13,6 +13,7 @@
 #include "touch_input.h"
 #include "moepcb_control.h"
 #include "panel_key.h"
+#include "moepcb_partner.h"
 
 /* Frame payloads.  Version 1 is the only one defined; a peer that sends a
  * newer version is ignored rather than guessed at. */
@@ -135,6 +136,11 @@ static void put_u32(uint8_t *p, uint32_t value)
  */
 static uint8_t peer_ready(void)
 {
+#ifdef MOEPCB_NEARBY
+    return 0; /* a NUS subscription is a host, never a board session */
+#elif defined(MOEPCB_FIXED_PEER) && !defined(MOEPCB_BLE_CENTRAL_RUNTIME)
+    if (!MoEPCB_PartnerConnected()) return 0;
+#endif
 #if (MOEPCB_BLE_ROLE == MOEPCB_BLE_ROLE_CENTRAL)
     return MoEPCB_BleCentralConnected() ? 1U : 0U;
 #else
@@ -312,6 +318,12 @@ static int peer_command_handler(uint8_t type, const uint8_t *request,
     {
         return -1;
     }
+#if defined(MOEPCB_NEARBY) || defined(MOEPCB_FIXED_PEER)
+    if (!peer_ready() && type != MOEPCB_LINK_TYPE_PING &&
+        !(type == MOEPCB_LINK_TYPE_COMMAND && request && request_len &&
+          (request[0] == 0x31U || request[0] == PEER_CMD_HOST_LIGHTING)))
+        return -1;
+#endif
 
     if (type == MOEPCB_LINK_TYPE_PING)
     {

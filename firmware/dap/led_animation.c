@@ -911,6 +911,20 @@ uint8_t LED_Animation_SyncActive(void)
     return sync_animation.active;
 }
 
+#ifdef MOEPCB_NEARBY
+uint8_t LED_Animation_SyncEngaged(void)
+{
+    return sync_animation.active || sync_animation.pending;
+}
+
+uint8_t LED_Animation_HostPreview(void) { return host_control_active; }
+
+void LED_Animation_SyncAdjust(int32_t offset)
+{
+    if (sync_animation.active) sync_animation.offset_ms = offset;
+}
+#endif
+
 /* Count local UI ticks by polling SysTick. Kept as-is for legacy gestures; the
  * BLE shared phase uses the independent mcycle-based clock above. */
 static uint32_t LED_Millis(void)

@@ -15,6 +15,11 @@
 #include "wchble.h"
 
 #include "moepcb_ble_peerscan.h"
+#ifdef MOEPCB_NEARBY
+#include "moepcb_nearby.h"
+#include "led_animation.h"
+static uint8_t scanning_enabled = 1;
+#endif
 
 #define MOEPCB_BLE_SCAN_START_EVENT 0x0001U
 #define MOEPCB_BLE_SCAN_RETRY_EVENT 0x0002U
@@ -81,6 +86,9 @@ static void scan_mtu_unused(uint16_t connHandle, uint16_t maxTx, uint16_t maxRx)
 
 static bStatus_t scan_start_discovery(void)
 {
+#ifdef MOEPCB_NEARBY
+    if (!scanning_enabled) return SUCCESS;
+#endif
     return GAPRole_CentralStartDiscovery(MOEPCB_BLE_SCAN_DISCOVERY_MODE,
                                          MOEPCB_BLE_SCAN_ACTIVE_SCAN,
                                          MOEPCB_BLE_SCAN_WHITE_LIST);
@@ -113,6 +121,10 @@ static void scan_event(gapRoleEvent_t *pEvent)
         uint32_t data_high = 0U;
 
         g_scan_diag[MOEPCB_BLE_SCAN_DEVICE_INFO_EVENTS]++;
+#ifdef MOEPCB_NEARBY
+        if (scanning_enabled && info->addrType == 0 && info->eventType == GAP_ADRPT_ADV_IND)
+            Nearby_Report(info->addr, info->pEvtData, info->dataLen, LED_Animation_SyncMillis());
+#endif
 
         for (index = 0U; index < 4U; index++)
         {
@@ -217,6 +229,10 @@ void MoEPCB_BlePeerScanRoleInit(void)
 int MoEPCB_BlePeerScanStart(void)
 {
     uint8_t scan_res = MOEPCB_BLE_SCAN_MAX_SCAN_RES;
+#ifdef MOEPCB_NEARBY
+    scan_res = 0;
+    (void)GAP_SetParamValue(TGAP_FILTER_ADV_REPORTS, FALSE);
+#endif
     bStatus_t status;
 
     if (g_scan_diag[MOEPCB_BLE_SCAN_INIT_STATUS] != SUCCESS)
@@ -240,3 +256,12 @@ int MoEPCB_BlePeerScanStart(void)
     g_scan_diag[MOEPCB_BLE_SCAN_QUEUE_STATUS] = (uint32_t)status;
     return status == SUCCESS ? 0 : -1;
 }
+
+#ifdef MOEPCB_NEARBY
+void Nearby_ScanEnable(uint8_t enabled)
+{
+    scanning_enabled = enabled;
+    if (enabled) (void)scan_start_discovery();
+    else (void)GAPRole_CentralCancelDiscovery();
+}
+#endif
