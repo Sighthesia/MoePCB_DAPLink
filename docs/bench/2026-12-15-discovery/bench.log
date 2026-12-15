@@ -1,0 +1,8 @@
+firmware: b'fe9989a'
+3-2.2 /dev/hidraw8 3df91c7a4ee0 peer (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4294967295, 0) sync (1, 1, 0, b'D\xf9\x1czN\xe0', 236, 7220, 1, 485, 73918)
+firmware: b'fe9989a'
+3-2.3 /dev/hidraw7 44f91c7a4ee0 peer (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4294967295, 0) sync (2, 1, 0, b'=\xf9\x1czN\xe0', 211, 9435, 1, 25435, 98928)
+active [(1, 1, 0, b'D\xf9\x1czN\xe0', 240, 7326, 1, 485, 75004), (2, 1, 0, b'=\xf9\x1czN\xe0', 213, 9534, 1, 25434, 99957)] flash counters [(0, 0, 0), (0, 0, 0)]
+stable 1526 matched 1500 rate 0.9829619921363041 longest mismatch 1 max frame delta 1 same-frame 2717 2717 flash counters [(0, 0, 0), (0, 0, 0)]
+final peer [(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4294967295, 0), (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4294967295, 0)] sync [(1, 1, 0, b'D\xf9\x1czN\xe0', 337, 10261, 1, 485, 105021), (2, 1, 0, b'=\xf9\x1czN\xe0', 298, 12435, 1, 25436, 129971)]
+30s RGB PASS
