@@ -11,6 +11,25 @@ SPEC.loader.exec_module(MODULE)
 
 
 class HostControlTests(unittest.TestCase):
+    def test_invalid_inputs_never_reach_hid(self):
+        from unittest.mock import patch
+        with patch.object(MODULE, "exchange") as exchange:
+            for values in ((None, None, False), (7, 0, False), (0, 4, True), (True, 1, False)):
+                with self.assertRaises(ValueError):
+                    MODULE.set_lighting("unused", *values)
+            exchange.assert_not_called()
+
+    def test_invalid_replies(self):
+        from unittest.mock import patch
+        for reply in ("80650104", "8065010302", "8065010404"):
+            with patch.object(MODULE, "exchange", return_value=bytes.fromhex(reply)):
+                with self.assertRaises(RuntimeError):
+                    MODULE.set_lighting("unused", 4, None, False)
+        for mac in (bytes(6), bytes([255]) * 6):
+            with patch.object(MODULE, "exchange", return_value=bytes.fromhex("806401") + mac):
+                with self.assertRaises(RuntimeError):
+                    MODULE.read_identity("unused")
+
     def test_identity_parser_extracts_mac(self):
         old = MODULE.exchange
         try:

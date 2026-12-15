@@ -41,12 +41,18 @@ def exchange(path: str, subcommand: int, payload: bytes = b"", timeout: float = 
 
 def read_identity(path: str) -> bytes:
     body = exchange(path, IDENTITY)
-    if len(body) < 9 or body[1] != 0x64 or body[2] != 1:
+    if (len(body) < 9 or body[1] != 0x64 or body[2] != 1
+            or body[3:9] in (bytes(6), b"\xff" * 6)):
         raise RuntimeError("device identity unavailable")
     return body[3:9]
 
 
 def set_lighting(path: str, pattern: int | None, brightness: int | None, locate: bool) -> tuple[int, int, int]:
+    if not isinstance(locate, bool) or (pattern is None and brightness is None and not locate):
+        raise ValueError("invalid or empty lighting request")
+    for value, maximum in ((pattern, 6), (brightness, 3)):
+        if value is not None and (type(value) is not int or not 0 <= value <= maximum):
+            raise ValueError("lighting field outside firmware range")
     p = 0xFF if pattern is None else pattern
     b = 0xFF if brightness is None else brightness
     flags = int(locate)
@@ -55,6 +61,8 @@ def set_lighting(path: str, pattern: int | None, brightness: int | None, locate:
         raise RuntimeError("device did not return lighting-control status")
     if body[2] != 1:
         raise RuntimeError("device rejected lighting request")
+    if body[3] > 6 or body[4] > 3 or p not in (255, body[3]) or b not in (255, body[4]):
+        raise RuntimeError("unexpected applied lighting state")
     return body[2], body[3], body[4]
 
 
