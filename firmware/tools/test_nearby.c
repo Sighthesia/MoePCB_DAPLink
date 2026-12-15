@@ -132,20 +132,29 @@ int main(void)
         Nearby_RspReport(low, rsp, 31, 20200);
         Nearby_Service(20200, 1);
         assert(activity_events == 1);
+        /* Explicit level release clears immediately. */
         rsp[21 + 5] = 0U;
-        rsp[21 + 6] = 5U; /* peer charging level */
+        Nearby_RspReport(low, rsp, 31, 20250);
+        Nearby_Service(20250, 1);
+        assert(!remote_angry);
+        /* A dropped final advertisement still times out after one second. */
+        rsp[21 + 5] = 0x01U;
         Nearby_RspReport(low, rsp, 31, 20300);
         Nearby_Service(20300, 1);
+        assert(remote_angry);
+        Nearby_Service(21299, 1);
+        assert(remote_angry);
+        Nearby_Service(21300, 1);
+        assert(!remote_angry);
+        rsp[21 + 6] = 5U; /* peer charging level */
+        Nearby_RspReport(low, rsp, 31, 21400);
+        Nearby_Service(21400, 1);
         assert(remote_charge == 19U);
         rsp[21 + 6] = 0U;
         rsp[21 + 8] = 1U; /* release sequence */
-        Nearby_RspReport(low, rsp, 31, 20400);
-        Nearby_Service(20400, 1);
+        Nearby_RspReport(low, rsp, 31, 21500);
+        Nearby_Service(21500, 1);
         assert(remote_charge == 0U && activity_events == 2);
-        Nearby_Service(23099, 1);
-        assert(remote_angry);
-        Nearby_Service(23200, 1);
-        assert(!remote_angry);
     }
     test_chest = 1;
     Nearby_Service(23201, 1);

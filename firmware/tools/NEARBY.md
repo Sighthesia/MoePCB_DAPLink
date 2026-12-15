@@ -13,8 +13,8 @@ flags=0 待机；bit7 主板，6:5 会话，4:3 亮度，2:0 图案。完整名�
 扫描响应 31 字节：完整名称 AD（21 字节）+ 10 字节互动字段
 `09 FF FF FF D2 flags charge winkseq release_seq 00`。flags bit0=本板胸部正在愤怒；
 charge=协同充电档位 0..10；winkseq 在头部触摸上升沿递增；release_seq 在头部蓄力
-松开时递增。对端主动扫描收到后：胸部位保持远端愤怒约 3 秒后自动释放，winkseq 变化
-触发一次 `LED_Activity_Event()`；charge 驱动对端充电叠加，release_seq 变化触发对端
+松开时递增。对端主动扫描收到后：胸部位置 1 时刷新约 1 秒超时兜底，置 0（源板松开）立即清除
+远端愤怒，winkseq 变化触发一次 `LED_Activity_Event()`；charge 驱动对端充电叠加，release_seq 变化触发对端
 释放爆闪。只接受当前已跟踪对端的扫描响应，并以遇到的第一个扫描响应为序列基线；
 远端状态不反向改变对板基础样式，也不写 Flash。
 

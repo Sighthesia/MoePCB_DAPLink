@@ -14,7 +14,7 @@ static struct {
     uint32_t rx;
 } rsp_inbox;
 
-#define NEARBY_ANGRY_HOLD_MS 3000U
+#define NEARBY_ANGRY_HOLD_MS 1000U
 #define NEARBY_RSP_MARKER    0xD2U
 
 static int compare(const uint8_t *a, const uint8_t *b)
@@ -234,6 +234,8 @@ void Nearby_Service(uint32_t now, uint8_t enabled)
         }
         if (rsp_inbox.flags & 1U)
             nearby.angry_until = now + NEARBY_ANGRY_HOLD_MS;
+        else
+            nearby.angry_until = 0U;
         if (rsp_inbox.wink_seq != nearby.last_rsp_seq) {
             nearby.last_rsp_seq = rsp_inbox.wink_seq;
             LED_Activity_Event();

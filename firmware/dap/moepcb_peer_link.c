@@ -33,7 +33,7 @@
 #define PEER_CHARGE_HOLD_MS  1000U
 #define PEER_CHARGE_SEND_MS  250U
 #define PEER_WINK_CAUSE_HEAD 0x01U
-#define PEER_ANGRY_HOLD_MS   3000U
+#define PEER_ANGRY_HOLD_MS   1000U
 #define PEER_ANGRY_SEND_MS   500U
 
 #define PEER_HELLO_MAX_TRIES 3U
@@ -96,6 +96,7 @@ static uint8_t g_wink_flag;
 static uint8_t g_wink_requested;
 static uint32_t g_remote_angry_until;
 static uint32_t g_last_angry_tx_ms;
+static uint8_t g_last_angry_sent;
 static uint32_t g_remote_charge_until;
 static uint32_t g_last_charge_tx_ms;
 static uint8_t g_remote_charge_level;
@@ -485,7 +486,14 @@ static int peer_command_handler(uint8_t type, const uint8_t *request,
         }
         if (request[0] == PEER_EVENT_ANGRY)
         {
-            g_remote_angry_until = now + PEER_ANGRY_HOLD_MS;
+            if (request_len >= 2U && request[1] == 0U)
+            {
+                g_remote_angry_until = 0U;
+            }
+            else
+            {
+                g_remote_angry_until = now + PEER_ANGRY_HOLD_MS;
+            }
             peer_mark_active(now);
             return 1;
         }
@@ -634,6 +642,7 @@ void MoEPCB_PeerLinkInit(void)
     g_wink_requested = 0U;
     g_remote_angry_until = 0U;
     g_last_angry_tx_ms = 0U;
+    g_last_angry_sent = 0U;
     g_remote_charge_until = 0U;
     g_last_charge_tx_ms = 0U;
     g_remote_charge_level = 0U;
@@ -707,6 +716,7 @@ void MoEPCB_PeerLinkService(void)
         g_sync_waiting_probe = 0U;
         g_sync_waiting_set = 0U;
         g_remote_angry_until = 0U;
+        g_last_angry_sent = 0U;
         g_remote_charge_until = 0U;
         g_release_flag = 0U;
         LED_Animation_SyncClear();
@@ -796,15 +806,23 @@ void MoEPCB_PeerLinkService(void)
                 g_last_wink_tx_ms = now;
             }
         }
-        if (Touch_Input_Active(TOUCH_PAD_CHEST) != 0U &&
-            !Touch_Input_Locked() &&
-            ((now - g_last_angry_tx_ms) >= PEER_ANGRY_SEND_MS))
         {
-            uint8_t angry_payload[2] = { PEER_EVENT_ANGRY, 0U };
-            if (MoEPCB_WirelessLinkSend(MOEPCB_LINK_TYPE_EVENT, 0U,
-                                        angry_payload, sizeof(angry_payload),
-                                        NULL) == MOEPCB_WIRELESS_LINK_OK)
-                g_last_angry_tx_ms = now;
+            uint8_t local_angry =
+                (Touch_Input_Active(TOUCH_PAD_CHEST) != 0U &&
+                 !Touch_Input_Locked()) ? 1U : 0U;
+            if ((local_angry != g_last_angry_sent) ||
+                (local_angry != 0U &&
+                 ((now - g_last_angry_tx_ms) >= PEER_ANGRY_SEND_MS)))
+            {
+                uint8_t angry_payload[2] = { PEER_EVENT_ANGRY, local_angry };
+                if (MoEPCB_WirelessLinkSend(MOEPCB_LINK_TYPE_EVENT, 0U,
+                                            angry_payload, sizeof(angry_payload),
+                                            NULL) == MOEPCB_WIRELESS_LINK_OK)
+                {
+                    g_last_angry_sent = local_angry;
+                    g_last_angry_tx_ms = now;
+                }
+            }
         }
         {
             uint8_t charge = Touch_Input_ChargeLevel();
