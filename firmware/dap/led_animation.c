@@ -3556,20 +3556,6 @@ static void RenderMenu(void)
 
 static void RenderFrame(void)
 {
-#ifdef MOEPCB_LED_SYNC
-    if (sync_animation.active != 0U)
-    {
-        /* Match the other peer's deterministic base style. Local feedback is
-         * intentionally suppressed for the synchronized animation only; the
-         * local touch/key states and activity counters remain available. */
-        menu_active = 0U;
-        fury_gauge = 0U;
-        fury_active = 0U;
-        activity_gauge = 0U;
-        press_lift = 0U;
-        pulse_level = 0U;
-    }
-#endif
     /* The reference lights its single-colour LED for as long as the chest
      * is held: update() ends every frame with digitalWrite(LED0, HIGH)
      * (off) and then re-asserts LOW (on) inside the angly_flag branch, so
@@ -3629,6 +3615,66 @@ static void RenderFrame(void)
 
 static void AdvanceFrame(void)
 {
+    /* The confirmation fades on its own clock, above every style: only ripple
+     * calls DecayFlash(), icy decays only up to its base and only in some
+     * sub-modes, and star does not use flash[] at all, so an overlay cannot
+     * borrow their bookkeeping. Stepped before RenderFrame() so a pulse raised
+     * during this pass is drawn at full strength before it starts falling. */
+    PulseDecay();
+
+    if (hue_ease_frames != 0U)
+    {
+        --hue_ease_frames;
+    }
+
+    if (menu_transition != 0U)
+    {
+        --menu_transition;
+    }
+
+#ifdef MOEPCB_LED_SYNC
+    if (sync_animation.active)
+    {
+        /* Keep the shared pattern moving underneath local feedback. */
+        AdvancePattern();
+        AdvanceActivity();
+        RenderFrame();
+        return;
+    }
+#endif
+    if (boot_frames < CIRNO_BOOT_FRAMES)
+    {
+        /* A fixed schedule, not a settle check: RenderBootRamp() snaps every
+         * LED onto its slot of the ramp, so "all six arrived" is simply
+         * CIRNO_BOOT_FRAMES frames after power-up and the pattern can be handed
+         * the strip without another transition. AdvancePattern() stays off
+         * until then, so no sparkle lands mid-ramp. */
+        ++boot_frames;
+    }
+    else if (activity_gauge > 0U)
+    {
+        AdvanceActivity();
+    }
+    else if (menu_active != 0U)
+    {
+        /* The pattern is frozen while the menu is open, not merely hidden.
+         * Letting AdvancePattern() run would keep stepping the icy flare
+         * counters and the shared wheels underneath, so closing the menu would
+         * land on a strip that jumped several seconds ahead while the user was
+         * reading it. The wheels still step in LedUpdate() (that is the shared
+         * clock, and freezing it would also freeze the boot ramp's own
+         * hand-over), which is why a rotating pattern resumes slightly ahead --
+         * the same thing that already happens across a boot ramp. */
+    }
+    else
+    {
+        AdvancePattern();
+    }
+    RenderFrame();
+}
+
+static void ServiceDueFrames(void)
+{
 #ifdef MOEPCB_LED_SYNC
     if ((sync_animation.pending != 0U) && (sync_animation.active == 0U))
     {
@@ -3669,61 +3715,15 @@ static void AdvanceFrame(void)
             general_cnt = (uint8_t)frame;
             breath_cnt = (uint8_t)frame;
             reference_chase = CHASE_NORMAL;
-            AdvancePattern();
             skip_ws2812_show = (uint8_t)((due - sync_animation.rendered_frame) > 1U);
-            RenderFrame();
+            AdvanceFrame();
             sync_animation.rendered_frame++;
             catchup++;
         }
         return;
     }
 #endif
-    /* The confirmation fades on its own clock, above every style: only ripple
-     * calls DecayFlash(), icy decays only up to its base and only in some
-     * sub-modes, and star does not use flash[] at all, so an overlay cannot
-     * borrow their bookkeeping. Stepped before RenderFrame() so a pulse raised
-     * during this pass is drawn at full strength before it starts falling. */
-    PulseDecay();
-
-    if (hue_ease_frames != 0U)
-    {
-        --hue_ease_frames;
-    }
-
-    if (menu_transition != 0U)
-    {
-        --menu_transition;
-    }
-
-    if (boot_frames < CIRNO_BOOT_FRAMES)
-    {
-        /* A fixed schedule, not a settle check: RenderBootRamp() snaps every
-         * LED onto its slot of the ramp, so "all six arrived" is simply
-         * CIRNO_BOOT_FRAMES frames after power-up and the pattern can be handed
-         * the strip without another transition. AdvancePattern() stays off
-         * until then, so no sparkle lands mid-ramp. */
-        ++boot_frames;
-    }
-    else if (activity_gauge > 0U)
-    {
-        AdvanceActivity();
-    }
-    else if (menu_active != 0U)
-    {
-        /* The pattern is frozen while the menu is open, not merely hidden.
-         * Letting AdvancePattern() run would keep stepping the icy flare
-         * counters and the shared wheels underneath, so closing the menu would
-         * land on a strip that jumped several seconds ahead while the user was
-         * reading it. The wheels still step in LedUpdate() (that is the shared
-         * clock, and freezing it would also freeze the boot ramp's own
-         * hand-over), which is why a rotating pattern resumes slightly ahead --
-         * the same thing that already happens across a boot ramp. */
-    }
-    else
-    {
-        AdvancePattern();
-    }
-    RenderFrame();
+    AdvanceFrame();
 }
 
 void LED_Animation_Init(void)
@@ -3754,6 +3754,7 @@ void LED_Animation_Init(void)
 #ifdef MOEPCB_LED_SYNC
     sync_animation.pending = 0U;
     sync_animation.active = 0U;
+    skip_ws2812_show = 0U;
     sync_local_saved = 0U;
 #endif
     random_state = 0xA57BU;
@@ -3977,6 +3978,7 @@ void LED_Animation_SyncClear(void)
 #ifdef MOEPCB_LED_SYNC
     sync_animation.pending = 0U;
     sync_animation.active = 0U;
+    skip_ws2812_show = 0U;
     if (sync_local_saved != 0U)
     {
         pattern_mode = sync_local_pattern;
@@ -4452,7 +4454,7 @@ void LED_Animation_Service(void)
         /* Keep local time serviced without gating shared frames on SysTick. */
         next_frame_ms = LED_Millis() + CIRNO_FRAME_MS;
         if ((int32_t)(LED_Animation_SyncFrame() - sync_animation.rendered_frame) > 0)
-            AdvanceFrame();
+            ServiceDueFrames();
         return;
     }
 #endif
@@ -4465,9 +4467,9 @@ void LED_Animation_Service(void)
 #ifdef CIRNO_LED_DIAG
     /* Steady survey output: resend so the LEDs never latch a stale frame.
      * Referencing the state machine keeps it compiled and warning-free. */
-    (void)AdvanceFrame;
+    (void)ServiceDueFrames;
     WS2812_Show();
 #else
-    AdvanceFrame();
+    ServiceDueFrames();
 #endif
 }
