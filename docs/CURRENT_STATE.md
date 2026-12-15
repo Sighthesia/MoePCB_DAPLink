@@ -427,5 +427,6 @@ nearby 同镜像双板，扫描广播、不建板间连接。固定伙伴按完�
 | `docs/FLASH.md` | 烧录流程、ELF 身份、两条工具的成功判据 |
 | `docs/PROBES.md` | 探针矩阵、动态序列号规则、单驱动源约束 |
 | `docs/BENCH_LOG.md` | 追加式实验日志 |
+| `docs/MILESTONES.md` | 里程碑汇总（2026-12-15 BLE 同步/互动/Studio 控灯边界/灯效平滑） |
 | `firmware/tools/VCP_SERIAL.md` | 虚拟串口：接线、端点分配、已验证/未验证清单 |
 | `docs/ARCHIVE/` | 2026-09-29 ~ 10-04 排障历史（**已归档，不可作为当前结论**） |
