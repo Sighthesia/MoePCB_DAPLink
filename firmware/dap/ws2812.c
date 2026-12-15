@@ -58,16 +58,74 @@ static void ws2812_send_byte(uint8_t value)
         : "t0", "t1", "memory");
 }
 
-static void ws2812_send(void)
+#if defined(__riscv)
+/* The bit-banger below is a strict 800 kHz stream: one stretched high or low
+ * phase corrupts every following LED in the chain, which shows up as random
+ * bright pixels. USBFS and the BLE baseband both interrupt at up to millisecond
+ * cadence, so the 144-bit frame (~180 us) must run without them. Mask through
+ * PFIC IENR/IRER, not mstatus: writing mstatus from this send path is a known
+ * hang on this board (AGENTS.md and config_store.c both record it). */
+static void ws2812_irq_mask(uint32_t saved[8])
 {
     uint8_t i;
 
+    for (i = 0U; i < 8U; ++i)
+    {
+        saved[i] = NVIC->ISR[i];
+    }
+    for (i = 0U; i < 8U; ++i)
+    {
+        NVIC->IRER[i] = 0xFFFFFFFFU;
+    }
+    __asm volatile ("fence.i" ::: "memory");
+}
+
+static void ws2812_irq_restore(const uint32_t saved[8])
+{
+    uint8_t i;
+
+    for (i = 0U; i < 8U; ++i)
+    {
+        if (saved[i] != 0U)
+        {
+            NVIC->IENR[i] = saved[i];
+        }
+    }
+    __asm volatile ("fence.i" ::: "memory");
+}
+#else
+static void ws2812_irq_mask(uint32_t saved[8])
+{
+    uint8_t i;
+
+    for (i = 0U; i < 8U; ++i)
+    {
+        saved[i] = 0U;
+    }
+}
+
+static void ws2812_irq_restore(const uint32_t saved[8])
+{
+    (void)saved;
+}
+#endif
+
+static void ws2812_send(void)
+{
+    uint8_t i;
+    uint32_t saved_ien[8];
+
+    /* Interrupts stay off only for the bit stream itself. The reset/low tail
+     * is allowed to be stretched by an interrupt: WS2812 only requires it to
+     * be *longer* than the latch minimum. */
+    ws2812_irq_mask(saved_ien);
     for (i = 0U; i < WS2812_LED_COUNT; ++i)
     {
         ws2812_send_byte(pixels[i].green);
         ws2812_send_byte(pixels[i].red);
         ws2812_send_byte(pixels[i].blue);
     }
+    ws2812_irq_restore(saved_ien);
 
     WS2812_GPIO->BCR = WS2812_PIN;
     for (volatile uint32_t i = 0U; i < 12000U; ++i)
