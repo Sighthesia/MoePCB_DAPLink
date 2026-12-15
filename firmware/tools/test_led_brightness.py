@@ -922,6 +922,67 @@ class TremorArmReachableTest(unittest.TestCase):
             "can never arm" % (arm, peak))
 
 
+class TemporaryLightingTest(unittest.TestCase):
+    def test_preview_and_pending_sync_do_not_replace_preferences(self):
+        if not _cc():
+            self.skipTest("no host compiler")
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "ch32v20x.h").write_text(STUB_CH32V20X)
+            (root / "ch32v20x_rcc.h").write_text("""
+typedef struct { uint32_t PCLK1_Frequency; } RCC_ClocksTypeDef;
+static struct { uint32_t CFGR0; } rcc;
+static struct { uint32_t CTLR1, PSC, ATRLR_R32, CNT_R32, SWEVGR, INTFR; } timer;
+#define TIM5 (&timer)
+#define RCC (&rcc)
+#define RCC_PPRE1 1
+#define RCC_PPRE1_DIV1 0
+#define RCC_GetClocksFreq(p) ((p)->PCLK1_Frequency = SystemCoreClock)
+#define RCC_APB1PeriphClockCmd(a,b) ((void)0)
+""")
+            (root / "harness.c").write_text(HARNESS.split("int main(")[0] + """
+#include <assert.h>
+#include "led_animation.c"
+int main(void) {
+    LED_Animation_Init();
+    LED_Animation_SetPattern(0);
+    LED_Animation_SetBrightness(1);
+    assert(!LED_Animation_HostControlSet(6, 3));
+    assert(!LED_Animation_HostControlSet(255, 2));
+    LED_Animation_HostLocate();
+    assert(LED_Animation_DisplayPattern() == 6 && LED_Animation_DisplayBrightness() == 2);
+    assert(LED_Animation_Pattern() == 0 && LED_Animation_Brightness() == 1);
+    LED_Animation_AddBrightness();
+    assert(LED_Animation_DisplayPattern() == 0 && LED_Animation_Brightness() == 2);
+    LED_Animation_SyncSet(5, 3, 123, 0, 20);
+    LED_Animation_NextPattern();
+    LED_Animation_SyncClear();
+    assert(LED_Animation_Pattern() == 1);
+    LED_Animation_SyncSet(5, 3, 123, 0, 20);
+    LED_Animation_AddBrightness();
+    LED_Animation_SyncClear();
+    assert(LED_Animation_Brightness() == 3);
+    assert(!LED_Animation_HostControlSet(2, 1));
+    LED_Animation_SyncSet(5, 0, 123, 0, 20);
+    timer.CNT_R32 = 210000;
+    step_ms(10);
+    assert(LED_Animation_SyncActive() && LED_Animation_DisplayPattern() == 5);
+    LED_Animation_SyncSet(4, 1, 456, 0, 40);
+    timer.CNT_R32 = 410000;
+    step_ms(10);
+    assert(LED_Animation_SyncActive() && LED_Animation_DisplayPattern() == 4);
+    assert(!sync_animation.pending);
+    LED_Animation_SyncClear();
+    assert(LED_Animation_DisplayPattern() == 1 && LED_Animation_DisplayBrightness() == 3);
+    return 0;
+}
+""")
+            subprocess.run([_cc(), "-DMOEPCB_LED_SYNC", "-I", directory, "-I", DAP_DIR,
+                            "harness.c", "-o", "test"], cwd=root, check=True)
+            subprocess.run(["./test"], cwd=root, check=True)
+
+
 class LedBrightnessTest(unittest.TestCase):
     """Assert the numbers the LED layer commands, on the host."""
 

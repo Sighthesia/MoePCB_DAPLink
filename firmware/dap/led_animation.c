@@ -3953,12 +3953,15 @@ void LED_Animation_SyncSet(uint8_t mode, uint8_t level, uint16_t seed,
     {
         level = 3U;
     }
-    if (sync_animation.active == 0U)
+    /* Re-arming an active clock must also re-enter the pending path:
+     * AdvanceFrame only resets the base style for inactive -> active. */
+    if (sync_animation.active || sync_animation.pending)
     {
-        sync_local_pattern = pattern_mode;
-        sync_local_brightness = brightness;
-        sync_local_saved = 1U;
+        LED_Animation_SyncClear();
     }
+    sync_local_pattern = pattern_mode;
+    sync_local_brightness = brightness;
+    sync_local_saved = 1U;
     sync_animation.pattern = mode;
     sync_animation.brightness = level;
     sync_animation.seed = (seed == 0U) ? 1U : seed;
@@ -4021,7 +4024,7 @@ void LED_Animation_SetPattern(uint8_t mode)
         mode = LED_PATTERNICY;
     }
 #ifdef MOEPCB_LED_SYNC
-    if ((sync_animation.active != 0U) && (mode != sync_animation.pattern))
+    if (sync_animation.pending || (sync_animation.active && mode != sync_animation.pattern))
     {
         /* Local touch/key change detaches this board until a fresh central SYNC. */
         LED_Animation_SyncClear();
@@ -4036,7 +4039,7 @@ void LED_Animation_NextPattern(void)
 #ifdef MOEPCB_LED_SYNC
     /* A local skirt press is a local preference change: drop the peer's
      * palette first, then cycle from the saved local pattern. */
-    if (sync_animation.active != 0U)
+    if (sync_animation.active || sync_animation.pending)
     {
         LED_Animation_SyncClear();
     }
@@ -4087,6 +4090,9 @@ uint8_t LED_Animation_Brightness(void)
 void LED_Animation_SetBrightness(uint8_t level)
 {
     EndHostPreview();
+#ifdef MOEPCB_LED_SYNC
+    if (sync_animation.pending) LED_Animation_SyncClear();
+#endif
     uint8_t i;
 
     if (level > 3U)
