@@ -132,11 +132,13 @@ void Nearby_Service(uint32_t now, uint8_t enabled)
     if (correction > 250 || correction < -250) return;
     if (correction > nearby.best) nearby.best = correction;
     if (now - nearby.window >= 1000) {
-        int32_t step = nearby.best;
-        if (step > 5) step = 5;
-        if (step < -1) step = -1;
-        nearby.origin -= (uint32_t)step;
-        LED_Animation_SyncAdjust((int32_t)(0U - nearby.origin));
+        if (nearby.best != INT32_MIN) {
+            int32_t step = nearby.best;
+            if (step > 5) step = 5;
+            if (step < -1) step = -1;
+            nearby.origin -= (uint32_t)step;
+            LED_Animation_SyncAdjust((int32_t)(0U - nearby.origin));
+        }
         nearby.best = INT32_MIN;
         nearby.window = now;
     }
