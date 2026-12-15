@@ -860,7 +860,9 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
           uint32_t values[] = {nearby.reports, nearby.updates, nearby.errors,
                                nearby.origin, LED_Animation_SyncMillis()};
           *response++ = 0x66;
-          *response++ = nearby.role;
+          /* Role 3 is the temporary local hold; the encounter role itself
+           * (master/follower) stays in the beacon so the peer is unaffected. */
+          *response++ = nearby.local_hold ? 3U : nearby.role;
           *response++ = nearby.seen;
           *response++ = nearby.style;
           for (unsigned i = 0; i < 6; ++i)

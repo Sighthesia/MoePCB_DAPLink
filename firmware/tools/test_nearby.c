@@ -14,7 +14,8 @@ uint8_t LED_Animation_Pattern(void) { return 6; }
 uint8_t LED_Animation_Brightness(void) { return 2; }
 void LED_Animation_SyncSet(uint8_t p, uint8_t b, uint16_t seed, int32_t dt, uint32_t frame)
 {
-    assert(p == 6 && b == 2 && seed == 0xa57b && frame == 0);
+    assert(p == 6 && b == 2 && seed == 0xa57b);
+    (void)frame;
     starts++;
     active = 1;
     offset = dt;
@@ -82,7 +83,16 @@ int main(void)
     packet[27]++;
     Nearby_Report(low, packet, 31, 6002);
     Nearby_Service(6002, 1);
-    assert(nearby.role == NEAR_LOCAL && !active);
+    assert(nearby.role == NEAR_FOLLOW && nearby.local_hold && !active);
+    /* A still-present peer keeps the hold alive and the shared style intact. */
+    packet[27]++;
+    Nearby_Report(low, packet, 31, 7000);
+    Nearby_Service(7000, 1);
+    assert(nearby.local_hold && !active && nearby.style == (6U | (2U << 3)));
+    Nearby_Service(10001, 1);
+    assert(nearby.local_hold && !active);
+    Nearby_Service(10002, 1);
+    assert(!nearby.local_hold && active && starts == 4 && nearby.role == NEAR_FOLLOW);
     puts("nearby: PASS");
     return 0;
 }

@@ -62,6 +62,8 @@ void Nearby_Report(const uint8_t *mac, const uint8_t *adv, uint8_t len, uint32_t
     inbox.valid = 1;
 }
 
+#define NEARBY_LOCAL_HOLD_MS 4000U
+
 static void leave(void)
 {
     if (nearby.role == NEAR_MASTER || nearby.role == NEAR_FOLLOW)
@@ -70,6 +72,14 @@ static void leave(void)
     nearby.seen = 0;
     nearby.style = 0;
     nearby.origin = 0;
+    nearby.local_hold = 0;
+}
+
+static void resume_shared(uint32_t now)
+{
+    uint32_t frame = (now - nearby.origin) / 10U;
+    LED_Animation_SyncSet(nearby.style & 7U, nearby.style >> 3U, 0xa57b,
+                          (int32_t)(0U - nearby.origin), frame);
 }
 
 static void start(uint8_t role, uint8_t style, uint32_t origin, uint32_t now)
@@ -79,6 +89,7 @@ static void start(uint8_t role, uint8_t style, uint32_t origin, uint32_t now)
     nearby.origin = origin;
     nearby.window = now;
     nearby.best = INT32_MIN;
+    nearby.local_hold = 0;
     /* Bound replay on late joins. Normally the two radios see each other
      * within one scan and both replay from frame zero. */
     uint32_t frame = (now - origin) / 10U;
@@ -94,9 +105,34 @@ void Nearby_Service(uint32_t now, uint8_t enabled)
         return;
     }
     if (nearby.seen && now - nearby.last_seen >= 4000) leave();
-    if ((nearby.role == NEAR_MASTER || nearby.role == NEAR_FOLLOW) &&
-        !LED_Animation_SyncEngaged())
-        nearby.role = NEAR_LOCAL; /* a local touch wins until departure */
+    /* A local pattern/brightness change is a local hold, not a departure
+     * from the encounter: keep broadcasting the encounter's shared style and
+     * clock so the peer is never perturbed, then resume the shared frame
+     * after four quiet seconds. Repeated local changes extend the hold. */
+    if (nearby.role == NEAR_MASTER || nearby.role == NEAR_FOLLOW) {
+        if (LED_Animation_HostPreview()) {
+            /* Temporary host control is intentionally left to the host path. */
+        } else if (!LED_Animation_SyncEngaged()) {
+            uint8_t pattern = LED_Animation_Pattern();
+            uint8_t level = LED_Animation_Brightness();
+            if (!nearby.local_hold) {
+                nearby.local_hold = 1U;
+                nearby.local_pattern = pattern;
+                nearby.local_brightness = level;
+                nearby.local_since = now;
+            } else if (pattern != nearby.local_pattern ||
+                       level != nearby.local_brightness) {
+                nearby.local_pattern = pattern;
+                nearby.local_brightness = level;
+                nearby.local_since = now;
+            } else if (now - nearby.local_since >= NEARBY_LOCAL_HOLD_MS) {
+                nearby.local_hold = 0U;
+                resume_shared(now);
+            }
+        } else if (nearby.local_hold) {
+            nearby.local_hold = 0U;
+        }
+    }
     if (!inbox.valid) return;
     inbox.valid = 0;
     if (nearby.seen && inbox.stamp == nearby.last_tick && inbox.flags == nearby.last_flags) return;
@@ -106,7 +142,7 @@ void Nearby_Service(uint32_t now, uint8_t enabled)
     nearby.last_seen = inbox.rx;
     nearby.seen = 1;
     for (unsigned i = 0; i < 6; ++i) nearby.peer[i] = inbox.addr[i];
-    if (nearby.role == NEAR_LOCAL || LED_Animation_HostPreview()) return;
+    if (nearby.local_hold || LED_Animation_HostPreview()) return;
     if (compare(nearby.self, nearby.peer) < 0) {
         if (nearby.role == NEAR_IDLE) {
             nearby.session = (nearby.session + 1) & 3;
