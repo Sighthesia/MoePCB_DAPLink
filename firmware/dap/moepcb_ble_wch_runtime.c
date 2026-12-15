@@ -21,6 +21,7 @@ uint8_t MoEPCB_PartnerConnected(void) { return partner_connected; }
 #include "led_animation.h"
 static uint8_t adv_busy, beacon[31];
 static uint32_t beacon_due;
+static uint8_t nearby_rsp_base_len;
 #endif
 #ifdef MOEPCB_BLE_PEERSCAN
 #include "moepcb_ble_peerscan.h"
@@ -861,6 +862,14 @@ int MoEPCB_BleWchRuntimeInit(void)
                                                  g_scan_rsp_data,
                                                  sizeof(g_scan_rsp_data),
                                                  &g_scan_rsp_data_len);
+#ifdef MOEPCB_NEARBY
+        nearby_rsp_base_len = g_scan_rsp_data_len;
+        {
+            uint8_t *tail = &g_scan_rsp_data[nearby_rsp_base_len];
+            Nearby_BuildRspTail(tail);
+            g_scan_rsp_data_len += 10U;
+        }
+#endif
         {
             uint8_t advertising = TRUE;
             uint16_t min_interval = 8U;
@@ -985,8 +994,16 @@ void MoEPCB_BleWchRuntimeService(void)
                       g_ble_diag_stage == MOEPCB_BLE_STAGE_STARTED;
     Nearby_Service(now, enabled);
     /* WCH GAP_UpdateAdvertisingData owns the buffer through UPDATE_DONE.
-     * Never restart advertising just to update a timestamp. */
-    if (enabled && !adv_busy && (int32_t)(now - beacon_due) >= 0) {
+     * Never restart advertising just to update a timestamp or scan response. */
+    if (enabled && !adv_busy && nearby.rsp_dirty &&
+        g_scan_rsp_data_len > nearby_rsp_base_len) {
+        Nearby_BuildRspTail(&g_scan_rsp_data[nearby_rsp_base_len]);
+        nearby.rsp_dirty = 0;
+        if (GAP_UpdateAdvertisingData(g_ble_task_id, FALSE, g_scan_rsp_data_len,
+                                      g_scan_rsp_data) == SUCCESS)
+            adv_busy = 1;
+        else nearby.errors++;
+    } else if (enabled && !adv_busy && (int32_t)(now - beacon_due) >= 0) {
         beacon_due = now + 10;
         Nearby_Encode(beacon, now);
         if (GAP_UpdateAdvertisingData(g_ble_task_id, TRUE, sizeof(beacon), beacon) == SUCCESS)

@@ -113,6 +113,16 @@ void LED_Activity_Event(void)
     g_led_events++;
 }
 
+void LED_Animation_SetRemoteAngry(uint8_t angry)
+{
+    (void)angry;
+}
+
+uint8_t Touch_Input_Locked(void)
+{
+    return 0U;
+}
+
 uint8_t Touch_Input_Active(uint8_t pad)
 {
     return pad == TOUCH_PAD_HEAD ? g_head_active : 0U;

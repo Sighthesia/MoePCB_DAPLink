@@ -127,6 +127,7 @@ void LED_Animation_HostLocate(void);
  * touch leaves an icy strip permanently magenta. Here each frame's hue comes
  * from the style, so the colour returns once the mood settles. */
 void LED_Animation_SetAngry(uint8_t angry);
+void LED_Animation_SetRemoteAngry(uint8_t angry);
 uint8_t LED_Animation_Angry(void);
 
 /* Touch lock indicator: while non-zero the PA6 backlight stays on, which is the

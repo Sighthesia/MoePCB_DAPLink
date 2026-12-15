@@ -3,10 +3,12 @@
 #include <string.h>
 #include "led_animation.h"
 #include "moepcb_nearby.h"
+#include "touch_input.h"
 
-static unsigned starts, clears, adjusts;
+static unsigned starts, clears, adjusts, activity_events;
 static int32_t offset;
-static uint8_t active, preview;
+static uint8_t active, preview, remote_angry;
+static uint8_t test_chest, test_head, test_locked;
 
 uint8_t LED_Animation_SyncEngaged(void) { return active; }
 uint8_t LED_Animation_HostPreview(void) { return preview; }
@@ -22,6 +24,14 @@ void LED_Animation_SyncSet(uint8_t p, uint8_t b, uint16_t seed, int32_t dt, uint
 }
 void LED_Animation_SyncClear(void) { clears++; active = 0; }
 void LED_Animation_SyncAdjust(int32_t dt) { offset = dt; adjusts++; }
+void LED_Animation_SetRemoteAngry(uint8_t angry) { remote_angry = angry ? 1U : 0U; }
+void LED_Activity_Event(void) { activity_events++; }
+uint8_t Touch_Input_Active(uint8_t pad)
+{
+    return pad == TOUCH_PAD_CHEST ? test_chest :
+           pad == TOUCH_PAD_HEAD ? test_head : 0U;
+}
+uint8_t Touch_Input_Locked(void) { return test_locked; }
 
 int main(void)
 {
@@ -93,6 +103,49 @@ int main(void)
     assert(nearby.local_hold && !active);
     Nearby_Service(10002, 1);
     assert(!nearby.local_hold && active && starts == 4 && nearby.role == NEAR_FOLLOW);
+
+    /* Scan-response interactions: remote ANGRY holds for three seconds,
+     * WINK sequence pulses once, and local touch sources update the tail. */
+    active = 0;
+    Nearby_Init(high, adv);
+    Nearby_Report(low, packet, 31, 20000);
+    Nearby_Service(20000, 1);
+    assert(nearby.role == NEAR_FOLLOW && active);
+    {
+        uint8_t rsp[31] = {0};
+        uint8_t tail[10];
+        rsp[0] = 20U;
+        rsp[1] = 0x09U;
+        Nearby_BuildRspTail(tail);
+        memcpy(&rsp[21], tail, 10);
+        rsp[21 + 5] = 0x01U; /* peer chest angry */
+        rsp[21 + 7] = 0x03U; /* peer wink sequence */
+        Nearby_RspReport(low, rsp, 31, 20100);
+        Nearby_Service(20100, 1);
+        assert(remote_angry && activity_events == 1);
+        Nearby_RspReport(low, rsp, 31, 20200);
+        Nearby_Service(20200, 1);
+        assert(activity_events == 1);
+        Nearby_Service(23099, 1);
+        assert(remote_angry);
+        Nearby_Service(23200, 1);
+        assert(!remote_angry);
+    }
+    test_chest = 1;
+    Nearby_Service(23201, 1);
+    assert(nearby.rsp_flags == 0x01U && nearby.rsp_dirty);
+    nearby.rsp_dirty = 0;
+    test_chest = 0;
+    test_head = 1;
+    Nearby_Service(23202, 1);
+    assert(nearby.rsp_flags == 0U && nearby.rsp_wink_seq == 1U &&
+           nearby.rsp_dirty);
+    test_locked = 1;
+    nearby.rsp_dirty = 0;
+    Nearby_Service(23203, 1);
+    assert(nearby.rsp_wink_seq == 1U && !nearby.rsp_dirty);
+    test_locked = 0;
+    test_head = 0;
     puts("nearby: PASS");
     return 0;
 }

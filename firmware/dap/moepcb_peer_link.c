@@ -27,7 +27,10 @@
 #define PEER_SYNC_PROBE_RSP  0x12U
 #define PEER_SYNC_SET_ACK    0x13U
 #define PEER_EVENT_HEARTBEAT 0x01U
+#define PEER_EVENT_ANGRY     0x02U
 #define PEER_WINK_CAUSE_HEAD 0x01U
+#define PEER_ANGRY_HOLD_MS   3000U
+#define PEER_ANGRY_SEND_MS   500U
 
 #define PEER_HELLO_MAX_TRIES 3U
 #define PEER_HELLO_RETRY_MS  3000U
@@ -87,6 +90,8 @@ static uint8_t g_hello_expected;
 static uint8_t g_hello_seq;
 static uint8_t g_wink_flag;
 static uint8_t g_wink_requested;
+static uint32_t g_remote_angry_until;
+static uint32_t g_last_angry_tx_ms;
 static uint8_t g_last_head;
 static uint32_t g_hello_sent_ms;
 static uint32_t g_last_heartbeat_tx_ms;
@@ -458,14 +463,23 @@ static int peer_command_handler(uint8_t type, const uint8_t *request,
 
     if (type == MOEPCB_LINK_TYPE_EVENT)
     {
-        if ((request == NULL) || (request_len < 1U) ||
-            (request[0] != PEER_EVENT_HEARTBEAT))
+        if ((request == NULL) || (request_len < 1U))
         {
             return -1;
         }
-        g_diag[PEER_DIAG_HEARTBEAT_RX]++;
-        peer_mark_active(now);
-        return 1;
+        if (request[0] == PEER_EVENT_HEARTBEAT)
+        {
+            g_diag[PEER_DIAG_HEARTBEAT_RX]++;
+            peer_mark_active(now);
+            return 1;
+        }
+        if (request[0] == PEER_EVENT_ANGRY)
+        {
+            g_remote_angry_until = now + PEER_ANGRY_HOLD_MS;
+            peer_mark_active(now);
+            return 1;
+        }
+        return -1;
     }
 
     return -1;
@@ -594,6 +608,8 @@ void MoEPCB_PeerLinkInit(void)
     g_hello_flag = 0U;
     g_wink_flag = 0U;
     g_wink_requested = 0U;
+    g_remote_angry_until = 0U;
+    g_last_angry_tx_ms = 0U;
     g_last_head = 0U;
     g_hello_sent_ms = 0U;
     g_last_heartbeat_tx_ms = 0U;
@@ -660,7 +676,9 @@ void MoEPCB_PeerLinkService(void)
         g_sync_state = MOEPCB_PEER_SYNC_OFF;
         g_sync_waiting_probe = 0U;
         g_sync_waiting_set = 0U;
+        g_remote_angry_until = 0U;
         LED_Animation_SyncClear();
+        LED_Animation_SetRemoteAngry(0U);
     }
     g_was_ready = ready;
 
@@ -745,6 +763,16 @@ void MoEPCB_PeerLinkService(void)
                 g_last_wink_tx_ms = now;
             }
         }
+        if (Touch_Input_Active(TOUCH_PAD_CHEST) != 0U &&
+            !Touch_Input_Locked() &&
+            ((now - g_last_angry_tx_ms) >= PEER_ANGRY_SEND_MS))
+        {
+            uint8_t angry_payload[2] = { PEER_EVENT_ANGRY, 0U };
+            if (MoEPCB_WirelessLinkSend(MOEPCB_LINK_TYPE_EVENT, 0U,
+                                        angry_payload, sizeof(angry_payload),
+                                        NULL) == MOEPCB_WIRELESS_LINK_OK)
+                g_last_angry_tx_ms = now;
+        }
     }
 
     if (g_hello_flag != 0U)
@@ -757,6 +785,10 @@ void MoEPCB_PeerLinkService(void)
         g_wink_flag = 0U;
         LED_Activity_Event();
     }
+    if (g_remote_angry_until != 0U &&
+        (int32_t)(now - g_remote_angry_until) >= 0)
+        g_remote_angry_until = 0U;
+    LED_Animation_SetRemoteAngry(g_remote_angry_until != 0U ? 1U : 0U);
 
     g_diag[PEER_DIAG_STATE] = g_state;
     g_diag[PEER_DIAG_PEER_SEEN] = g_peer_seen;

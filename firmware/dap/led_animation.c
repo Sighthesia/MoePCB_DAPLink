@@ -677,6 +677,13 @@ static uint8_t brightness;
  * instantly cancelling one. */
 static uint8_t fury_gauge;
 static uint8_t fury_active;
+static uint8_t local_fury_active;
+static uint8_t remote_fury_active;
+
+static void UpdateFuryActive(void)
+{
+    fury_active = (local_fury_active || remote_fury_active) ? 1U : 0U;
+}
 
 /* Touch lock state, mirrored here so RenderFrame() can light the backlight
  * without knowing anything about the touch driver: led_animation.c is the layer
@@ -3776,6 +3783,8 @@ void LED_Animation_Init(void)
     brightness = CIRNO_BOOT_BRIGHTNESS;
     fury_gauge = 0U;
     fury_active = 0U;
+    local_fury_active = 0U;
+    remote_fury_active = 0U;
     pulsation = 0U;
     pulse_level = 0U;
     pulse_phase = 0U;
@@ -4208,7 +4217,16 @@ void LED_Animation_SetAngry(uint8_t angry)
      * gauge itself walks in LedUpdate() so the ramp is tied to the frame
      * clock. Setting the flag again while it is already up is a no-op, which
      * is why the chest can be a plain level input. */
-    fury_active = (angry != 0U) ? 1U : 0U;
+    local_fury_active = (angry != 0U) ? 1U : 0U;
+    UpdateFuryActive();
+}
+
+void LED_Animation_SetRemoteAngry(uint8_t angry)
+{
+    /* A peer's ANGRY state is a separate source: local touch release must not
+     * clear it, and the peer's own timeout must not clear a held chest. */
+    remote_fury_active = (angry != 0U) ? 1U : 0U;
+    UpdateFuryActive();
 }
 
 uint8_t LED_Animation_Angry(void)

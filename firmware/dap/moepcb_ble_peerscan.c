@@ -122,8 +122,12 @@ static void scan_event(gapRoleEvent_t *pEvent)
 
         g_scan_diag[MOEPCB_BLE_SCAN_DEVICE_INFO_EVENTS]++;
 #ifdef MOEPCB_NEARBY
-        if (scanning_enabled && info->addrType == 0 && info->eventType == GAP_ADRPT_ADV_IND)
+        if (scanning_enabled && info->addrType == 0 &&
+            info->eventType == GAP_ADRPT_ADV_IND)
             Nearby_Report(info->addr, info->pEvtData, info->dataLen, LED_Animation_SyncMillis());
+        else if (scanning_enabled && info->addrType == 0 &&
+                 info->eventType == GAP_ADRPT_SCAN_RSP)
+            Nearby_RspReport(info->addr, info->pEvtData, info->dataLen, LED_Animation_SyncMillis());
 #endif
 
         for (index = 0U; index < 4U; index++)

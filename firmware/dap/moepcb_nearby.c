@@ -2,12 +2,20 @@
  * for a computer. Manufacturer ID FFFF is for this bench protocol only. */
 #include "moepcb_nearby.h"
 #include "led_animation.h"
+#include "touch_input.h"
 
 nearby_t nearby;
 static struct {
     uint8_t addr[6], flags, valid;
     uint32_t stamp, rx;
 } inbox;
+static struct {
+    uint8_t flags, charge, wink_seq, valid;
+    uint32_t rx;
+} rsp_inbox;
+
+#define NEARBY_ANGRY_HOLD_MS 3000U
+#define NEARBY_RSP_MARKER    0xD2U
 
 static int compare(const uint8_t *a, const uint8_t *b)
 {
@@ -26,6 +34,7 @@ void Nearby_Init(const uint8_t *mac, const uint8_t *adv)
 {
     nearby = (nearby_t){0};
     inbox.valid = 0;
+    rsp_inbox.valid = 0;
     for (unsigned i = 0; i < 6; ++i) nearby.self[i] = mac[i];
     for (unsigned i = 0; i < 21; ++i) nearby.prefix[i] = adv[i];
 }
@@ -64,6 +73,55 @@ void Nearby_Report(const uint8_t *mac, const uint8_t *adv, uint8_t len, uint32_t
 
 #define NEARBY_LOCAL_HOLD_MS 4000U
 
+void Nearby_BuildRspTail(uint8_t out[10])
+{
+    out[0] = 9U;
+    out[1] = 0xFFU;
+    out[2] = 0xFFU;
+    out[3] = 0xFFU;
+    out[4] = NEARBY_RSP_MARKER;
+    out[5] = nearby.rsp_flags;
+    out[6] = nearby.rsp_charge;
+    out[7] = nearby.rsp_wink_seq;
+    out[8] = 0U;
+    out[9] = 0U;
+}
+
+/* A SCAN_RSP arrives only in response to our active scan; it carries our
+ * interaction tail after the complete device name. Copy what matters and let
+ * Nearby_Service apply it (TMOS callback stays effect-free). */
+void Nearby_RspReport(const uint8_t *mac, const uint8_t *adv, uint8_t len,
+                      uint32_t now)
+{
+    unsigned pos = 0U;
+
+    if (!mac || !adv || len < 30U || !valid(mac) || !valid(nearby.self) ||
+        !compare(mac, nearby.self))
+        return;
+    if (nearby.seen) {
+        if (compare(mac, nearby.peer)) return;
+    } else if (inbox.valid) {
+        if (compare(mac, inbox.addr)) return;
+    } else {
+        return;
+    }
+    while (pos + 1U < len) {
+        uint8_t ad_len = adv[pos];
+        if ((unsigned)ad_len + 1U > (unsigned)len - pos) return;
+        if (ad_len >= 7U && adv[pos + 1U] == 0xFFU &&
+            adv[pos + 2U] == 0xFFU && adv[pos + 3U] == 0xFFU &&
+            adv[pos + 4U] == NEARBY_RSP_MARKER) {
+            rsp_inbox.flags = adv[pos + 5U];
+            rsp_inbox.charge = adv[pos + 6U];
+            rsp_inbox.wink_seq = adv[pos + 7U];
+            rsp_inbox.rx = now;
+            rsp_inbox.valid = 1U;
+            return;
+        }
+        pos += (unsigned)ad_len + 1U;
+    }
+}
+
 static void leave(void)
 {
     if (nearby.role == NEAR_MASTER || nearby.role == NEAR_FOLLOW)
@@ -73,6 +131,10 @@ static void leave(void)
     nearby.style = 0;
     nearby.origin = 0;
     nearby.local_hold = 0;
+    nearby.angry_until = 0;
+    nearby.last_rsp_seq = 0;
+    rsp_inbox.valid = 0;
+    LED_Animation_SetRemoteAngry(0);
 }
 
 static void resume_shared(uint32_t now)
@@ -105,6 +167,21 @@ void Nearby_Service(uint32_t now, uint8_t enabled)
         return;
     }
     if (nearby.seen && now - nearby.last_seen >= 4000) leave();
+    /* Local interaction sources are sampled here, not in a BLE callback. */
+    {
+        uint8_t locked = Touch_Input_Locked();
+        uint8_t chest = (!locked && Touch_Input_Active(TOUCH_PAD_CHEST)) ? 1U : 0U;
+        uint8_t head = (!locked && Touch_Input_Active(TOUCH_PAD_HEAD)) ? 1U : 0U;
+        if (head && !nearby.last_head) {
+            nearby.rsp_wink_seq++;
+            nearby.rsp_dirty = 1U;
+        }
+        nearby.last_head = head;
+        if (chest != nearby.rsp_flags) {
+            nearby.rsp_flags = chest;
+            nearby.rsp_dirty = 1U;
+        }
+    }
     /* A local pattern/brightness change is a local hold, not a departure
      * from the encounter: keep broadcasting the encounter's shared style and
      * clock so the peer is never perturbed, then resume the shared frame
@@ -133,6 +210,19 @@ void Nearby_Service(uint32_t now, uint8_t enabled)
             nearby.local_hold = 0U;
         }
     }
+    if (rsp_inbox.valid) {
+        rsp_inbox.valid = 0;
+        if (rsp_inbox.flags & 1U)
+            nearby.angry_until = now + NEARBY_ANGRY_HOLD_MS;
+        if (rsp_inbox.wink_seq != nearby.last_rsp_seq) {
+            nearby.last_rsp_seq = rsp_inbox.wink_seq;
+            LED_Activity_Event();
+        }
+    }
+    if (nearby.angry_until != 0U &&
+        (int32_t)(now - nearby.angry_until) >= 0)
+        nearby.angry_until = 0U;
+    LED_Animation_SetRemoteAngry(nearby.angry_until != 0U ? 1U : 0U);
     if (!inbox.valid) return;
     inbox.valid = 0;
     if (nearby.seen && inbox.stamp == nearby.last_tick && inbox.flags == nearby.last_flags) return;
