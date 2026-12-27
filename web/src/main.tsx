@@ -38,6 +38,8 @@ import { Instruments } from "./Instruments";
 import { example, pack, Editor } from "./sequence";
 import "./style.css";
 
+const host = document.getElementById("root")!;
+const blogCss = host.dataset.blogCss;
 const names = [
   "冰晶流光",
   "阶梯冰晶",
@@ -52,10 +54,14 @@ const pages = ["我的设备", "灯光", "伙伴", "工具", "设置"];
 const initial = [0, 1, 1, 1, 0, 0];
 function linkedVariant(): Variant | undefined {
   switch (location.hash.toLowerCase()) {
-    case "#cirno": return "Cirno";
-    case "#reimu": return "Reimu";
+    case "#cirno":
+      return "Cirno";
+    case "#reimu":
+      return "Reimu";
   }
 }
+
+const Title = blogCss ? "h2" : "h1";
 
 function App() {
   const [page, go] = useState(0),
@@ -392,10 +398,12 @@ function App() {
     <div className={dark ? "app dark" : "app"}>
       <header>
         <div className="bar">
-          <button className="brand" onClick={() => go(0)}>
-            <img src="./ice.svg" alt="" />
-            MoePCB
-          </button>
+          {!blogCss && (
+            <button className="brand" onClick={() => go(0)}>
+              <img src="./ice.svg" alt="" />
+              MoePCB
+            </button>
+          )}
           <nav>
             {pages.map((x, i) => (
               <button
@@ -410,18 +418,22 @@ function App() {
               </button>
             ))}
           </nav>
-          <button
-            className="theme"
-            title="切换主题"
-            aria-label="切换主题"
-            onClick={() => theme(!dark)}
-          >
-            {dark ? <Sun /> : <Moon />}
-          </button>
-          <button className="primary" disabled={busy} onClick={connect}>
-            {board ? <Unplug /> : <Usb />}
-            {board ? (cirno ? "断开设备" : "结束预览") : "连接设备"}
-          </button>
+          {!blogCss && (
+            <button
+              className="theme"
+              title="切换主题"
+              aria-label="切换主题"
+              onClick={() => theme(!dark)}
+            >
+              {dark ? <Sun /> : <Moon />}
+            </button>
+          )}
+          {(!blogCss || variant || board) && (
+            <button className="primary" disabled={busy} onClick={connect}>
+              {board ? <Unplug /> : <Usb />}
+              {board ? (cirno ? "断开设备" : "结束预览") : "连接设备"}
+            </button>
+          )}
         </div>
       </header>
       <main>
@@ -456,7 +468,7 @@ function App() {
             {board ? board.id || board.device.productName : "未连接设备"}
           </div>
           <div className="heading">
-            <h1>
+            <Title className="title">
               {
                 [
                   cirno ? "琪露诺" : variant ? "博丽灵梦" : "选择板卡",
@@ -466,7 +478,7 @@ function App() {
                   "设备设置",
                 ][page]
               }
-            </h1>
+            </Title>
             {!page && variant && <em>{variant}</em>}
             {cirno && board && (
               <button
@@ -498,7 +510,12 @@ function App() {
                     className={v}
                     aria-pressed={variant === v}
                     onClick={() => {
-                      if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+                      if (location.hash)
+                        history.replaceState(
+                          null,
+                          "",
+                          location.pathname + location.search,
+                        );
                       select(variant === v ? undefined : v);
                       design(false);
                       sync(initial);
@@ -819,6 +836,48 @@ function App() {
     </div>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
-if (import.meta.env.PROD && "serviceWorker" in navigator)
+let mount = host;
+if (blogCss) {
+  const matchTheme = () =>
+    host.toggleAttribute(
+      "data-dark",
+      document.documentElement.classList.contains("dark"),
+    );
+  matchTheme();
+  new MutationObserver(matchTheme).observe(document.documentElement, {
+    attributeFilter: ["class"],
+  });
+  const shadow = host.attachShadow({ mode: "open" });
+  const css = document.createElement("link");
+  css.rel = "stylesheet";
+  css.href = blogCss;
+  mount = document.createElement("div");
+  mount.hidden = true;
+  css.onload = css.onerror = () => {
+    mount.hidden = false;
+  };
+  shadow.append(css, mount);
+  const manifest = document.querySelector<HTMLLinkElement>(
+    'link[rel="manifest"]',
+  );
+  if (manifest) manifest.href = "./app.webmanifest";
+}
+createRoot(mount).render(<App />);
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
   navigator.serviceWorker.register("./sw.js");
+  if (blogCss && navigator.onLine) {
+    const assets = Array.from(
+      document.querySelectorAll<
+        HTMLLinkElement | HTMLScriptElement | HTMLImageElement
+      >('link[rel="stylesheet"],script[src],img[src]'),
+      (el) => (el instanceof HTMLLinkElement ? el.href : el.src),
+    ).filter(
+      (url) =>
+        new URL(url).origin === location.origin &&
+        !url.startsWith(new URL("./", location.href).href),
+    );
+    navigator.serviceWorker.ready.then(({ active }) =>
+      active?.postMessage({ type: "blog-shell", assets: [...new Set(assets)] }),
+    );
+  }
+}

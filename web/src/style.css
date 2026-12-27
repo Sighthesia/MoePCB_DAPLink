@@ -308,7 +308,7 @@ footer {
   margin: 13px 0 2px;
   gap: 13px;
 }
-h1 {
+.title {
   font-size: 36px;
   line-height: 1.4;
   letter-spacing: -1px;
@@ -627,7 +627,7 @@ a {
   .stage {
     border-radius: 21px;
   }
-  h1 {
+  .title {
     font-size: 29px;
   }
   .feature {
@@ -958,4 +958,142 @@ footer a:hover {
 }
 .board button {
   z-index: 1;
+}
+
+/* Embedded in Blowfish. Keep the controls isolated, inherit the site palette. */
+:host {
+  display: block;
+  container-type: inline-size;
+}
+:host .app {
+  --bg: transparent;
+  --card: rgb(var(--color-neutral));
+  --ink: rgb(var(--color-neutral-900));
+  --muted: rgb(var(--color-neutral-600));
+  --blue: rgb(var(--color-primary-600));
+  --line: rgb(var(--color-neutral-200));
+  --mist: rgb(var(--color-primary-50));
+  min-height: auto;
+  font-family: inherit;
+  padding: 0;
+}
+:host([data-dark]) .app {
+  color-scheme: dark;
+  --card: rgb(var(--color-neutral-800));
+  --ink: rgb(var(--color-neutral));
+  --muted: rgb(var(--color-neutral-300));
+  --blue: rgb(var(--color-primary-400));
+  --line: rgb(var(--color-neutral-600));
+  --mist: rgb(var(--color-neutral-700));
+}
+:host :is(.bar, main, footer) {
+  width: 100%;
+  max-width: none;
+}
+:host .bar {
+  height: 72px;
+  padding: 0;
+  justify-content: space-between;
+}
+:host nav {
+  margin: 0;
+  gap: 8px;
+}
+:host nav button:first-child {
+  padding-left: 0;
+}
+:host main {
+  margin-top: 24px;
+  gap: 24px;
+  grid-template-columns: 1fr 1fr;
+}
+:host article {
+  padding: clamp(16px, 3cqw, 32px);
+  box-shadow: none;
+}
+:host :is(.stage, article) {
+  border-radius: 14px;
+}
+:host .welcome {
+  background: linear-gradient(135deg, var(--mist), var(--card));
+  border: 1px solid var(--line);
+  min-height: 420px;
+  color: var(--ink);
+}
+:host .welcome .orbit,
+:host .welcome:before {
+  display: none;
+}
+:host .welcome p {
+  color: var(--muted);
+}
+:host .welcome .mark {
+  background: var(--mist);
+  box-shadow: none;
+  transform: none;
+  padding: 18px;
+}
+:host .mark svg {
+  color: var(--blue);
+}
+:host .primary {
+  background: rgb(var(--color-primary-600));
+  border-radius: 8px;
+  box-shadow: none;
+}
+:host .primary:hover:not(:disabled) {
+  background: rgb(var(--color-primary-700));
+}
+:host footer {
+  margin-top: 20px;
+}
+@container (max-width: 800px) {
+  :host main {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    margin-top: 16px;
+  }
+  :host .stage {
+    min-height: 0;
+    height: clamp(330px, 48vh, 460px);
+  }
+  :host .welcome {
+    height: auto;
+    min-height: 260px;
+    padding: 20px 0;
+  }
+  :host .welcome h2 {
+    font-size: 22px;
+    margin-top: 12px;
+  }
+}
+@container (max-width: 620px) {
+  :host .bar {
+    flex-wrap: wrap;
+    height: auto;
+    padding-top: 16px;
+  }
+  :host nav {
+    order: 5;
+    width: 100%;
+    height: 48px;
+    gap: 0;
+    justify-content: space-between;
+  }
+  :host nav button {
+    padding: 4px;
+    font-size: 14px;
+  }
+  :host .bar .primary {
+    margin-left: auto;
+  }
+}
+@container (max-width: 350px) {
+  :host .chooser {
+    grid-template-columns: 1fr;
+  }
+  :host .steps button {
+    padding-inline: 4px;
+  }
 }
