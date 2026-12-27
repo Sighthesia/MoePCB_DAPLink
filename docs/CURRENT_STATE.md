@@ -430,3 +430,6 @@ nearby 同镜像双板，扫描广播、不建板间连接。固定伙伴按完�
 | `docs/MILESTONES.md` | 里程碑汇总（2026-12-15 BLE 同步/互动/Studio 控灯边界/灯效平滑） |
 | `firmware/tools/VCP_SERIAL.md` | 虚拟串口：接线、端点分配、已验证/未验证清单 |
 | `docs/ARCHIVE/` | 2026-09-29 ~ 10-04 排障历史（**已归档，不可作为当前结论**） |
+## Web 配置器（feat/moepcb-web，仅本地与宿主验证）
+
+[使用说明与验证步骤](../web/README.md)。标准与 nearby VCP 固件 347f55f 支持 WebHID 本地偏好、保存回读和 RAM 关键帧。浏览器传输测试为模拟设备，不替代真板验收；断电恢复需分别验证记忆开与关。双人格镜像在动画初始化前加载记录，因此是否恢复以及未恢复时的默认图案、亮度均在 Panel_Key_ApplySettings 决定，不能仅以记录 CRC 有效判定需要恢复。
