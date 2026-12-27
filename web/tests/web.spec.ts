@@ -427,3 +427,12 @@ test("generic USB stays blank; explicitly named Reimu is read-only and cleared o
   await page.evaluate(() => (window as any).detach());
   await expect(page.locator(".board")).toHaveCount(0);
 });
+
+test("direct links only choose the requested simulation", async ({ page }) => {
+  await page.goto("./#reimu");
+  await expect(page.locator(".board i")).toHaveCount(12);
+  await page.goto("./#cirno");
+  await expect(page.locator(".board i")).toHaveCount(6);
+  await page.goto("./#unknown");
+  await expect(page.locator(".board")).toHaveCount(0);
+});

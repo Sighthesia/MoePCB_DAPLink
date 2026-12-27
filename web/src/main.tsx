@@ -50,6 +50,13 @@ const names = [
 const icons = [Snowflake, CloudSnow, Rainbow, Gamepad2, Waves, Sparkles, Star];
 const pages = ["我的设备", "灯光", "伙伴", "工具", "设置"];
 const initial = [0, 1, 1, 1, 0, 0];
+function linkedVariant(): Variant | undefined {
+  switch (location.hash.toLowerCase()) {
+    case "#cirno": return "Cirno";
+    case "#reimu": return "Reimu";
+  }
+}
+
 function App() {
   const [page, go] = useState(0),
     [board, setBoard] = useState<Board>(),
@@ -75,7 +82,19 @@ function App() {
   const session = useRef<Board | undefined>(undefined);
   const [seq, setSeq] = useState(example),
     [custom, design] = useState(false);
-  const [manual, select] = useState<Variant>();
+  const [manual, select] = useState<Variant | undefined>(linkedVariant);
+  useEffect(() => {
+    function onLink() {
+      if (session.current) return;
+      select(linkedVariant());
+      go(0);
+      design(false);
+      sync(initial);
+      say("");
+    }
+    window.addEventListener("hashchange", onLink);
+    return () => window.removeEventListener("hashchange", onLink);
+  }, []);
   const variant = board?.variant ?? manual;
   const cirno = variant === "Cirno";
   const editing = cirno && custom && page === 1;
@@ -479,6 +498,7 @@ function App() {
                     className={v}
                     aria-pressed={variant === v}
                     onClick={() => {
+                      if (location.hash) history.replaceState(null, "", location.pathname + location.search);
                       select(variant === v ? undefined : v);
                       design(false);
                       sync(initial);
