@@ -898,7 +898,7 @@ void Panel_Key_Web(const uint8_t *request, uint8_t *out)
     WebPreferences(out + 3);
     out[9] = LED_Animation_HostPreview();
     out[10] = USB_Personality_Get();
-    out[11] = 0;
+    out[11] = 4; /* RAM sequence capability */
 #ifdef REIMU_DUAL_TRANSPORT
     out[11] |= 1;
 #endif

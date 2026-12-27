@@ -1334,6 +1334,16 @@ static void LedCommandBlend(uint8_t index, uint8_t fraction,
  * chase would freeze for good once the two values sat within 15 levels of each
  * other. The one-step floor on both chases is what keeps the float behaviour
  * without an FPU. */
+#ifdef MOEPCB_RUNTIME_DEVICE_ID
+#include "web_sequence.h"
+static WebSequence web_sequence;
+uint8_t LED_Animation_WebSequence(const uint8_t *data)
+{
+    if (menu_active && data[0]) return 0;
+    return WebSequence_Start(&web_sequence, data);
+}
+#endif
+
 static void LedUpdate(void)
 {
     uint8_t i;
@@ -2186,6 +2196,16 @@ static void LedUpdate(void)
         drawn_rgb[i * 3U + 2U] = blue;
         WS2812_SetPixel(i, red, green, blue);
     }
+
+#ifdef MOEPCB_RUNTIME_DEVICE_ID
+    if (menu_active || fury_active) web_sequence.left = 0;
+    if (web_sequence.left)
+    {
+        WebSequence_Tick(&web_sequence, drawn_rgb);
+        for (unsigned j = 0; j < WS2812_LED_COUNT; ++j)
+            WS2812_SetPixel(j, drawn_rgb[3*j], drawn_rgb[3*j+1], drawn_rgb[3*j+2]);
+    }
+#endif
 
     /* The press gauge walks here too, at the same place and for the same
      * reason as the anger gauge below: after the pixels, so the ramp is tied to
@@ -4350,6 +4370,9 @@ int LED_Animation_HostControlSet(uint8_t mode, uint8_t level)
 
 void LED_Animation_SetPattern(uint8_t mode)
 {
+#ifdef MOEPCB_RUNTIME_DEVICE_ID
+    web_sequence.left = 0;
+#endif
     EndHostPreview();
     if (mode >= LED_PATTERN_COUNT)
     {
@@ -4367,6 +4390,9 @@ void LED_Animation_SetPattern(uint8_t mode)
 
 void LED_Animation_NextPattern(void)
 {
+#ifdef MOEPCB_RUNTIME_DEVICE_ID
+    web_sequence.left = 0;
+#endif
     EndHostPreview();
 #ifdef MOEPCB_LED_SYNC
     /* A local skirt press is a local preference change: drop the peer's
@@ -4421,6 +4447,9 @@ uint8_t LED_Animation_Brightness(void)
 
 void LED_Animation_SetBrightness(uint8_t level)
 {
+#ifdef MOEPCB_RUNTIME_DEVICE_ID
+    web_sequence.left = 0;
+#endif
     EndHostPreview();
 #ifdef MOEPCB_LED_SYNC
     if (sync_animation.pending) LED_Animation_SyncClear();

@@ -586,7 +586,7 @@ USB_DAP_NATIVE_RUNTIME_VCP_SOURCES := $(DAP_DIR)/usb_cdc_acm.c \
 # function or an inline. In the single-personality images it emits no code at all.
 USB_DAP_NATIVE_RUNTIME_HEADERS := $(DAP_DIR)/usb_personality.h \
                                   $(DAP_DIR)/usb_personality.c \
-                                  $(DAP_DIR)/led_animation.h \
+                                  $(DAP_DIR)/led_animation.h $(DAP_DIR)/web_sequence.h \
                                   $(DAP_DIR)/touch_input.h \
                                   $(DAP_DIR)/key_input.h \
                                   $(DAP_DIR)/panel_key.h \

@@ -927,6 +927,12 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
 
 #ifdef MOEPCB_RUNTIME_DEVICE_ID
 #ifdef MOEPCB_LED_SYNC
+        case 0x28U: /* bounded RAM-only sequence */
+          response[0] = 0x68;
+          response[1] = (request[1] == 0xA5 && request[2] == 1) ?
+              LED_Animation_WebSequence(request + 3) : 0;
+          num += (53U << 16) | 2U;
+          break;
         case 0x25U: /* local preferences */
         case 0x26U: /* compare and save */
         case 0x27U: /* end preview */

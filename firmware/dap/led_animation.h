@@ -103,6 +103,7 @@ int LED_Animation_HostControlSet(uint8_t mode, uint8_t level);
 uint8_t LED_Animation_DisplayPattern(void);
 uint8_t LED_Animation_DisplayBrightness(void);
 void LED_Animation_HostLocate(void);
+uint8_t LED_Animation_WebSequence(const uint8_t *data);
 
 /* Angry: the global mood overlay, the equivalent of MoePCB::angry(bool). A
  * non-zero value starts a gauge that, while it rises:
