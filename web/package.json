@@ -1,7 +1,7 @@
 {
   "name": "moepcb-web",
   "version": "1.0.0",
-  "description": "Local-first USB configurator for MoePCB",
+  "description": "MoePCB Web · Cirno / Reimu",
   "scripts": {
     "test": "playwright test",
     "build": "tsc --noEmit && vite build && node offline.mjs",
@@ -13,10 +13,12 @@
   "dependencies": {
     "lucide-react": "^1.96.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "three": "^0.188.0"
   },
   "private": true,
   "devDependencies": {
+    "@types/three": "^0.188.0",
     "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",

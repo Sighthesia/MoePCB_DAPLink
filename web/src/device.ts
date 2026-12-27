@@ -27,6 +27,16 @@ export const valid = (p: number[]) =>
   p.length === 6 &&
   p.every((n, i) => Number.isInteger(n) && n >= 0 && n < [7, 4, 2, 2, 2, 2][i]);
 export class Board {
+  get variant(): "Cirno" | "Reimu" | undefined {
+    const match = this.device.productName?.match(
+      /^(cirno|reimu)(?:moepcb)?[ _-]+(?:cmsis-dap|daplink)$/i,
+    );
+    return match
+      ? match[1].toLowerCase() === "cirno"
+        ? "Cirno"
+        : "Reimu"
+      : undefined;
+  }
   id = "";
   version = "";
   capabilities = 0;
@@ -43,6 +53,11 @@ export class Board {
     });
     if (!d) throw Error("已取消连接");
     const board = new Board(d);
+    // Legacy Reimu has no Cirno preference protocol. Recognize an explicit
+    // product label, but never send a Cirno vendor command to this device.
+    if (board.variant === "Reimu") return { board, prefs: null };
+    if (!board.variant)
+      throw Error("无法确认板型，请手动选择预览。通用固件不支持网页写入。");
     try {
       await d.open();
       board.id = identity(await board.vendor(34));

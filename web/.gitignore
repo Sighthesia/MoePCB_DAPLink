@@ -3,3 +3,4 @@ dist/
 public/effects.wasm
 test-results/
 release/
+public/reimu.wasm

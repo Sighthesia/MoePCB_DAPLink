@@ -9,6 +9,8 @@ const types = {
   ".webmanifest": "application/manifest+json",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+  ".glb": "model/gltf-binary",
+  ".webp": "image/webp",
 };
 createServer((req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;

@@ -5,3 +5,4 @@ clang --target=wasm32 -DMOEPCB_RUNTIME_DEVICE_ID -Iwasm -I../firmware/dap -Oz -n
   -Wl,--export=LED_Animation_Init -Wl,--export=LED_Animation_SetPattern \
   -Wl,--export=LED_Animation_SetBrightness -Wl,--export=LED_Animation_SetAngry \
   -Wl,--export=LED_Animation_Acknowledge wasm/preview.c -o public/effects.wasm
+clang --target=wasm32 -Iwasm -Oz -nostdlib -Wl,--no-entry -Wl,--export=step -Wl,--export=LED_Animation_Init wasm/reimu.c -o public/reimu.wasm

@@ -6,6 +6,12 @@ test("responsive preview, touch, presets and offline boot", async ({
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("./");
+  await expect(page.locator(".board")).toHaveCount(0);
+  await page.screenshot({
+    path: info.outputPath("welcome.png"),
+    fullPage: true,
+  });
+  await page.locator(".chooser .Cirno").click();
   await expect(page.locator(".board i").first()).toHaveAttribute(
     "style",
     /opacity/,
@@ -36,6 +42,8 @@ test("responsive preview, touch, presets and offline boot", async ({
   });
   await context.setOffline(true);
   await page.reload();
+  await expect(page.locator(".board")).toHaveCount(0);
+  await page.locator(".chooser .Cirno").click();
   await expect(page.locator(".board i").first()).toHaveAttribute(
     "style",
     /opacity/,
@@ -58,6 +66,7 @@ test("USB reports, volatile playback, save verification, identity mismatch", asy
       opened: false,
     });
     class Device extends EventTarget {
+      productName = "Cirno CMSIS-DAP";
       get opened() {
         return mock.opened;
       }
@@ -225,6 +234,7 @@ test("BLE fragmented replies, identity and release after each command", async ({
     });
   });
   await page.goto("./");
+  await page.locator(".chooser .Cirno").click();
   await page.getByText("伙伴", { exact: true }).click();
   await page.getByText("选择蓝牙设备").click();
   await page.getByText("发送当前灯效").click();
@@ -241,6 +251,7 @@ test("wrong USB reply releases interface without retry or write", async ({
   await page.addInitScript(() => {
     const test = ((window as any).usb = { reports: 0, closed: false });
     const d = Object.assign(new EventTarget(), {
+      productName: "Cirno CMSIS-DAP",
       opened: true,
       open: async () => {},
       close: async () => {
@@ -334,4 +345,85 @@ test("serial terminal sends CRLF, releases on navigation and MIDI emits note off
         [128, 60, 0],
       ],
     });
+});
+test("both native models, illuminated packages and attribution", async ({
+  page,
+}, info) => {
+  test.setTimeout(60000);
+  page.on("console", (m) => {
+    if (["error", "warning"].includes(m.type()))
+      console.log(m.text().slice(0, 160));
+  });
+  await page.goto("./");
+  for (const [name, count] of [
+    ["Reimu", 12],
+    ["Cirno", 6],
+  ] as const) {
+    await page.locator(".chooser ." + name).click();
+    await expect(page.getByLabel("旋转模型")).toBeVisible({ timeout: 12000 });
+    await expect(page.locator(".board i")).toHaveCount(count);
+    await expect
+      .poll(() =>
+        page
+          .locator(".board i")
+          .evaluateAll(
+            (els) =>
+              els.filter((el) => Number(getComputedStyle(el).opacity) > 0.6)
+                .length,
+          ),
+      )
+      .toBe(count);
+    await page.screenshot({
+      path: info.outputPath(name + ".png"),
+      fullPage: true,
+    });
+    await page.getByText("背面", { exact: true }).click();
+    await expect(page.locator(".board i").first()).toBeHidden();
+    await page.screenshot({
+      path: info.outputPath(name + "-back.png"),
+      fullPage: true,
+    });
+  }
+  await page.locator(".chooser .Cirno").click();
+  await expect(page.locator(".board")).toHaveCount(0);
+  await expect(page.locator("footer a")).toHaveText([
+    "PCB:Mizuhasi Yukkie",
+    "DAPLink:ylj2000",
+    "Fork:Sighthesia",
+  ]);
+});
+test("generic USB stays blank; explicitly named Reimu is read-only and cleared on detach", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const d = {
+      productName: "CH32V20x",
+      open() {
+        throw Error("Unexpected open");
+      },
+    };
+    const hid = Object.assign(new EventTarget(), {
+      requestDevice: async () => [d],
+    });
+    Object.defineProperty(navigator, "hid", { value: hid });
+    Object.assign(window, {
+      d,
+      detach: () =>
+        hid.dispatchEvent(
+          Object.assign(new Event("disconnect"), { device: d }),
+        ),
+    });
+  });
+  await page.goto("./");
+  await page.getByText("连接 USB 设备").click();
+  await expect(page.getByText(/无法确认板型/)).toBeVisible();
+  await expect(page.locator(".board")).toHaveCount(0);
+  await page.evaluate(() => {
+    (window as any).d.productName = "ReimuMoePCB_DAPLink";
+  });
+  await page.getByText("连接 USB 设备").click();
+  await expect(page.locator(".board i")).toHaveCount(12);
+  await expect(page.getByText("保存到设备")).toHaveCount(0);
+  await page.evaluate(() => (window as any).detach());
+  await expect(page.locator(".board")).toHaveCount(0);
 });

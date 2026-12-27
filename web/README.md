@@ -1,10 +1,11 @@
-# MoePCB Web · Cirno
+# MoePCB Web · Cirno / Reimu
 
 无后端的本地配置器。成品目录里运行 `./preview.sh`（Python 3），打开 http://127.0.0.1:5178/ 。无需 npm；不要双击 HTML。任意 HTTPS 静态站点也可直接托管 dist **里面的文件**，根路径或子目录均可，入口目录以 / 结尾，保留 sw.js 所在层级。首次加载等待离线缓存完成。更新后关闭此站全部标签再打开。
 
 ## 使用边界
 
-- 设备未连接时为模拟体验，板图来自仓库 PCB/cirno/output/layers/00_Composite.png。预览用 Clang 编译真实 led_animation.c，时钟和 GPIO 由浏览器提供；屏幕亮度经非线性映射，不代表实测光强或板上相位。
+- 默认不显示板卡。手动选择琪露诺（6 灯）或博丽灵梦（12 灯），再点同一板卡取消选择。支持 WebGL 2 时可旋转检查正反面，否则显示同一套制板数据生成的正视图。灯光仅显示在正面。预览用 Clang 编译真实 led_animation.c，时钟和 GPIO 由浏览器提供；屏幕亮度经非线性映射，不代表实测光强或板上相位。
+- 灵梦采用 reimu 分支 621d468 的双灯链涟漪算法。明确标为 Reimu 的设备只显示预览，不发送 Cirno 命令；旧版 CH32V20x 不能识别型号，需要手选。包内两份固件均为琪露诺专用，勿刷入灵梦。
 - USB 需要桌面 Chromium 类浏览器、支持本配置协议的 Cirno 固件和系统 HID 权限。退出正在使用探针的其他程序；选择 Cirno CMSIS-DAP。不要同时打开多个控制页。点击断开后再启动调试。网页不提供任意 DAP 命令入口。仅在可信来源授权，网页直接接触调试接口。
 - 修改先在页面预览；「实机预览」不写入 Flash，结束时点恢复或主动断开，强制关闭页面后临时效果可能保留到板上操作或重启。保存只在显式点击时执行；关闭断电记忆会记录关闭状态，其余设置下次启动使用默认值。USB 模式仅双人格镜像且记忆开启时可改，下次启动生效。超时不要重复保存，重新连接核对。
 - 当前页面可见、无草稿且未临时预览时，每 2 秒同步本地偏好，不读占用目标芯片的 SWD。编辑中若实体触摸改变偏好，保存会拒绝，点击重新读取可丢弃草稿。板卡身份用于区分设备，不是加密认证。
@@ -28,4 +29,9 @@ WebHID 使用 1a86:8019、Usage Page FF00、report ID 0、64 字节输出；输�
 - 25 读取，26 A5 01 + 6 字节旧值 + 6 字节新值，27 结束内置预览。偏好依次为图案、亮度、记忆、广播、触摸锁、启动人格。应答 67 01 + 状态 + 6 字节偏好 + 预览标志、当前人格、能力、子命令回显。状态 1 成功、2 菜单占用、3 非法参数、4 冲突、5 广播失败、6 保存失败。能力位 0/1/2 分别表示双人格、发现遥测和关键帧。
 - 28 A5 01 + 帧数 + 每帧 tick 数 + 48 字节 RGB565 小端，逻辑顺序右上起顺时针；0 帧停止。应答 68 01 成功。每通道上限 64，3000 个渲染 tick 后退出。单帧 10 ms 标称，不是精密时钟。
 
-灯效参考 [MoePCB](https://github.com/MizuhasiYukkie/MoePCB)。页面使用 [React](https://github.com/facebook/react) 与 [Lucide](https://github.com/lucide-icons/lucide)，许可随 dist/NOTICE.txt 提供。
+灯效参考 [MoePCB](https://github.com/MizuhasiYukkie/MoePCB)。模型渲染使用 [Three.js](https://github.com/mrdoob/three.js)。页面使用 [React](https://github.com/facebook/react) 与 [Lucide](https://github.com/lucide-icons/lucide)，许可随 dist/NOTICE.txt 提供。
+
+
+## 设计署名
+
+[PCB:Mizuhasi Yukkie](https://github.com/MizuhasiYukkie/MOE-PCB) · [DAPLink:ylj2000](https://oshwhub.com/ylj2000/dap_v208_v305_open?code=AC-3f19f029eac24a3aa51cdf3ef71813f0) · [Fork:Sighthesia](https://github.com/Sighthesia/ReimuMoePCB_DAPLink)

@@ -21,7 +21,13 @@ if(files.includes(file))e.respondWith(caches.open(version).then(c=>c.match(file)
 `,
 );
 
-const notices = ["react", "react-dom", "scheduler", "lucide-react"].map(
+const notices = [
+  "react",
+  "react-dom",
+  "scheduler",
+  "lucide-react",
+  "three",
+].map(
   (name) =>
     name + "\n" + readFileSync("node_modules/" + name + "/LICENSE", "utf8"),
 );

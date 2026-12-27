@@ -33,7 +33,7 @@ import {
 } from "lucide-react";
 import { Board, valid } from "./device";
 import { radio } from "./ble";
-import { Preview } from "./Preview";
+import { Preview, type Variant } from "./Preview";
 import { Instruments } from "./Instruments";
 import { example, pack, Editor } from "./sequence";
 import "./style.css";
@@ -75,7 +75,10 @@ function App() {
   const session = useRef<Board | undefined>(undefined);
   const [seq, setSeq] = useState(example),
     [custom, design] = useState(false);
-  const editing = custom && page === 1;
+  const [manual, select] = useState<Variant>();
+  const variant = board?.variant ?? manual;
+  const cirno = variant === "Cirno";
+  const editing = cirno && custom && page === 1;
   const dirty = String(base) !== String(prefs);
   const [p, b] = prefs;
   const Icon = icons[p];
@@ -90,6 +93,7 @@ function App() {
     set(a);
   }
   function clear() {
+    select(undefined);
     session.current = undefined;
     setBoard(undefined);
     sync(initial);
@@ -127,7 +131,7 @@ function App() {
     try {
       await task();
     } catch (e) {
-      if (board && !board.device.opened) clear();
+      if (board && cirno && !board.device.opened) clear();
       say(e instanceof Error ? e.message : String(e));
     } finally {
       taskActive.current = false;
@@ -137,7 +141,7 @@ function App() {
   // A physical touch or panel operation can change preferences while the
   // editor is open. Never replace a dirty draft; the board also compares it.
   useEffect(() => {
-    if (!board || dirty || busy || board.preview) return;
+    if (!board || !cirno || dirty || busy || board.preview) return;
     let disposed = false;
     async function refresh() {
       if (document.hidden || taskActive.current || disposed) return;
@@ -179,11 +183,16 @@ function App() {
       }
       const result = await Board.connect();
       session.current = result.board;
+      select(undefined);
+      go(0);
+      design(false);
       setBoard(result.board);
-      sync(result.prefs);
+      sync(result.prefs ?? initial);
       show("");
       setPeer(undefined);
-      say("已读取设备设置");
+      say(
+        result.prefs ? "已读取设备设置" : "已识别灵梦，仅预览，未占用调试接口",
+      );
     });
   }
   function preset() {
@@ -213,7 +222,7 @@ function App() {
         { type: "application/json" },
       ),
     );
-    a.download = "Cirno-" + p + "-" + b + ".json";
+    a.download = "MoePCB-" + p + "-" + b + ".json";
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
@@ -392,29 +401,55 @@ function App() {
           </button>
           <button className="primary" disabled={busy} onClick={connect}>
             {board ? <Unplug /> : <Usb />}
-            {board ? "断开设备" : "连接设备"}
+            {board ? (cirno ? "断开设备" : "结束预览") : "连接设备"}
           </button>
         </div>
       </header>
       <main>
-        <Preview
-          sequence={editing ? seq : undefined}
-          prefs={prefs}
-          edit={edit}
-        />
+        {variant ? (
+          <Preview
+            variant={variant}
+            key={variant}
+            sequence={editing ? seq : undefined}
+            prefs={prefs}
+            edit={edit}
+          />
+        ) : (
+          <section className="stage welcome">
+            <div className="orbit" />
+            <div className="orbit second" />
+            <div className="mark">
+              <Usb size={54} />
+            </div>
+            <h2>连接你的 MoePCB</h2>
+            <p>连接设备自动识别，或选择一块板卡体验灯效。</p>
+            <button className="primary" disabled={busy} onClick={connect}>
+              <Usb />
+              连接 USB 设备
+            </button>
+          </section>
+        )}
         <article>
           <div className="status">
             <span className={board ? "connected" : ""}>
-              {board ? "USB 已连接" : "模拟体验"}
+              {board ? (cirno ? "USB 已连接" : "已识别 · 仅预览") : "模拟体验"}
             </span>
-            {board ? board.id : "未连接设备"}
+            {board ? board.id || board.device.productName : "未连接设备"}
           </div>
           <div className="heading">
             <h1>
-              {["琪露诺", "灯光设计", "伙伴互动", "开发工具", "设备设置"][page]}
+              {
+                [
+                  cirno ? "琪露诺" : variant ? "博丽灵梦" : "选择板卡",
+                  "灯光设计",
+                  "伙伴互动",
+                  "开发工具",
+                  "设备设置",
+                ][page]
+              }
             </h1>
-            {!page && <em>Cirno</em>}
-            {board && (
+            {!page && variant && <em>{variant}</em>}
+            {cirno && board && (
               <button
                 title="重新读取，放弃页面改动"
                 aria-label="重新读取"
@@ -436,7 +471,56 @@ function App() {
             </div>
           )}
           <fieldset disabled={busy}>
-            {page === 0 && (
+            {!board && page !== 3 && (
+              <div className="chooser">
+                {(["Cirno", "Reimu"] as const).map((v) => (
+                  <button
+                    key={v}
+                    className={v}
+                    aria-pressed={variant === v}
+                    onClick={() => {
+                      select(variant === v ? undefined : v);
+                      design(false);
+                      sync(initial);
+                      say("");
+                    }}
+                  >
+                    {v === "Cirno" ? <Snowflake /> : <Sparkles />}
+                    <span>
+                      {v === "Cirno" ? "琪露诺" : "博丽灵梦"}
+                      <small>
+                        {v} · {v === "Cirno" ? 6 : 12} LED
+                      </small>
+                    </span>
+                    {variant === v ? <Check /> : <ChevronRight />}
+                  </button>
+                ))}
+              </div>
+            )}
+            {!variant && page !== 3 && (
+              <div className="tips">
+                <h3>
+                  <Scan />
+                  首次使用
+                </h3>
+                <p>
+                  使用桌面版 Chrome 或 Edge 连接 USB，选择对应的 CMSIS-DAP
+                  设备。开始调试前请先断开。
+                </p>
+                <p>通用 USB 名称不代表具体板型。手动选择只开启本地预览。</p>
+              </div>
+            )}
+            {variant === "Reimu" && page !== 3 && (
+              <div className="tips">
+                <h3>双灯链 · 彩虹涟漪</h3>
+                <p>左链 5 颗，右链 7 颗。预览运行灵梦固件的原始灯效。</p>
+                <p>
+                  旧版灵梦固件未提供网页设置接口，仅支持预览。串口与 MIDI
+                  可在工具页独立使用。
+                </p>
+              </div>
+            )}
+            {cirno && page === 0 && (
               <>
                 <button className="feature" onClick={() => go(1)}>
                   <span className={"tile t" + p}>
@@ -456,8 +540,8 @@ function App() {
                 </div>
               </>
             )}
-            {page === 1 && lights()}
-            {page === 2 && (
+            {cirno && page === 1 && lights()}
+            {cirno && page === 2 && (
               <>
                 <h3>
                   <Radio />
@@ -532,7 +616,7 @@ function App() {
                   <SlidersHorizontal />
                   触摸诊断
                 </h3>
-                {board ? (
+                {cirno && board ? (
                   <>
                     <button
                       onClick={() => run(async () => pads(await board.pads()))}
@@ -547,7 +631,7 @@ function App() {
                 <Instruments />
               </>
             )}
-            {page === 4 && (
+            {cirno && page === 4 && (
               <>
                 <h3>
                   <Settings />
@@ -591,7 +675,7 @@ function App() {
                 </a>
               </>
             )}
-            {!editing && [0, 1, 4].includes(page) && (
+            {cirno && !editing && [0, 1, 4].includes(page) && (
               <>
                 {!prefs[2] && (
                   <p>断电记忆关闭：其他偏好只在本次通电期间生效。</p>
@@ -665,7 +749,7 @@ function App() {
                       <p>
                         使用桌面 Chrome 或
                         Edge，插入支持网页配置的板卡，退出其他调试工具，点击连接并选择
-                        Cirno CMSIS-DAP。Linux 需具备 hidraw 读写权限。
+                        对应的 CMSIS-DAP。Linux 需具备 hidraw 读写权限。
                       </p>
                     )}
                   </div>
@@ -684,10 +768,32 @@ function App() {
       <footer>
         <span>
           <MousePointer2 />{" "}
-          {board ? "保存后可断开，调试前请释放 USB" : "模拟操作不会写入设备"}
+          {board && cirno
+            ? "保存后可断开，调试前请释放 USB"
+            : "模拟操作不会写入设备"}
         </span>
         <span>
-          MOEPCB <b>✦</b> CIRNO EDITION
+          <a
+            href="https://github.com/MizuhasiYukkie/MOE-PCB"
+            target="_blank"
+            rel="noreferrer"
+          >
+            PCB:Mizuhasi Yukkie
+          </a>
+          <a
+            href="https://oshwhub.com/ylj2000/dap_v208_v305_open?code=AC-3f19f029eac24a3aa51cdf3ef71813f0"
+            target="_blank"
+            rel="noreferrer"
+          >
+            DAPLink:ylj2000
+          </a>
+          <a
+            href="https://github.com/Sighthesia/ReimuMoePCB_DAPLink"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Fork:Sighthesia
+          </a>
         </span>
       </footer>
     </div>
