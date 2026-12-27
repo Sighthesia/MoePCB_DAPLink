@@ -149,5 +149,6 @@ void Panel_Key_ApplySettings(void);
  * the defaults were built and the user has never saved anything). */
 const cirno_config_t *Panel_Key_Settings(void);
 uint8_t Panel_Key_SettingsLoaded(void);
+void Panel_Key_Web(const uint8_t *request, uint8_t *out);
 
 #endif

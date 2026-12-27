@@ -831,3 +831,80 @@ uint8_t Panel_Key_BootPersonality(void)
 
     return (uint8_t)USB_PERSONALITY_DAP_V2;
 }
+
+#if defined(MOEPCB_RUNTIME_DEVICE_ID) && defined(MOEPCB_LED_SYNC)
+/* USB main-loop only. Snapshot local preferences, never the nearby/preview
+ * overlay. A write contains both the snapshot and its replacement, so a pad
+ * gesture while the editor is open cannot be silently overwritten. */
+static void WebPreferences(uint8_t *p)
+{
+    p[0] = LED_Animation_Pattern();
+    p[1] = LED_Animation_Brightness();
+    p[2] = settings.remember_enabled;
+    p[3] = settings.ble_advertising;
+    p[4] = Touch_Input_Locked();
+    p[5] = settings.usb_personality;
+}
+
+static uint8_t WebCommit(const uint8_t *request)
+{
+    uint8_t current[6];
+    cirno_config_t next = settings;
+    const uint8_t *p = request + 9;
+    if (Panel_Key_MenuOpen()) return 2;
+    if (request[1] != 0xA5 || request[2] != 1 ||
+        p[0] >= LED_PATTERN_COUNT || p[1] > 3 ||
+        (p[2] | p[3] | p[4] | p[5]) > 1) return 3;
+    WebPreferences(current);
+    for (unsigned i = 0; i < 6; ++i)
+        if (request[3+i] != current[i]) return 4;
+#ifndef REIMU_DUAL_TRANSPORT
+    if (p[5] != current[5]) return 3;
+#endif
+    next.pattern = p[0];
+    next.brightness = p[1];
+    next.remember_enabled = p[2];
+    next.ble_advertising = p[3];
+    next.touch_locked = p[4];
+    next.usb_personality = p[5]; /* boot only: do not tear down this reply */
+    const uint8_t radio_changed = current[3] != p[3];
+    if (radio_changed && MoEPCB_BleWchSetAdvertising(p[3]) != 0) return 5;
+    if (!Config_Store_Save(&next))
+    {
+        if (radio_changed) (void)MoEPCB_BleWchSetAdvertising(current[3]);
+        return 6;
+    }
+    settings = next;
+    if (LED_Animation_HostPreview() || current[0] != p[0] || current[1] != p[1])
+    {
+        LED_Animation_SyncClear();
+        LED_Animation_SetPattern(p[0]);
+        LED_Animation_SetBrightness(p[1]);
+    }
+    ApplyTouchLock();
+    saved_pattern = p[0];
+    saved_brightness = p[1];
+    save_due = 0;
+    return 1;
+}
+
+void Panel_Key_Web(const uint8_t *request, uint8_t *out)
+{
+    out[0] = 0x67;
+    out[1] = 1;
+    out[2] = request[0] == 0x26 ? WebCommit(request) : 1;
+    if (request[0] == 0x27 && LED_Animation_HostPreview())
+        LED_Animation_SetPattern(LED_Animation_Pattern());
+    WebPreferences(out + 3);
+    out[9] = LED_Animation_HostPreview();
+    out[10] = USB_Personality_Get();
+    out[11] = 0;
+#ifdef REIMU_DUAL_TRANSPORT
+    out[11] |= 1;
+#endif
+#ifdef MOEPCB_NEARBY
+    out[11] |= 2;
+#endif
+    out[12] = request[0];
+}
+#endif

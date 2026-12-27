@@ -926,6 +926,14 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
           break;
 
 #ifdef MOEPCB_RUNTIME_DEVICE_ID
+#ifdef MOEPCB_LED_SYNC
+        case 0x25U: /* local preferences */
+        case 0x26U: /* compare and save */
+        case 0x27U: /* end preview */
+          Panel_Key_Web(request, response);
+          num += ((sub == 0x26U ? 15U : 1U) << 16) | 13U;
+          break;
+#endif
         case MOEPCB_DEVICE_ID:
           MoEPCB_IdentityReply(response);
           num += (1U << 16) | 8U;

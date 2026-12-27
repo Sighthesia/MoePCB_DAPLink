@@ -406,6 +406,10 @@ HARNESS = textwrap.dedent(
         }
     }
 
+    uint8_t LED_Animation_SyncActive(void) { return 0; }
+    uint8_t LED_Animation_HostPreview(void) { return 0; }
+    void LED_Animation_SyncClear(void) {}
+
     int main(void)
     {
         char line[128];
@@ -422,6 +426,22 @@ HARNESS = textwrap.dedent(
         ble_calls = 0;
         usb_sets = 0;
 
+
+        #ifdef MOEPCB_RUNTIME_DEVICE_ID
+        uint8_t out[13], cmd[15] = {0x25,0xa5,1};
+        Panel_Key_Web(cmd, out);
+        if (out[0]!=0x67 || out[12]!=0x25 || out[2]!=1) return 10;
+        for (int i=0; i<6; i++) cmd[3+i]=cmd[9+i]=out[3+i];
+        cmd[0]=0x26; cmd[9]=7;
+        Panel_Key_Web(cmd,out);
+        if (out[2]!=3 || harness_save_count) return 11;
+        cmd[9]=5; cmd[10]=3; cmd[11]=1;
+        Panel_Key_Web(cmd,out);
+        if (out[2]!=1 || out[3]!=5 || out[4]!=3 || harness_save_count!=1) return 12;
+        cmd[9]=2;
+        Panel_Key_Web(cmd,out);
+        if (out[2]!=4 || out[3]!=5 || harness_save_count!=1) return 13;
+        #endif
 
         /* Script: one press per line, "hold gap" in milliseconds. A line
          * starting with 'p' instead sets the animation pattern, standing in for
@@ -644,6 +664,13 @@ class _Base(unittest.TestCase):
                 # diagnostics, not counters.
                 fields[parts[0]] = parts[1]
         return fields
+
+
+class WebTest(_Base):
+    extra_defs = _Base.extra_defs + ("-DMOEPCB_LED_SYNC", "-DMOEPCB_RUNTIME_DEVICE_ID")
+
+    def test_compare_and_save(self):
+        subprocess.run([self.binary], input="", text=True, check=True, capture_output=True)
 
 
 class MenuTest(_Base):
