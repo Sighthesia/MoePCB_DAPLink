@@ -804,6 +804,15 @@ void Panel_Key_ApplySettings(void)
      * but before the main loop starts. The USB personality is deliberately NOT
      * applied here: it has to be chosen before USBFS_Device_Init(), which the
      * caller does through Panel_Key_BootPersonality(). */
+    /* A valid record can explicitly disable restore. On dual images Init
+     * also ran before the animation layer had its compile-time defaults. */
+    if (!settings_loaded || !settings.remember_enabled)
+    {
+        Config_Store_Defaults(&settings);
+        settings.pattern = LED_Animation_Pattern();
+        settings.brightness = LED_Animation_Brightness();
+        settings.touch_locked = Touch_Input_Locked();
+    }
     if (settings.pattern < LED_PATTERN_COUNT)
     {
         LED_Animation_SetPattern(settings.pattern);
@@ -814,6 +823,9 @@ void Panel_Key_ApplySettings(void)
     }
     ApplyBleAdvertising();
     ApplyTouchLock();
+    saved_pattern = LED_Animation_Pattern();
+    saved_brightness = LED_Animation_Brightness();
+    PushMenuDisplay();
 }
 
 uint8_t Panel_Key_BootPersonality(void)

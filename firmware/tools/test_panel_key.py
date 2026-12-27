@@ -343,6 +343,13 @@ HARNESS = textwrap.dedent(
             return 0;
         }
         Config_Store_Defaults(out);
+#ifdef HARNESS_BOOT_SETTINGS
+        out->pattern = 4;
+        out->brightness = 3;
+        out->touch_locked = 1;
+        out->ble_advertising = 0;
+        out->usb_personality = 1;
+#endif
 #if HARNESS_REMEMBER_ENABLED
         out->remember_enabled = 1;
 #endif
@@ -416,6 +423,20 @@ HARNESS = textwrap.dedent(
 
         Key_Input_Init();
         Panel_Key_Init();
+
+#ifdef HARNESS_BOOT_SETTINGS
+        /* Dual runtime loads Flash before the LED layer has booted. */
+        pattern_value = 2;
+        brightness_value = 1;
+        Panel_Key_ApplySettings();
+        const cirno_config_t *state = Panel_Key_Settings();
+        if (pattern_value != (HARNESS_REMEMBER_ENABLED ? 4 : 2) ||
+            brightness_value != (HARNESS_REMEMBER_ENABLED ? 3 : 1) ||
+            state->touch_locked != HARNESS_REMEMBER_ENABLED ||
+            state->ble_advertising == HARNESS_REMEMBER_ENABLED ||
+            state->usb_personality != HARNESS_REMEMBER_ENABLED ||
+            harness_save_count != 0) return 45;
+#endif
 
         /* Let the debounce settle on "released" before the scenario, otherwise
          * the harness would measure its own start-up transient. */
@@ -664,6 +685,17 @@ class _Base(unittest.TestCase):
                 # diagnostics, not counters.
                 fields[parts[0]] = parts[1]
         return fields
+
+
+class BootSettingsTest(_Base):
+    extra_defs = _Base.extra_defs + ("-DHARNESS_BOOT_SETTINGS",)
+
+    def test_boot_preferences(self):
+        subprocess.run([self.binary], input="", text=True, check=True, capture_output=True)
+
+
+class RememberedBootTest(BootSettingsTest):
+    remember_enabled = 1
 
 
 class WebTest(_Base):
