@@ -1,0 +1,5 @@
+node_modules/
+dist/
+public/effects.wasm
+test-results/
+release/

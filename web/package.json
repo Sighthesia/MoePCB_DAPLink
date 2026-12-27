@@ -1,0 +1,32 @@
+{
+  "name": "moepcb-web",
+  "version": "1.0.0",
+  "description": "Local-first USB configurator for MoePCB",
+  "scripts": {
+    "test": "playwright test",
+    "build": "tsc --noEmit && vite build && node offline.mjs",
+    "dev": "vite",
+    "prebuild": "sh wasm/build.sh",
+    "predev": "sh wasm/build.sh"
+  },
+  "type": "module",
+  "dependencies": {
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "private": true,
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/w3c-web-hid": "^1.0.7",
+    "@types/w3c-web-serial": "^1.0.9",
+    "@types/web-bluetooth": "^0.0.22",
+    "@vitejs/plugin-react": "^6.4.0",
+    "prettier": "^3.10.3",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}
