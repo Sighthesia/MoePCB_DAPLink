@@ -57,13 +57,29 @@ USB_DAP_DEBUG_N_TARGET := $(BUILD)/cirno_usb_dap_debug_n
 SWD_SELFTEST_TARGET := $(BUILD)/cirno_swd_selftest
 SWD_SELFTEST_REIMU_TARGET := $(BUILD)/cirno_swd_selftest_reimu
 
+# Target board profile: cirno (default) or reimu (2026-12-30 netlist).
+# Passing BOARD=reimu selects Reimu's pin map, dual-chain 12-LED WS2812 driver,
+# USART3 DMA bridge, 4 touch pads, no PA6 backlight, and "Reimu" USB strings.
+BOARD ?= cirno
+ifeq ($(BOARD),cirno)
+BOARD_DEFS := -DBOARD_CIRNO
+BOARD_PREFIX := cirno
+SWDPINS ?= cirno
+else ifeq ($(BOARD),reimu)
+BOARD_DEFS := -DBOARD_REIMU
+BOARD_PREFIX := reimu
+SWDPINS ?= reimu
+else
+$(error BOARD must be cirno or reimu -- got '$(BOARD)')
+endif
+
 # Which MCU pins carry SWD on this board. Measured on 2026-09-28: driving each
 # pin to a static level through the firmware makes the matching H1 pad follow
 # exactly, and a real DAP transaction puts a clock on H1.7 and one data pulse per
 # 110-clock frame on H1.9. That settles the disagreement between the two
 # netlists in favour of PB13/PB15, which is what Netlist_CirnoMoePCB_..._2026-09-27
 # wires to the header. See the "SWD 引脚已实测确认" section of AGENTS.md.
-# SWDPINS=reimu selects PA5/PA7, the pair the reimu branch actually uses.
+# SWDPINS=reimu selects PA5/PA7, the pair Netlist_ReimuMoePCB_..._2026-12-30 uses.
 SWDPINS ?= cirno
 ifeq ($(SWDPINS),cirno)
 SWDPIN_DEFS := -DSWD_PINS_CIRNO
@@ -79,7 +95,7 @@ endif
 # graph notices a changed SWDPINS, so a single shared output name would go on
 # serving whichever pair was built first, and flashing the wrong one looks
 # exactly like "the SWD path is dead". The name has to say what is inside.
-USB_DAP_NATIVE_RUNTIME_TARGET := $(BUILD)/cirno_usb_dap_native_runtime$(SWDPIN_SUFFIX)
+USB_DAP_NATIVE_RUNTIME_TARGET := $(BUILD)/$(BOARD_PREFIX)_usb_dap_native_runtime$(SWDPIN_SUFFIX)
 DAP_DIR := dap
 CMSIS_DIR := cmsis_dap
 BLE_LINKER_SCRIPT := Link_ble.ld
@@ -162,7 +178,7 @@ FW_DIRTY := +dirty
 endif
 FW_VERSION_HDR := $(BUILD)/fw_version.h
 
-CPPFLAGS := -DCH32V20x_D8W -I$(BUILD) -I. -I$(DAP_DIR) -I$(CMSIS_DIR) -I$(DEBUG) -I$(SRC)/Peripheral/inc -I$(SRC)/Core -I$(EXAMPLE)
+CPPFLAGS := -DCH32V20x_D8W $(BOARD_DEFS) -I$(BUILD) -I. -I$(DAP_DIR) -I$(CMSIS_DIR) -I$(DEBUG) -I$(SRC)/Peripheral/inc -I$(SRC)/Core -I$(EXAMPLE)
 $(FW_VERSION_HDR): FORCE | $(BUILD)
 	@mkdir -p $(BUILD)
 	@printf '#ifndef CIRNO_FW_VERSION_H\n#define CIRNO_FW_VERSION_H\n#define CIRNO_FW_VERSION "%s"\n#endif\n' '$(FW_COMMIT)$(FW_DIRTY)' > $@.tmp
@@ -650,8 +666,8 @@ $(USB_DAP_NATIVE_RUNTIME_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_TARGET).elf
 # internal oscillator (SYSCLK_FREQ_96MHz_HSI, same 96 MHz, no crystal), for a
 # board whose crystal is missing or suspect. Same source, one file swapped --
 # exactly the pair used by usb-dap-debug-i/j.
-LIGHTS_TOUCH_TARGET := $(BUILD)/cirno_lights_touch
-LIGHTS_TOUCH_HSI_TARGET := $(BUILD)/cirno_lights_touch_hsi
+LIGHTS_TOUCH_TARGET := $(BUILD)/$(BOARD_PREFIX)_lights_touch
+LIGHTS_TOUCH_HSI_TARGET := $(BUILD)/$(BOARD_PREFIX)_lights_touch_hsi
 
 LIGHTS_TOUCH_BACKLIGHT_HIGH ?= 0
 ifeq ($(LIGHTS_TOUCH_BACKLIGHT_HIGH),1)
@@ -808,7 +824,7 @@ $(LIGHTS_TOUCH_HSI_TARGET).bin: $(LIGHTS_TOUCH_HSI_TARGET).elf
 # the one the bench log's results were measured on.
 #   make usb-dap-native-runtime-vcp
 #   wchisp flash build/cirno_usb_dap_native_runtime_vcp.bin
-USB_DAP_NATIVE_RUNTIME_VCP_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_vcp
+USB_DAP_NATIVE_RUNTIME_VCP_TARGET := $(BUILD)/$(BOARD_PREFIX)_usb_dap_native_runtime_vcp
 
 .PHONY: usb-dap-native-runtime-vcp
 usb-dap-native-runtime-vcp: $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).hex $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).bin
@@ -827,7 +843,7 @@ usb-dap-native-runtime-vcp: $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).hex $(USB_DAP_N
 # it. With no v2 interface, OpenOCD cannot talk to this image at all (its
 # cmsis-dap driver needs the vendor bulk interface) and pyOCD falls back to the
 # HID v1 transport.
-USB_DAP_NATIVE_RUNTIME_MIDI_TARGET := $(BUILD)/cirno_usb_dap_native_runtime_midi
+USB_DAP_NATIVE_RUNTIME_MIDI_TARGET := $(BUILD)/$(BOARD_PREFIX)_usb_dap_native_runtime_midi
 # usb_personality.c is in this list for its single-personality stub, not for a
 # switch: this image has one personality and nothing to toggle to (its macros
 # compile the real implementation out, leaving five static inline constants).
@@ -988,7 +1004,7 @@ $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).bin: $(USB_DAP_NATIVE_RUNTIME_VCP_TARGET).e
 # number so far came from counting LEDs on the selftest bar.
 #   make touch-telemetry TOUCH_ADC_SAMPLE_TIME_HEAD=ADC_SampleTime_239Cycles5
 #   wchisp flash build/cirno_touch_telemetry.bin
-TOUCH_TELEMETRY_TARGET := $(BUILD)/cirno_touch_telemetry
+TOUCH_TELEMETRY_TARGET := $(BUILD)/$(BOARD_PREFIX)_touch_telemetry
 
 TOUCH_TELEMETRY_SOURCES := $(filter-out $(DAP_DIR)/usb_dap_native_runtime_main.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
                            $(DAP_DIR)/touch_telemetry_main.c \

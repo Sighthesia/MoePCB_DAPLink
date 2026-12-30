@@ -136,7 +136,19 @@ typedef struct
  * just above the 50-count baseline-tracking deadband, so tracking cannot eat a
  * press that is on its way in. */
 #ifndef TOUCH_THRESHOLD_HEAD
+#if defined(BOARD_REIMU)
+/* Measured on Reimu 2026-12-30 with touch-telemetry: head (pad 2 / PC5 / TC_3)
+ * held median delta -181 (min -1314), idle noise +/-31. 100 gives >3x noise
+ * margin and release lands at 75 (above the 50-count tracking deadband). */
+#define TOUCH_THRESHOLD_HEAD 100
+#else
 #define TOUCH_THRESHOLD_HEAD 80
+#endif
+#endif
+#if defined(BOARD_REIMU)
+#ifndef TOUCH_THRESHOLD_EXTRA
+#define TOUCH_THRESHOLD_EXTRA TOUCH_THRESHOLD
+#endif
 #endif
 
 /* Which sign of the delta a pad may fire on.
@@ -167,10 +179,21 @@ typedef struct
 #define TOUCH_POLARITY_CHEST TOUCH_POLARITY_POSITIVE
 #endif
 #ifndef TOUCH_POLARITY_HEAD
+#if defined(BOARD_REIMU)
+/* Measured on Reimu 2026-12-30 with touch-telemetry: holding head (PC5 / TC_3)
+ * produced median delta -181 (min -1314, max +575). Accept both signs. */
+#define TOUCH_POLARITY_HEAD TOUCH_POLARITY_EITHER
+#else
 /* Measured 2026-10-25 (docs/BENCH_LOG.md): a firm head press holds delta at
  * -274 +- 33 for as long as the finger stays, and a light-to-firm sweep never
  * leaves -127..-289. Positive-only detection cannot see that at all. */
 #define TOUCH_POLARITY_HEAD TOUCH_POLARITY_EITHER
+#endif
+#endif
+#if defined(BOARD_REIMU)
+#ifndef TOUCH_POLARITY_EXTRA
+#define TOUCH_POLARITY_EXTRA TOUCH_POLARITY_POSITIVE
+#endif
 #endif
 
 /* Release below three quarters of each pad's own threshold. The reference has
@@ -317,6 +340,23 @@ typedef struct
 #define TOUCH_CHARGE_DELAY_LOOPS_HEAD 800U
 #endif
 
+#if defined(BOARD_REIMU)
+/* Reimu 2026-12-30 netlist (TC_1..TC_4), confirmed on bench 2026-12-30:
+ *   pad 0 (skirt):        PC3 / U2.12 / R2  / TC_1 / AIN13  (med +754)
+ *   pad 1 (chest):        PC4 / U2.24 / R26 / TC_2 / AIN14  (med +1303)
+ *   pad 2 (head):         PC5 / U2.25 / R4  / TC_3 / AIN15  (med -181, |delta|)
+ *   pad 3 (Yin-Yang orb): PC2 / U2.11 / R27 / TC_4 / AIN12  (med +300, no action yet) */
+static const Touch_Pad touch_pads[TOUCH_PAD_COUNT] = {
+    { GPIOC, GPIO_Pin_3, ADC_Channel_13, TOUCH_ADC_SAMPLE_TIME_SKIRT,
+      TOUCH_CHARGE_DELAY_LOOPS_SKIRT }, /* TC_1 */
+    { GPIOC, GPIO_Pin_4, ADC_Channel_14, TOUCH_ADC_SAMPLE_TIME_CHEST,
+      TOUCH_CHARGE_DELAY_LOOPS_CHEST }, /* TC_2 */
+    { GPIOC, GPIO_Pin_5, ADC_Channel_15, TOUCH_ADC_SAMPLE_TIME_HEAD,
+      TOUCH_CHARGE_DELAY_LOOPS_HEAD },  /* TC_3 */
+    { GPIOC, GPIO_Pin_2, ADC_Channel_12, TOUCH_ADC_SAMPLE_TIME_SKIRT,
+      TOUCH_CHARGE_DELAY_LOOPS_SKIRT }  /* TC_4 */
+};
+#else
 static const Touch_Pad touch_pads[TOUCH_PAD_COUNT] = {
     { GPIOA, GPIO_Pin_4, ADC_Channel_4,  TOUCH_ADC_SAMPLE_TIME_SKIRT,
       TOUCH_CHARGE_DELAY_LOOPS_SKIRT }, /* skirt */
@@ -325,6 +365,7 @@ static const Touch_Pad touch_pads[TOUCH_PAD_COUNT] = {
     { GPIOC, GPIO_Pin_5, ADC_Channel_15, TOUCH_ADC_SAMPLE_TIME_HEAD,
       TOUCH_CHARGE_DELAY_LOOPS_HEAD }   /* head  */
 };
+#endif
 
 
 /* ADC power-up settle and calibration guards. The SDK mandates a Tstab delay
@@ -461,6 +502,10 @@ void Touch_Input_Init(void)
     touch_polarity[TOUCH_PAD_SKIRT] = (uint8_t)TOUCH_POLARITY_SKIRT;
     touch_polarity[TOUCH_PAD_CHEST] = (uint8_t)TOUCH_POLARITY_CHEST;
     touch_polarity[TOUCH_PAD_HEAD] = (uint8_t)TOUCH_POLARITY_HEAD;
+#if defined(BOARD_REIMU)
+    touch_threshold[TOUCH_PAD_EXTRA] = (int32_t)TOUCH_THRESHOLD_EXTRA;
+    touch_polarity[TOUCH_PAD_EXTRA] = (uint8_t)TOUCH_POLARITY_EXTRA;
+#endif
     for (i = 0U; i < TOUCH_PAD_COUNT; ++i)
     {
         touch_release[i] =
@@ -878,6 +923,16 @@ void Touch_Input_Service(void)
         LED_Animation_NextPattern();
         touch_suppress_until = now + TOUCH_ACTION_BLANK_MS;
     }
+
+#if defined(BOARD_REIMU)
+    /* Yin-Yang orb (pad 3 / PC2 / TC_4): Reimu's signature Musou Fuuin burst
+     * (KNMK-0008A "Reimuino"). Rising edge only. */
+    if (touch_pressed[TOUCH_PAD_EXTRA] != 0U)
+    {
+        LED_Animation_MusouFuuin();
+        touch_suppress_until = now + TOUCH_ACTION_BLANK_MS;
+    }
+#endif
 }
 
 void Touch_Input_SetLocked(uint8_t locked)

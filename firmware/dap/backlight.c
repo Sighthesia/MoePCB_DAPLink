@@ -29,6 +29,11 @@
 
 void Backlight_Init(void)
 {
+#if defined(BOARD_REIMU)
+    /* Netlist_ReimuMoePCB_DAPLink_2026-12-30.tel leaves PA6 unconnected; no
+     * single-colour backlight LED is populated on this board. */
+    return;
+#else
     GPIO_InitTypeDef gpio = {0};
 
     /* WS2812_Init() already enabled GPIOA; the enable is idempotent and
@@ -41,10 +46,15 @@ void Backlight_Init(void)
     /* Dark at power-up, like the reference's begin() ending in
      * digitalWrite(LED0, HIGH) // OFF. */
     GPIO_WriteBit(BACKLIGHT_GPIO, BACKLIGHT_PIN, BACKLIGHT_OFF);
+#endif
 }
 
 void Backlight_Set(uint8_t on)
 {
+#if defined(BOARD_REIMU)
+    (void)on;
+#else
     GPIO_WriteBit(BACKLIGHT_GPIO, BACKLIGHT_PIN,
                   (on != 0U) ? BACKLIGHT_ON : BACKLIGHT_OFF);
+#endif
 }

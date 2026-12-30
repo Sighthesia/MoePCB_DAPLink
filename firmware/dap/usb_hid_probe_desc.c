@@ -485,7 +485,11 @@ const uint8_t  MyManuInfo[] =
  * with cmsis_dap_vid_pid, never by serial. */
 const uint8_t  MyProdInfo[] =
 {
+#if defined(BOARD_REIMU)
+    0x20, 0x03, 'R', 0, 'e', 0, 'i', 0, 'm', 0, 'u', 0, ' ', 0, 'C', 0, 'M', 0, 'S', 0, 'I', 0, 'S', 0, '-', 0, 'D', 0, 'A', 0, 'P', 0
+#else
     0x20, 0x03, 'C', 0, 'i', 0, 'r', 0, 'n', 0, 'o', 0, ' ', 0, 'C', 0, 'M', 0, 'S', 0, 'I', 0, 'S', 0, '-', 0, 'D', 0, 'A', 0, 'P', 0
+#endif
 };
 
 /* Serial Number Information */
@@ -531,7 +535,11 @@ void MoEPCB_UsbSerialNumberInit(void)
  * that knows both names exist. */
 const uint8_t  MyMidiInfo[] =
 {
+#if defined(BOARD_REIMU)
+    0x16, 0x03, 'R', 0, 'e', 0, 'i', 0, 'm', 0, 'u', 0, ' ', 0, 'M', 0, 'I', 0, 'D', 0, 'I', 0
+#else
     0x16, 0x03, 'C', 0, 'i', 0, 'r', 0, 'n', 0, 'o', 0, ' ', 0, 'M', 0, 'I', 0, 'D', 0, 'I', 0
+#endif
 };
 const uint8_t  MyDapV2Info[] =
 {
@@ -544,7 +552,11 @@ const uint8_t  MyDapV2Info[] =
  * forbid it), which is what lets one index mean two names. */
 const uint8_t  MyMidiInfo[] =
 {
+#if defined(BOARD_REIMU)
+    0x16, 0x03, 'R', 0, 'e', 0, 'i', 0, 'm', 0, 'u', 0, ' ', 0, 'M', 0, 'I', 0, 'D', 0, 'I', 0
+#else
     0x16, 0x03, 'C', 0, 'i', 0, 'r', 0, 'n', 0, 'o', 0, ' ', 0, 'M', 0, 'I', 0, 'D', 0, 'I', 0
+#endif
 };
 #elif defined(REIMU_DAP_V2)
 /* Interface 1 name, string index 4. "CMSIS-DAP v2" is twelve characters, not
@@ -567,7 +579,11 @@ const uint8_t  MyDapV2Info[] =
  * firmware/tools/check_cfg_desc.py checks it against the array on every build. */
 const uint8_t  MyCdcInfo[] =
 {
+#if defined(BOARD_REIMU)
+    0x20, 0x03, 'R', 0, 'e', 0, 'i', 0, 'm', 0, 'u', 0, ' ', 0, 'C', 0, 'M', 0, 'S', 0, 'I', 0, 'S', 0, '-', 0, 'D', 0, 'A', 0, 'P', 0
+#else
     0x20, 0x03, 'C', 0, 'i', 0, 'r', 0, 'n', 0, 'o', 0, ' ', 0, 'C', 0, 'M', 0, 'S', 0, 'I', 0, 'S', 0, '-', 0, 'D', 0, 'A', 0, 'P', 0
+#endif
 };
 #endif
 

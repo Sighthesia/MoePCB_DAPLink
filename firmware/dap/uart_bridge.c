@@ -29,18 +29,32 @@ static CDC_LINE_CODING active_coding = {
 };
 static uint32_t applied_coding_generation;
 
+#if defined(BOARD_REIMU)
+#define BRIDGE_UART          USART3
+#define BRIDGE_UART_GPIO     GPIOB
+#define BRIDGE_UART_TX_PIN   GPIO_Pin_10
+#define BRIDGE_UART_RX_PIN   GPIO_Pin_11
+#define BRIDGE_GPIO_CLK      RCC_APB2Periph_GPIOB
+#else
+#define BRIDGE_UART          USART1
+#define BRIDGE_UART_GPIO     GPIOA
+#define BRIDGE_UART_TX_PIN   GPIO_Pin_9
+#define BRIDGE_UART_RX_PIN   GPIO_Pin_10
+#define BRIDGE_GPIO_CLK      RCC_APB2Periph_GPIOA
+#endif
+
 static void uart_configure_pins(void)
 {
     GPIO_InitTypeDef gpio;
 
-    gpio.GPIO_Pin   = GPIO_Pin_9;
+    gpio.GPIO_Pin   = BRIDGE_UART_TX_PIN;
     gpio.GPIO_Mode  = GPIO_Mode_AF_PP;
     gpio.GPIO_Speed = GPIO_Speed_50MHz;
-    GPIO_Init(GPIOA, &gpio);
+    GPIO_Init(BRIDGE_UART_GPIO, &gpio);
 
-    gpio.GPIO_Pin  = GPIO_Pin_10;
+    gpio.GPIO_Pin  = BRIDGE_UART_RX_PIN;
     gpio.GPIO_Mode = GPIO_Mode_IN_FLOATING;
-    GPIO_Init(GPIOA, &gpio);
+    GPIO_Init(BRIDGE_UART_GPIO, &gpio);
 }
 
 static uint8_t uart_same_frame(const CDC_LINE_CODING *a, const CDC_LINE_CODING *b)
@@ -67,8 +81,14 @@ static void uart_apply_baud_only(uint32_t baud)
     uint32_t          fractionaldivider;
 
     RCC_GetClocksFreq(&clocks);
+#if defined(BOARD_REIMU)
+    /* USART3 hangs off APB1 (PCLK1). */
+    integerdivider = ((25ULL * (uint64_t)clocks.PCLK1_Frequency)
+                      / (4ULL * (uint64_t)baud));
+#else
     integerdivider = ((25ULL * (uint64_t)clocks.PCLK2_Frequency)
                       / (4ULL * (uint64_t)baud));
+#endif
     tmpreg = (integerdivider / 100ULL) << 4;
     fractionaldivider = (uint32_t)(integerdivider - (100ULL * (tmpreg >> 4)));
     fractionaldivider = (((fractionaldivider * 16U) + 50U) / 100U);
@@ -80,7 +100,7 @@ static void uart_apply_baud_only(uint32_t baud)
     {
         tmpreg |= fractionaldivider & 0xFU;
     }
-    USART1->BRR = (uint16_t)tmpreg;
+    BRIDGE_UART->BRR = (uint16_t)tmpreg;
 }
 
 static void uart_apply_coding(const CDC_LINE_CODING *cfg)
@@ -131,10 +151,10 @@ static void uart_apply_coding(const CDC_LINE_CODING *cfg)
 
     /* This function is only used after UART_DMA_Init() has completed. */
     UART_DMA_Stop();
-    USART_DeInit(USART1);
+    USART_DeInit(BRIDGE_UART);
     uart_configure_pins();
-    USART_Init(USART1, &init);
-    USART_Cmd(USART1, ENABLE);
+    USART_Init(BRIDGE_UART, &init);
+    USART_Cmd(BRIDGE_UART, ENABLE);
     UART_DMA_Init();
     UART_DMA_Start();
     active_coding = *cfg;
@@ -142,13 +162,17 @@ static void uart_apply_coding(const CDC_LINE_CODING *cfg)
 
 void UART_Bridge_Init(void)
 {
-    RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA, ENABLE);
+    RCC_APB2PeriphClockCmd(BRIDGE_GPIO_CLK, ENABLE);
+#if defined(BOARD_REIMU)
+    RCC_APB1PeriphClockCmd(RCC_APB1Periph_USART3, ENABLE);
+#else
     RCC_APB2PeriphClockCmd(RCC_APB2Periph_USART1, ENABLE);
+#endif
 
     /* Initial bring-up is separate from reconfiguration: DMA_Stop/Start is
      * only valid after the DMA channel has been initialized. */
     uart_configure_pins();
-    USART_DeInit(USART1);
+    USART_DeInit(BRIDGE_UART);
     {
         USART_InitTypeDef init;
         USART_StructInit(&init);
@@ -158,9 +182,9 @@ void UART_Bridge_Init(void)
         init.USART_StopBits            = USART_StopBits_1;
         init.USART_Parity               = USART_Parity_No;
         init.USART_Mode                 = USART_Mode_Tx | USART_Mode_Rx;
-        USART_Init(USART1, &init);
+        USART_Init(BRIDGE_UART, &init);
     }
-    USART_Cmd(USART1, ENABLE);
+    USART_Cmd(BRIDGE_UART, ENABLE);
     UART_DMA_Init();
     UART_DMA_Start();
 }
@@ -269,11 +293,11 @@ static void bridge_pump_to_target(void)
 
     while (sent < BRIDGE_CHUNK && tx_tail != tx_head)
     {
-        if ((USART1->STATR & USART_STATR_TXE) == 0U)
+        if ((BRIDGE_UART->STATR & USART_STATR_TXE) == 0U)
         {
             break;
         }
-        USART1->DATAR = tx_ring[tx_tail];
+        BRIDGE_UART->DATAR = tx_ring[tx_tail];
         tx_tail = (uint16_t)((tx_tail + 1U) & BRIDGE_RING_MASK);
         sent++;
     }
@@ -289,7 +313,7 @@ void UART_Bridge_Service(void)
      * ring cannot hold it, defer the reset rather than discard DMA bytes. */
     dma_recovered = uart_dma_to_rx_ring(BRIDGE_CHUNK);
     if (dma_recovered != 0U
-        && tx_head == tx_tail && (USART1->STATR & USART_STATR_TC) != 0U
+        && tx_head == tx_tail && (BRIDGE_UART->STATR & USART_STATR_TC) != 0U
         && USB_CDC_GetLineCodingSnapshot(&want, &generation)
         && generation != applied_coding_generation)
     {

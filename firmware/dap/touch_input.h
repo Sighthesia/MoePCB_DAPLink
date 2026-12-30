@@ -12,7 +12,15 @@
 #define TOUCH_PAD_SKIRT 0U
 #define TOUCH_PAD_CHEST 1U
 #define TOUCH_PAD_HEAD  2U
+#if defined(BOARD_REIMU)
+/* Netlist_ReimuMoePCB_DAPLink_2026-12-30.tel has four touch nets:
+ *   TC_1 = PC3 (AIN13), TC_2 = PC4 (AIN14), TC_3 = PC5 (AIN15), TC_4 = PC2 (AIN12).
+ * Physical foil-to-action assignment must be confirmed on the board. */
+#define TOUCH_PAD_EXTRA 3U
+#define TOUCH_PAD_COUNT 4U
+#else
 #define TOUCH_PAD_COUNT 3U
+#endif
 
 /* Bring up the ADC and the pad pins. Touch_Input_Calibrate() has to follow
  * this, and the pair has to finish before the cooperative main loop starts:

@@ -14,7 +14,7 @@ void UART_DMA_Init(void)
     RCC_AHBPeriphClockCmd(RCC_AHBPeriph_DMA1, ENABLE);
     DMA_DeInit(UART_DMA_RX_CHANNEL);
     DMA_StructInit(&init);
-    init.DMA_PeripheralBaseAddr = (uint32_t)&USART1->DATAR;
+    init.DMA_PeripheralBaseAddr = (uint32_t)&UART_DMA_PERIPH->DATAR;
     init.DMA_MemoryBaseAddr = (uint32_t)dma_rx_buffer;
     init.DMA_DIR = DMA_DIR_PeripheralSRC;
     init.DMA_BufferSize = UART_DMA_RX_BUFFER_SIZE;
@@ -27,12 +27,12 @@ void UART_DMA_Init(void)
     init.DMA_M2M = DMA_M2M_Disable;
     DMA_Init(UART_DMA_RX_CHANNEL, &init);
     DMA_Cmd(UART_DMA_RX_CHANNEL, ENABLE);
-    USART_DMACmd(USART1, UART_DMA_RX_REQUEST, ENABLE);
+    USART_DMACmd(UART_DMA_PERIPH, UART_DMA_RX_REQUEST, ENABLE);
 }
 
 void UART_DMA_Stop(void)
 {
-    USART_DMACmd(USART1, UART_DMA_RX_REQUEST, DISABLE);
+    USART_DMACmd(UART_DMA_PERIPH, UART_DMA_RX_REQUEST, DISABLE);
     DMA_Cmd(UART_DMA_RX_CHANNEL, DISABLE);
 }
 
@@ -45,7 +45,7 @@ void UART_DMA_Start(void)
     dma_dropped = 0U;
     memset(dma_rx_buffer, 0, sizeof(dma_rx_buffer));
     DMA_Cmd(UART_DMA_RX_CHANNEL, ENABLE);
-    USART_DMACmd(USART1, UART_DMA_RX_REQUEST, ENABLE);
+    USART_DMACmd(UART_DMA_PERIPH, UART_DMA_RX_REQUEST, ENABLE);
 }
 
 uint16_t UART_DMA_GetCounter(void)

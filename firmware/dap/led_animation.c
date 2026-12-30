@@ -3890,6 +3890,60 @@ static void RenderMenu(void)
     }
 }
 
+/* Reimu "Musou Fuuin" (夢想封印) burst duration in 10 ms frames (~2.4 s). */
+#define REIMU_MUSOU_FRAMES       240U
+#define REIMU_MUSOU_CHARGE_END   30U
+#define REIMU_MUSOU_BURST_END    180U
+
+static uint16_t musou_frames;
+
+static void RenderMusouFuuin(void)
+{
+    uint8_t i;
+    uint16_t step = (uint16_t)(REIMU_MUSOU_FRAMES - musou_frames);
+
+    if (step < REIMU_MUSOU_CHARGE_END)
+    {
+        /* Phase 1: crisp white/crimson Yin-Yang charge. */
+        uint8_t v = (uint8_t)(80U + (step * 175U) / REIMU_MUSOU_CHARGE_END);
+        for (i = 0U; i < WS2812_LED_COUNT; ++i)
+        {
+            uint8_t white_core = (uint8_t)((i == 0U) || (i == (WS2812_LED_COUNT / 2U)));
+            cmd_hue[i] = HueFromDegrees((i & 1U) ? 350U : 10U);
+            cmd_sat[i] = white_core ? 40U : 230U;
+            cmd_val[i] = white_core ? 255U : v;
+        }
+    }
+    else if (step < REIMU_MUSOU_BURST_END)
+    {
+        /* Phase 2: swirling high-saturation danmaku orbs with white sparks. */
+        uint16_t spin = (uint16_t)((step - REIMU_MUSOU_CHARGE_END) * 18U);
+        for (i = 0U; i < WS2812_LED_COUNT; ++i)
+        {
+            uint32_t deg = (spin + ((uint32_t)i * 360U) / WS2812_LED_COUNT) % 360U;
+            uint8_t spark = (uint8_t)((NextRandom() % 18U) == 0U);
+            uint8_t pulse = (uint8_t)(160U + (((step + i * 5U) & 7U) * 12U));
+            cmd_hue[i] = HueFromDegrees(deg);
+            cmd_sat[i] = spark ? 30U : 255U;
+            cmd_val[i] = spark ? 255U : pulse;
+        }
+    }
+    else
+    {
+        /* Phase 3: fade out smoothly back to the active pattern. */
+        uint16_t rem = musou_frames;
+        uint8_t v = (uint8_t)((rem * 200U) / (REIMU_MUSOU_FRAMES - REIMU_MUSOU_BURST_END));
+        uint16_t spin = (uint16_t)((step - REIMU_MUSOU_CHARGE_END) * 12U);
+        for (i = 0U; i < WS2812_LED_COUNT; ++i)
+        {
+            uint32_t deg = (spin + ((uint32_t)i * 360U) / WS2812_LED_COUNT) % 360U;
+            cmd_hue[i] = HueFromDegrees(deg);
+            cmd_sat[i] = 240U;
+            cmd_val[i] = v;
+        }
+    }
+}
+
 static void RenderFrame(void)
 {
     /* The reference lights its single-colour LED for as long as the chest
@@ -3927,6 +3981,10 @@ static void RenderFrame(void)
              * acknowledge() still outranks it (the branch above), because a
              * press has to be confirmed even from inside the menu. */
             RenderMenu();
+        }
+        else if (musou_frames > 0U)
+        {
+            RenderMusouFuuin();
         }
         else
         {
@@ -3975,6 +4033,11 @@ static void AdvanceFrame(void)
     if (menu_transition != 0U)
     {
         --menu_transition;
+    }
+
+    if (musou_frames != 0U)
+    {
+        --musou_frames;
     }
 
 #ifdef MOEPCB_LED_SYNC
@@ -4733,6 +4796,13 @@ void LED_Animation_Acknowledge(void)
      * brightness levels, short enough that a quick double press does not have
      * two eases overlapping. */
     hue_ease_frames = CIRNO_HUE_EASE_FRAMES;
+}
+
+void LED_Animation_MusouFuuin(void)
+{
+    musou_frames = REIMU_MUSOU_FRAMES;
+    hue_ease_frames = CIRNO_HUE_EASE_FRAMES;
+    PulseRaise(CIRNO_PULSE_MAX);
 }
 
 void LED_Animation_ReplayBootRamp(void)

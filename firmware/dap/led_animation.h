@@ -287,4 +287,11 @@ void LED_Animation_SetCharge(uint8_t progress);
  * Non-MIDI images simply never call it. */
 void LED_Animation_NoteOn(uint8_t note);
 
+/* Trigger Reimu's signature "Musou Fuuin" (Fantasy Seal / 夢想封印) burst
+ * overlay, inspired by KNMK-0008A "Reimuino": Yin-Yang orb white/crimson
+ * charge followed by swirling high-saturation danmaku orbs that fade back
+ * into the selected pattern (~2.4 s, non-blocking). Called from the Yin-Yang
+ * orb touch pad (TC_4 / PC2) rising edge on Reimu. */
+void LED_Animation_MusouFuuin(void);
+
 #endif
