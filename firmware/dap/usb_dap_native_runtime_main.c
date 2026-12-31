@@ -43,6 +43,9 @@
 #include "touch_input.h"
 #include "key_input.h"
 #include "panel_key.h"
+#ifdef MOEPCB_OTA_ENABLE
+#include "moepcb_ota.h"
+#endif
 
 #if defined(REIMU_RT_PAD_FLASH) || defined(REIMU_RT_PAD_BIG) || defined(REIMU_RT_PAD_HUGE)
 /* Bisection debug-e/k/n: grow flash usage with inert padding while keeping
@@ -157,6 +160,9 @@ int main(void)
 #endif
 #endif
     USBFS_Device_Init(ENABLE);
+#ifdef MOEPCB_OTA_ENABLE
+    MoEPCB_OtaGlobalInit(MOEPCB_OTA_MODE_APP);
+#endif
 
 #ifdef MOEPCB_BLE_RUNTIME
     if (!fault_report_mode)
@@ -445,6 +451,27 @@ int main(void)
             USB_CDC_Service();
 #endif
 #endif
+        }
+#endif
+#ifdef MOEPCB_OTA_ENABLE
+        {
+            uint8_t ota_reboot = MoEPCB_OtaRebootPending(MoEPCB_OtaGlobal());
+            if (ota_reboot != 0U)
+            {
+                static uint32_t ota_reboot_at = 0U;
+                uint32_t now_ms = LED_Animation_Millis();
+                if (ota_reboot_at == 0U)
+                {
+                    ota_reboot_at = (now_ms == 0U) ? 1U : now_ms;
+                }
+                else if ((uint32_t)(now_ms - ota_reboot_at) >= 150U)
+                {
+                    USBFS_Device_Init(DISABLE);
+                    USBFSD->UDEV_CTRL = USBFS_UD_PORT_EN;
+                    reimu_rt_blink_spin(300000U);
+                    MoEPCB_BootExecuteReboot(ota_reboot == 2U);
+                }
+            }
         }
 #endif
     }

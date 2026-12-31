@@ -35,10 +35,10 @@ extern void MoEPCB_FaultReportNoteStage(uint8_t stage) __attribute__((weak));
 /* WCH V1.4 runtime binding. This file is compiled only by BLE runtime
  * targets; host tests and ordinary/VCP images never include the SDK header. */
 
-#define BLE_MEMHEAP_SIZE (1024U * 7U)
-#define BLE_BUFF_MAX_LEN 27U
-#define BLE_BUFF_NUM 5U
-#define BLE_TX_NUM_EVENT 1U
+#define BLE_MEMHEAP_SIZE (1024U * 10U)
+#define BLE_BUFF_MAX_LEN 251U
+#define BLE_BUFF_NUM 8U
+#define BLE_TX_NUM_EVENT 4U
 #define BLE_TX_POWER LL_TX_POWEER_0_DBM
 #define BLE_PERIPHERAL_MAX_CONNECTION 1U
 #define BLE_CENTRAL_MAX_CONNECTION 1U
@@ -307,6 +307,9 @@ static void ble_state_changed(gapRole_States_t state, gapRoleEvent_t *event)
                                                   event->linkCmpl.devAddr);
 #endif
         MoEPCB_BleTransportOnConnect(g_peripheral_conn_handle);
+        /* Request a short connection interval (7.5-15 ms) for responsive OTA & control. */
+        (void)GAPRole_PeripheralConnParamUpdateReq(
+            g_peripheral_conn_handle, 6U, 12U, 0U, 200U, g_ble_task_id);
         queue_event(MOEPCB_BLE_EVENT_CONNECTED, SUCCESS,
                     g_peripheral_conn_handle, NULL, 0U);
     }

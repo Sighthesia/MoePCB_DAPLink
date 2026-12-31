@@ -478,17 +478,26 @@ const uint8_t  MyManuInfo[] =
 };
 
 /* Product Information */
-/* Must read "Cirno CMSIS-DAP": hosts show this in lsusb/pyocd list, and it is
- * the human-readable probe identity.
- * "Cirno CMSIS-DAP" is 15 characters, so bLength = 2 + 2*15 = 0x20.
+/* Must read "Cirno DAPLink": hosts show this in lsusb/pyocd list, and it is
+ * the human-readable probe identity. The MOEPCB symbols stay MOEPCB_* (the
+ * upstream MoePCB secondary-development naming); only this DAPLink device
+ * identity carries the DAPLink name.
+ * "Cirno DAPLink" is 13 characters, so bLength = 2 + 2*13 = 0x1C.
  * pyocd still recognises the probe (VID:PID 1a86:8019 is known); select it
- * with cmsis_dap_vid_pid, never by serial. */
+ * with cmsis_dap_vid_pid, never by serial. The v2 bulk interface keeps its
+ * "CMSIS-DAP v2" name below: pyOCD's v2 matching requires "CMSIS-DAP" there. */
 const uint8_t  MyProdInfo[] =
 {
-#if defined(BOARD_REIMU)
-    0x20, 0x03, 'R', 0, 'e', 0, 'i', 0, 'm', 0, 'u', 0, ' ', 0, 'C', 0, 'M', 0, 'S', 0, 'I', 0, 'S', 0, '-', 0, 'D', 0, 'A', 0, 'P', 0
+#if defined(MOEPCB_BOOTLOADER_IMAGE)
+#  if defined(BOARD_REIMU)
+    0x32, 0x03, 'R', 0, 'e', 0, 'i', 0, 'm', 0, 'u', 0, ' ', 0, 'D', 0, 'A', 0, 'P', 0, 'L', 0, 'i', 0, 'n', 0, 'k', 0, ' ', 0, 'B', 0, 'o', 0, 'o', 0, 't', 0, 'l', 0, 'o', 0, 'a', 0, 'd', 0, 'e', 0, 'r', 0
+#  else
+    0x32, 0x03, 'C', 0, 'i', 0, 'r', 0, 'n', 0, 'o', 0, ' ', 0, 'D', 0, 'A', 0, 'P', 0, 'L', 0, 'i', 0, 'n', 0, 'k', 0, ' ', 0, 'B', 0, 'o', 0, 'o', 0, 't', 0, 'l', 0, 'o', 0, 'a', 0, 'd', 0, 'e', 0, 'r', 0
+#  endif
+#elif defined(BOARD_REIMU)
+    0x1C, 0x03, 'R', 0, 'e', 0, 'i', 0, 'm', 0, 'u', 0, ' ', 0, 'D', 0, 'A', 0, 'P', 0, 'L', 0, 'i', 0, 'n', 0, 'k', 0
 #else
-    0x20, 0x03, 'C', 0, 'i', 0, 'r', 0, 'n', 0, 'o', 0, ' ', 0, 'C', 0, 'M', 0, 'S', 0, 'I', 0, 'S', 0, '-', 0, 'D', 0, 'A', 0, 'P', 0
+    0x1C, 0x03, 'C', 0, 'i', 0, 'r', 0, 'n', 0, 'o', 0, ' ', 0, 'D', 0, 'A', 0, 'P', 0, 'L', 0, 'i', 0, 'n', 0, 'k', 0
 #endif
 };
 
@@ -573,16 +582,17 @@ const uint8_t  MyDapV2Info[] =
 #endif
 
 #ifdef REIMU_CDC_VCP
-/* Interface name, string index 5. "Cirno CMSIS-DAP" is fifteen characters, so
- * bLength = 2 + 2*15 = 0x20. The count is the whole descriptor: a wrong value
- * is invisible here and shows up on the wire as a host reading past the array.
+/* Interface name, string index 5 (the CDC virtual serial). "Cirno DAPLink"
+ * is thirteen characters, so bLength = 2 + 2*13 = 0x1C. The count is the whole
+ * descriptor: a wrong value is invisible here and shows up on the wire as a
+ * host reading past the array.
  * firmware/tools/check_cfg_desc.py checks it against the array on every build. */
 const uint8_t  MyCdcInfo[] =
 {
 #if defined(BOARD_REIMU)
-    0x20, 0x03, 'R', 0, 'e', 0, 'i', 0, 'm', 0, 'u', 0, ' ', 0, 'C', 0, 'M', 0, 'S', 0, 'I', 0, 'S', 0, '-', 0, 'D', 0, 'A', 0, 'P', 0
+    0x1C, 0x03, 'R', 0, 'e', 0, 'i', 0, 'm', 0, 'u', 0, ' ', 0, 'D', 0, 'A', 0, 'P', 0, 'L', 0, 'i', 0, 'n', 0, 'k', 0
 #else
-    0x20, 0x03, 'C', 0, 'i', 0, 'r', 0, 'n', 0, 'o', 0, ' ', 0, 'C', 0, 'M', 0, 'S', 0, 'I', 0, 'S', 0, '-', 0, 'D', 0, 'A', 0, 'P', 0
+    0x1C, 0x03, 'C', 0, 'i', 0, 'r', 0, 'n', 0, 'o', 0, ' ', 0, 'D', 0, 'A', 0, 'P', 0, 'L', 0, 'i', 0, 'n', 0, 'k', 0
 #endif
 };
 #endif

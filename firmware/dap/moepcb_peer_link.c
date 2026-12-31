@@ -12,6 +12,9 @@
 #include "moepcb_wireless_link.h"
 #include "touch_input.h"
 #include "moepcb_control.h"
+#ifdef MOEPCB_OTA_ENABLE
+#include "moepcb_ota.h"
+#endif
 #include "panel_key.h"
 #include "moepcb_partner.h"
 
@@ -359,7 +362,11 @@ static int peer_command_handler(uint8_t type, const uint8_t *request,
 #if defined(MOEPCB_NEARBY) || defined(MOEPCB_FIXED_PEER)
     if (!peer_ready() && type != MOEPCB_LINK_TYPE_PING &&
         !(type == MOEPCB_LINK_TYPE_COMMAND && request && request_len &&
-          (request[0] == 0x31U || request[0] == PEER_CMD_HOST_LIGHTING)))
+          (request[0] == 0x31U || request[0] == PEER_CMD_HOST_LIGHTING
+#ifdef MOEPCB_OTA_ENABLE
+           || request[0] == 0x32U
+#endif
+          )))
         return -1;
 #endif
 
@@ -477,6 +484,25 @@ static int peer_command_handler(uint8_t type, const uint8_t *request,
             *resp_len = 4U;
             return 0;
         }
+#ifdef MOEPCB_OTA_ENABLE
+        if (request[0] == 0x32U)
+        {
+            uint16_t rsp_len;
+            if (request_len < 2U || *resp_len < 3U)
+            {
+                return -1;
+            }
+            rsp_len = MoEPCB_OtaHandle(MoEPCB_OtaGlobal(),
+                                       MOEPCB_OTA_BLE_MAX_CHUNK,
+                                       request + 1,
+                                       (uint16_t)(request_len - 1U),
+                                       resp_payload,
+                                       *resp_len);
+            *resp_type = MOEPCB_LINK_TYPE_COMMAND_RESPONSE;
+            *resp_len = rsp_len;
+            return 0;
+        }
+#endif
         if (request[0] == PEER_CMD_WINK)
         {
             if (*resp_len < 1U)

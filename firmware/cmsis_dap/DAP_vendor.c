@@ -37,6 +37,9 @@
 #include "touch_input.h"
 #include "key_input.h"
 #include "moepcb_control.h"
+#ifdef MOEPCB_OTA_ENABLE
+#include "moepcb_ota.h"
+#endif
 
 /* Touch telemetry is present only in the runtime image. Keep these weak so
  * every other image that shares DAP_vendor.c still links without pulling the
@@ -950,6 +953,19 @@ uint32_t DAP_ProcessVendorCommand(const uint8_t *request, uint8_t *response) {
           MoEPCB_LightReply(request + 2, request[1] == 0xA5U, response);
           num += (6U << 16) | 4U;
           break;
+#endif
+#ifdef MOEPCB_OTA_ENABLE
+        case 0x29U: /* Unified OTA firmware update (Slot B staging) */
+        {
+          uint16_t rsp_len = MoEPCB_OtaHandle(MoEPCB_OtaGlobal(),
+                                              MOEPCB_OTA_USB_MAX_CHUNK,
+                                              request + 1,
+                                              62U,
+                                              response,
+                                              63U);
+          num += (63U << 16) | (uint32_t)rsp_len;
+          break;
+        }
 #endif
 
         case LED_DIAG_STATE:

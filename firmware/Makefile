@@ -1709,3 +1709,141 @@ test-nearby: | $(BUILD)
 	$(BUILD)/nearby_gate_test
 	$(MOEPCB_LINK_HOST_CC) $(MOEPCB_LINK_HOST_CFLAGS) -DMOEPCB_FIXED_PEER=0x010203040506ULL -DMOEPCB_BLE_ROLE=1 -I$(DAP_DIR) $(DAP_DIR)/moepcb_peer_link.c tools/test_moepcb_peer_link.c -o $(BUILD)/partner_test
 	$(BUILD)/partner_test
+
+# =============================================================================
+# Bootloader + OTA-enabled Application + Factory Merged Image (CH32V208WBU6)
+# =============================================================================
+# Flash map (480 KiB):
+#   0x08000000 .. 0x08003FFF ( 16 KiB) Bootloader (USB HID recovery + Slot B->A swap)
+#   0x08004000 .. 0x0803BFFF (224 KiB) Slot A (app-vcp, active firmware)
+#   0x0803C000 .. 0x08073FFF (224 KiB) Slot B (OTA staging)
+#   0x08076000 .. 0x08076FFF (  4 KiB) OTA metadata
+#   0x08077000 .. 0x08077FFF (  4 KiB) Config store
+BOOTLOADER_TARGET  := $(BUILD)/$(BOARD_PREFIX)_bootloader
+APP_VCP_TARGET     := $(BUILD)/$(BOARD_PREFIX)_app_vcp
+FACTORY_VCP_TARGET := $(BUILD)/$(BOARD_PREFIX)_factory_vcp
+BOOTLOADER_LINKER  := Link_bootloader.ld
+# Use BackupUpgrade_IAP startup (mstatus = 0x1888, MPP=11) instead of SRC/Startup
+# (0x88, MPP=00): SRC drops main() into U-mode on mret, which traps on the app's
+# first `csrw` in handle_reset when boot_jump_to_app() jumps via jalr.
+BOOTLOADER_STARTUP := $(SDK_DIR)/EVT/EXAM/BLE/BackupUpgrade_IAP/Startup/startup_ch32v20x_D8W.S
+BLE_APP_LINKER     := Link_ble_app.ld
+
+BOOTLOADER_SOURCES := $(DAP_DIR)/bootloader_main.c \
+                      $(DAP_DIR)/moepcb_boot_core.c \
+                      $(DAP_DIR)/moepcb_ota.c \
+                      $(DAP_DIR)/moepcb_device_id.c \
+                      $(DAP_DIR)/moepcb_ble_freestanding.c \
+                      $(DAP_DIR)/usb_hid_probe_device.c \
+                      $(DAP_DIR)/usb_hid_probe_desc.c \
+                      $(DEBUG)/debug.c \
+                      $(EXAMPLE)/system_ch32v20x.c \
+                      $(SRC)/Peripheral/src/ch32v20x_rcc.c \
+                      $(SRC)/Peripheral/src/ch32v20x_gpio.c \
+                      $(SRC)/Peripheral/src/ch32v20x_misc.c \
+                      $(SRC)/Peripheral/src/ch32v20x_flash.c
+
+BOOTLOADER_HEADERS := $(DAP_DIR)/moepcb_boot_meta.h \
+                      $(DAP_DIR)/moepcb_boot_core.h \
+                      $(DAP_DIR)/moepcb_ota.h \
+                      $(DAP_DIR)/moepcb_device_id.h \
+                      $(DAP_DIR)/usb_hid_probe_device.h \
+                      $(DAP_DIR)/usb_hid_probe_desc.h \
+                      $(DAP_DIR)/usb_hid_probe_class.h
+
+.PHONY: bootloader app-vcp factory-vcp test-bootloader-ota
+bootloader: $(BOOTLOADER_TARGET).hex $(BOOTLOADER_TARGET).bin
+app-vcp: $(APP_VCP_TARGET).hex $(APP_VCP_TARGET).bin
+factory-vcp: $(FACTORY_VCP_TARGET).bin
+
+$(BOOTLOADER_TARGET).elf: $(FW_VERSION_HDR) $(BOOTLOADER_SOURCES) $(BOOTLOADER_HEADERS) $(BOOTLOADER_STARTUP) $(BOOTLOADER_LINKER) Makefile | $(BUILD) check-sdk
+	$(CC) $(CPPFLAGS) $(DAP_CFLAGS) \
+		-DMOEPCB_BOOTLOADER_IMAGE -DMOEPCB_RUNTIME_DEVICE_ID \
+		$(BOOTLOADER_SOURCES) $(BOOTLOADER_STARTUP) -nostdlib -lgcc \
+		-T$(BOOTLOADER_LINKER) \
+		-Wl,--gc-sections,-Map=$(BOOTLOADER_TARGET).map -o $@
+	$(IRQ_MRET_CHECK) $@
+	python3 tools/check_cfg_desc.py --quiet $@
+	$(SIZE) $@
+
+$(BOOTLOADER_TARGET).hex: $(BOOTLOADER_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(BOOTLOADER_TARGET).bin: $(BOOTLOADER_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+	@sz=$$(stat -c %s $@); \
+	if [ $$sz -gt 16384 ]; then \
+		echo "FAIL: $@ is $$sz B (> 16384 B bootloader partition)" >&2; exit 1; \
+	fi; \
+	echo "PASS: $@ is $$sz B (<= 16384 B)"
+
+$(APP_VCP_TARGET).elf: $(FW_VERSION_HDR) \
+                       $(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
+                       $(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) \
+                       $(USB_DAP_NATIVE_RUNTIME_DUAL_SOURCES) \
+                       $(BLE_ADAPTER_SOURCES) \
+                       $(DAP_DIR)/moepcb_peer_link.c \
+                       $(DAP_DIR)/moepcb_ble_irq.c \
+                       $(DAP_DIR)/moepcb_fault_report.c \
+                       $(DAP_DIR)/moepcb_boot_core.c \
+                       $(DAP_DIR)/moepcb_ota.c \
+                       $(SRC)/Peripheral/src/ch32v20x_flash.c \
+                       $(SRC)/Peripheral/src/ch32v20x_rtc.c \
+                       $(SRC)/Peripheral/src/ch32v20x_pwr.c \
+                       $(SRC)/Peripheral/src/ch32v20x_bkp.c \
+                       $(SRC)/Peripheral/src/ch32v20x_iwdg.c \
+                       $(DEBUG)/debug.c $(STARTUP) \
+                       $(USB_DAP_NATIVE_RUNTIME_HEADERS) \
+                       $(DAP_DIR)/moepcb_boot_meta.h \
+                       $(DAP_DIR)/moepcb_boot_core.h \
+                       $(DAP_DIR)/moepcb_ota.h \
+                       $(DAP_DIR)/uart_dma.h \
+                       $(DAP_DIR)/moepcb_peer_link.h \
+                       $(DAP_DIR)/moepcb_fault_report.h \
+                       $(BLE_SCHEDULER_SOURCE) $(BLE_APP_LINKER) Makefile | \
+                       $(BUILD) check-ble-sdk
+	$(CC) $(CPPFLAGS) $(BLE_SDK_CPPFLAGS) $(DAP_CFLAGS) $(RUNTIME_DEFS) \
+		-DREIMU_CDC_VCP -DREIMU_DUAL_TRANSPORT \
+		-DMOEPCB_BLE_RUNTIME -DMOEPCB_LED_SYNC -DMOEPCB_BLE_ROLE=MOEPCB_BLE_ROLE_PERIPHERAL \
+		-DMOEPCB_BLE_EXTERNAL_PA \
+		-DMOEPCB_OTA_ENABLE -DCIRNO_CONFIG_FLASH_ADDR=0x08077000U \
+		$(PATTERN_DEFS) $(BRIGHTNESS_DEFS) $(SWDPIN_DEFS) \
+		$(filter-out $(DAP_DIR)/dap_util.c,$(USB_DAP_NATIVE_RUNTIME_SOURCES)) \
+		$(USB_DAP_NATIVE_RUNTIME_VCP_SOURCES) $(USB_DAP_NATIVE_RUNTIME_DUAL_SOURCES) $(BLE_ADAPTER_SOURCES) \
+		$(DAP_DIR)/moepcb_peer_link.c \
+		$(DAP_DIR)/moepcb_ble_irq.c \
+		$(DAP_DIR)/moepcb_fault_report.c \
+		$(DAP_DIR)/moepcb_boot_core.c \
+		$(DAP_DIR)/moepcb_ota.c \
+		$(SRC)/Peripheral/src/ch32v20x_flash.c \
+		$(SRC)/Peripheral/src/ch32v20x_rtc.c \
+		$(SRC)/Peripheral/src/ch32v20x_pwr.c \
+		$(SRC)/Peripheral/src/ch32v20x_bkp.c \
+		$(SRC)/Peripheral/src/ch32v20x_iwdg.c $(DEBUG)/debug.c \
+		$(BLE_SCHEDULER_SOURCE) $(STARTUP) -nostdlib \
+		-T$(BLE_APP_LINKER) $(BLE_SDK_LDFLAGS) \
+		-Wl,--gc-sections,-Map=$(APP_VCP_TARGET).map -o $@
+	$(IRQ_MRET_CHECK) $@
+	python3 tools/check_cfg_desc.py --quiet $@
+	$(SIZE) $@
+
+$(APP_VCP_TARGET).hex: $(APP_VCP_TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+
+$(APP_VCP_TARGET).bin: $(APP_VCP_TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+	@sz=$$(stat -c %s $@); \
+	if [ $$sz -gt 229376 ]; then \
+		echo "FAIL: $@ is $$sz B (> 229376 B Slot A partition)" >&2; exit 1; \
+	fi; \
+	echo "PASS: $@ is $$sz B (<= 229376 B)"
+
+$(FACTORY_VCP_TARGET).bin: $(BOOTLOADER_TARGET).bin $(APP_VCP_TARGET).bin
+	python3 -c 'import pathlib, sys; b = pathlib.Path(sys.argv[1]).read_bytes(); a = pathlib.Path(sys.argv[2]).read_bytes(); assert len(b) <= 16384 and len(a) <= 229376; pathlib.Path(sys.argv[3]).write_bytes(b + b"\xff" * (16384 - len(b)) + a); print(f"PASS: {sys.argv[3]} = {16384 + len(a)} B (boot {len(b)} B + pad + app {len(a)} B)")' \
+		$(BOOTLOADER_TARGET).bin $(APP_VCP_TARGET).bin $@
+
+test-bootloader-ota: | $(BUILD)
+	$(MOEPCB_LINK_HOST_CC) $(MOEPCB_LINK_HOST_CFLAGS) -DMOEPCB_OTA_HOST_TEST -I$(DAP_DIR) \
+		$(DAP_DIR)/moepcb_boot_core.c $(DAP_DIR)/moepcb_ota.c tools/test_bootloader_ota.c \
+		-o $(BUILD)/bootloader_ota_host_test
+	$(BUILD)/bootloader_ota_host_test
