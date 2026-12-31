@@ -1,0 +1,11 @@
+{
+  "schema": "moepcb-config/v1",
+  "board": "cirno",
+  "preset": "桌面展示",
+  "pattern": 2,
+  "brightness": 2,
+  "rememberEnabled": true,
+  "bleAdvertising": true,
+  "touchLocked": false,
+  "usbPersonality": "dap_v2"
+}
