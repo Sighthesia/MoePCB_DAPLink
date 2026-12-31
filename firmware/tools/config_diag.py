@@ -40,6 +40,8 @@ once if it reports a permission error.
 """
 
 import argparse
+import datetime
+import json
 import os
 import sys
 import zlib
@@ -52,6 +54,19 @@ from ble_diag_read import find_hidraw, read_report  # noqa: E402
 CONFIG_DIAG_READ = 0x17
 CONFIG_DIAG_WRITE = 0x18
 CONFIG_DIAG_STATE = 0x1A
+CONFIG_WEB_GET = 0x25
+CONFIG_WEB_SET = 0x26
+
+CONFIG_SCHEMA = "moepcb-config/v1"
+DEFAULT_PREFS = [0, 1, 1, 1, 0, 0]
+WEB_STATUS = {
+    1: "OK",
+    2: "panel menu is open (close menu first)",
+    3: "invalid settings value",
+    4: "settings changed on board (retry)",
+    5: "BLE advertising toggle failed",
+    6: "flash write failed",
+}
 
 # Mirrors PANEL_KEY_ACTION_* in panel_key.h.
 ACTION_NAMES = {
@@ -191,12 +206,115 @@ def show_state(path, timeout):
         print("=> Save() has written successfully at least once.")
 
 
+def web_get(path, timeout):
+    """Read live preferences via Panel_Key_Web (vendor subcommand 0x25)."""
+    response = read_report(path, timeout, CONFIG_WEB_GET)
+    if response is None or len(response) < 14:
+        sys.exit("no valid reply to web config GET (0x25)")
+    body = response[1:]
+    if body[0] != 0x67 or body[1] != 1 or body[12] != CONFIG_WEB_GET:
+        sys.exit("unexpected reply header from web config GET (0x25)")
+    if body[2] != 1:
+        sys.exit(f"web config GET failed: {WEB_STATUS.get(body[2], body[2])}")
+    prefs = list(body[3:9])
+    caps = body[11]
+    return prefs, caps
+
+
+def prefs_to_json_obj(prefs, board="cirno"):
+    return {
+        "schema": CONFIG_SCHEMA,
+        "board": board,
+        "pattern": prefs[0],
+        "brightness": prefs[1],
+        "rememberEnabled": bool(prefs[2]),
+        "bleAdvertising": bool(prefs[3]),
+        "touchLocked": bool(prefs[4]),
+        "usbPersonality": "midi" if prefs[5] == 1 else "dap_v2",
+        "exportedAt": datetime.datetime.now(datetime.timezone.utc)
+        .isoformat()
+        .replace("+00:00", "Z"),
+    }
+
+
+def json_obj_to_prefs(obj, dual_capable=False, expected_board="cirno"):
+    if not isinstance(obj, dict) or obj.get("schema") != CONFIG_SCHEMA:
+        sys.exit(f"unsupported config schema (expected {CONFIG_SCHEMA})")
+    board = obj.get("board")
+    if isinstance(board, str) and board.lower() != expected_board:
+        sys.exit(f"config board mismatch: file={board}, expected={expected_board}")
+    try:
+        pattern = obj["pattern"]
+        brightness = obj["brightness"]
+        remember = obj["rememberEnabled"]
+        ble = obj["bleAdvertising"]
+        locked = obj["touchLocked"]
+    except KeyError as exc:
+        sys.exit(f"missing required config field: {exc}")
+    if (
+        not isinstance(pattern, int)
+        or isinstance(pattern, bool)
+        or not (0 <= pattern < 7)
+    ):
+        sys.exit(f"invalid pattern: {pattern!r} (expected int 0..6)")
+    if (
+        not isinstance(brightness, int)
+        or isinstance(brightness, bool)
+        or not (0 <= brightness < 4)
+    ):
+        sys.exit(f"invalid brightness: {brightness!r} (expected int 0..3)")
+    for name, val in (
+        ("rememberEnabled", remember),
+        ("bleAdvertising", ble),
+        ("touchLocked", locked),
+    ):
+        if not isinstance(val, bool):
+            sys.exit(f"invalid {name}: {val!r} (expected boolean)")
+    usb_raw = obj.get("usbPersonality", "dap_v2")
+    if usb_raw == "midi":
+        usb = 1 if dual_capable else 0
+    elif usb_raw == "dap_v2":
+        usb = 0
+    else:
+        sys.exit(f"invalid usbPersonality: {usb_raw!r} (expected 'dap_v2' or 'midi')")
+    return [pattern, brightness, int(remember), int(ble), int(locked), usb]
+
+
+def web_set(path, timeout, before, after):
+    """Write preferences via Panel_Key_Web (vendor subcommand 0x26) with CAS."""
+    packet = bytes([0x80, CONFIG_WEB_SET, 0xA5, 0x01] + before + after)
+    if len(packet) > 64:
+        sys.exit("internal error: packet too long")
+    fd = os.open(path, os.O_RDWR)
+    try:
+        os.write(fd, b"\x00" + packet.ljust(64, b"\x00"))
+        import select
+        ready, _, _ = select.select([fd], [], [], timeout)
+        if not ready:
+            sys.exit("timeout waiting for web config SET reply (0x26)")
+        reply = os.read(fd, 64)
+    finally:
+        os.close(fd)
+    if len(reply) < 14 or reply[1] != 0x67 or reply[2] != 1:
+        sys.exit("unexpected reply header from web config SET (0x26)")
+    status = reply[3]
+    if status != 1:
+        sys.exit(f"web config SET rejected: {WEB_STATUS.get(status, status)}")
+    return list(reply[4:10])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write", action="store_true",
                         help="force an erase+write first, reporting the flash statuses")
     parser.add_argument("--state", action="store_true",
                         help="save counters and the live in-RAM settings")
+    parser.add_argument("--export-json", metavar="FILE",
+                        help="export current board settings to a JSON backup ('-' for stdout)")
+    parser.add_argument("--import-json", metavar="FILE",
+                        help="import a moepcb-config/v1 JSON file onto the board")
+    parser.add_argument("--reset", action="store_true",
+                        help="reset board settings to factory defaults and save")
     parser.add_argument("--timeout", type=float, default=1.0)
     args = parser.parse_args()
 
@@ -204,6 +322,34 @@ def main():
     if path is None:
         sys.exit("probe not found: no hidraw node with USB id 1a86:8019.\n"
                  "Is the board plugged in and enumerated?")
+
+    if args.export_json:
+        prefs, _ = web_get(path, args.timeout)
+        text = json.dumps(prefs_to_json_obj(prefs), indent=2) + "\n"
+        if args.export_json == "-":
+            sys.stdout.write(text)
+        else:
+            with open(args.export_json, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            print(f"exported -> {args.export_json}")
+        return
+
+    if args.import_json or args.reset:
+        before, caps = web_get(path, args.timeout)
+        dual = bool(caps & 1)
+        if args.reset:
+            after = list(DEFAULT_PREFS)
+            if not dual:
+                after[5] = before[5]
+        else:
+            with open(args.import_json, "r", encoding="utf-8") as fh:
+                obj = json.load(fh)
+            after = json_obj_to_prefs(obj, dual_capable=dual)
+            if not dual:
+                after[5] = before[5]
+        actual = web_set(path, args.timeout, before, after)
+        print("saved:", json.dumps(prefs_to_json_obj(actual)))
+        return
 
     if args.state:
         show_state(path, args.timeout)

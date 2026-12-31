@@ -36,6 +36,14 @@ import { radio } from "./ble";
 import { Preview, type Variant } from "./Preview";
 import { Instruments } from "./Instruments";
 import { example, pack, Editor } from "./sequence";
+import {
+  DEFAULT_PREFS,
+  OFFICIAL_PRESETS,
+  downloadConfigJson,
+  parseConfigJson,
+  type ConfigPreset,
+} from "./config";
+import { fetchManifest, fetchRemotePresets } from "./remote";
 import "./style.css";
 
 const host = document.getElementById("root")!;
@@ -88,6 +96,7 @@ function App() {
   const session = useRef<Board | undefined>(undefined);
   const [seq, setSeq] = useState(example),
     [custom, design] = useState(false);
+  const [presets, setPresets] = useState<ConfigPreset[]>(OFFICIAL_PRESETS);
   const [manual, select] = useState<Variant | undefined>(linkedVariant);
   useEffect(() => {
     function onLink() {
@@ -693,6 +702,97 @@ function App() {
                     <p>MIDI 模式下没有 DAP v2 接口。</p>
                   </>
                 )}
+                <h3>配置备份与官方预设</h3>
+                <div className="group">
+                  {presets.map((item) => (
+                    <button
+                      key={item.id}
+                      title={item.description}
+                      onClick={() => {
+                        const next = [...item.prefs];
+                        if (!board || !(board.capabilities & 1)) next[5] = prefs[5];
+                        set(next);
+                        say(`已载入「${item.name}」预设，点「保存到设备」生效`);
+                      }}
+                    >
+                      {item.name}
+                    </button>
+                  ))}
+                  <button
+                    onClick={() =>
+                      void run(async () => {
+                        const m = await fetchManifest();
+                        const dual = !!(board && board.capabilities & 1);
+                        const remote = await fetchRemotePresets(
+                          m,
+                          variant ?? "Cirno",
+                          dual,
+                        );
+                        if (!remote.length) {
+                          throw Error("清单中暂无当前板型的官方预设");
+                        }
+                        setPresets(remote);
+                        say(`已从 GitHub 同步 ${remote.length} 个官方预设`);
+                      })
+                    }
+                  >
+                    <RefreshCw />
+                    同步官方预设
+                  </button>
+                </div>
+                <div className="group">
+                  <button
+                    onClick={() => {
+                      const next = [...DEFAULT_PREFS];
+                      if (!board || !(board.capabilities & 1)) next[5] = prefs[5];
+                      set(next);
+                      say("已恢复默认配置到草稿，点「保存到设备」生效");
+                    }}
+                  >
+                    <RotateCcw />
+                    恢复默认
+                  </button>
+                  <button
+                    onClick={() => {
+                      try {
+                        downloadConfigJson(prefs, variant ?? "Cirno");
+                        say("已导出 JSON 配置备份");
+                      } catch (e) {
+                        say(e instanceof Error ? e.message : String(e));
+                      }
+                    }}
+                  >
+                    <Download />
+                    导出 JSON
+                  </button>
+                  <label className="file">
+                    <Upload />
+                    导入 JSON
+                    <input
+                      type="file"
+                      accept=".json"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = "";
+                        if (!f) return;
+                        void run(async () => {
+                          if (f.size > 4096) throw Error("配置文件过大");
+                          const dual = !!(board && board.capabilities & 1);
+                          const parsed = parseConfigJson(
+                            await f.text(),
+                            variant ?? "Cirno",
+                            dual,
+                          );
+                          if (!dual) parsed.prefs[5] = prefs[5];
+                          set(parsed.prefs);
+                          say(
+                            `已导入${parsed.preset ? `「${parsed.preset}」` : ""}配置，点「保存到设备」生效`,
+                          );
+                        });
+                      }}
+                    />
+                  </label>
+                </div>
                 <h3>设备信息</h3>
                 <p>
                   {board

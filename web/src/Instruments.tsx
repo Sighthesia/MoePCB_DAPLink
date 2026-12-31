@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { Music, Terminal } from "lucide-react";
+import { Bluetooth, Download, Music, RefreshCw, Terminal, Upload } from "lucide-react";
 import { hex } from "./device";
+import { otaFlashOverBle, otaFlashOverUsb } from "./ota";
+import {
+  RELEASES_URL,
+  fetchManifest,
+  fetchVerifiedFirmware,
+  type ReleaseManifest,
+  type RemoteFirmwareEntry,
+} from "./remote";
 export function Instruments() {
   const [baud, setBaud] = useState(115200),
     [port, setPort] = useState<SerialPort>(),
@@ -10,6 +18,12 @@ export function Instruments() {
   const [pending, setPending] = useState(false),
     [outputs, setOutputs] = useState<MIDIOutput[]>([]),
     [out, setOut] = useState(0);
+  const [otaFile, setOtaFile] = useState<Uint8Array | null>(null),
+    [otaName, setOtaName] = useState(""),
+    [otaStatus, setOtaStatus] = useState(""),
+    [otaBusy, setOtaBusy] = useState(false);
+  const [manifest, setManifest] = useState<ReleaseManifest | null>(null),
+    [remoteBusy, setRemoteBusy] = useState(false);
   const reader = useRef<ReadableStreamDefaultReader<Uint8Array> | null>(null);
   const binary = useRef(false),
     alive = useRef(true);
@@ -82,6 +96,63 @@ export function Instruments() {
       error(ports.length ? "" : "未发现 MIDI 输出，请确认 USB 模式");
     } catch (e) {
       error(String(e));
+    }
+  }
+  async function loadManifest() {
+    error("");
+    setRemoteBusy(true);
+    setOtaStatus("正在从 GitHub 获取固件清单…");
+    try {
+      const m = await fetchManifest();
+      setManifest(m);
+      setOtaStatus(
+        `已获取清单（${m.firmware.length} 个固件，${m.presets.length} 个预设）`,
+      );
+    } catch (e) {
+      error(String(e));
+      setOtaStatus("");
+    } finally {
+      setRemoteBusy(false);
+    }
+  }
+  async function loadRemoteFirmware(entry: RemoteFirmwareEntry) {
+    error("");
+    setRemoteBusy(true);
+    setOtaStatus(`正在下载并校验 ${entry.filename}…`);
+    try {
+      const data = await fetchVerifiedFirmware(entry);
+      setOtaFile(data);
+      setOtaName(
+        `${entry.filename} (${data.length} B · ${entry.version} · 已校验)`,
+      );
+      setOtaStatus("校验通过（Size / CRC-32 / SHA-256），可点击 USB 或蓝牙更新");
+    } catch (e) {
+      error(String(e));
+      setOtaStatus("");
+    } finally {
+      setRemoteBusy(false);
+    }
+  }
+  async function runOta(via: "usb" | "ble") {
+    if (!otaFile) {
+      error("请先选择 *_app_vcp.bin 固件文件");
+      return;
+    }
+    error("");
+    setOtaBusy(true);
+    setOtaStatus(via === "usb" ? "等待选择 USB 设备…" : "等待选择蓝牙设备…");
+    try {
+      const fn = via === "usb" ? otaFlashOverUsb : otaFlashOverBle;
+      const info = await fn(otaFile, (done, total, stage) => {
+        const pct = total ? Math.round((done * 100) / total) : 0;
+        setOtaStatus(`${stage} ${pct}% (${done}/${total} B)`);
+      });
+      setOtaStatus(`更新已提交至 ${info.boardName}，设备正在重启切换新固件。`);
+    } catch (e) {
+      error(String(e));
+      setOtaStatus("");
+    } finally {
+      setOtaBusy(false);
     }
   }
   return (
@@ -176,6 +247,85 @@ export function Instruments() {
           </div>
         </>
       )}
+      <h3>
+        <Upload />
+        固件更新（OTA / Bootloader）
+      </h3>
+      <div className="group">
+        <button
+          disabled={otaBusy || remoteBusy}
+          onClick={() => void loadManifest()}
+        >
+          <RefreshCw />
+          从 GitHub 获取固件
+        </button>
+        <a
+          href={manifest?.releasePage || RELEASES_URL}
+          target="_blank"
+          rel="noreferrer"
+        >
+          GitHub Releases ↗
+        </a>
+      </div>
+      {manifest && (
+        <div className="group">
+          {manifest.firmware
+            .filter((f) => f.kind === "app_ota")
+            .map((f) => (
+              <button
+                key={f.id}
+                disabled={otaBusy || remoteBusy}
+                onClick={() => void loadRemoteFirmware(f)}
+              >
+                <Download />
+                {f.label} ({f.version})
+              </button>
+            ))}
+        </div>
+      )}
+      {manifest &&
+        manifest.firmware.some((f) => f.kind === "factory_isp") && (
+          <p>
+            首次 ISP 烧录包：
+            {manifest.firmware
+              .filter((f) => f.kind === "factory_isp")
+              .map((f, i) => (
+                <span key={f.id}>
+                  {i > 0 ? " / " : " "}
+                  <a href={f.url} target="_blank" rel="noreferrer">
+                    {f.filename}
+                  </a>
+                </span>
+              ))}
+          </p>
+        )}
+      <div className="group">
+        <input
+          type="file"
+          accept=".bin"
+          disabled={otaBusy || remoteBusy}
+          onChange={async (e) => {
+            const f = e.target.files?.[0];
+            if (!f) return;
+            setOtaFile(new Uint8Array(await f.arrayBuffer()));
+            setOtaName(`${f.name} (${f.size} B)`);
+            setOtaStatus("");
+            error("");
+          }}
+        />
+      </div>
+      {otaName && <p>{otaName}</p>}
+      <div className="group">
+        <button disabled={otaBusy || !otaFile} onClick={() => void runOta("usb")}>
+          <Upload />
+          USB 更新
+        </button>
+        <button disabled={otaBusy || !otaFile} onClick={() => void runOta("ble")}>
+          <Bluetooth />
+          蓝牙更新
+        </button>
+      </div>
+      {otaStatus && <p>{otaStatus}</p>}
       {err && <p role="alert">{err}</p>}
     </>
   );
