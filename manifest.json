@@ -1,0 +1,83 @@
+{
+  "schema": "moepcb-manifest/v1",
+  "repo": "https://github.com/Sighthesia/MoePCB_DAPLink",
+  "releasePage": "https://github.com/Sighthesia/MoePCB_DAPLink/releases/latest",
+  "updatedAt": "2026-12-31T09:40:06.754067Z",
+  "version": "milestone-2026-12-15-ble-lighting-studio-14-gc5b5f48-dirty",
+  "firmware": [
+    {
+      "id": "cirno-app-vcp",
+      "board": "cirno",
+      "kind": "app_ota",
+      "label": "Cirno App (Web/BLE OTA)",
+      "version": "milestone-2026-12-15-ble-lighting-studio-14-gc5b5f48-dirty",
+      "filename": "cirno_app_vcp.bin",
+      "size": 208736,
+      "crc32": "0x51FB58F9",
+      "sha256": "ced473e1d8823303db38fade789730653e8a01ef12cbc8aea66dc20f5f4d7a1e",
+      "url": "https://raw.githubusercontent.com/Sighthesia/MoePCB_DAPLink/release/firmware/cirno_app_vcp.bin"
+    },
+    {
+      "id": "cirno-factory-vcp",
+      "board": "cirno",
+      "kind": "factory_isp",
+      "label": "Cirno Factory (首次 ISP 烧录)",
+      "version": "milestone-2026-12-15-ble-lighting-studio-14-gc5b5f48-dirty",
+      "filename": "cirno_factory_vcp.bin",
+      "size": 224988,
+      "crc32": "0x5A439DF6",
+      "sha256": "ab13236c6ae5c01aa67d93277323f9b34fbdc5f6ae5f433d76aa8007a18ae00d",
+      "url": "https://raw.githubusercontent.com/Sighthesia/MoePCB_DAPLink/release/firmware/cirno_factory_vcp.bin"
+    },
+    {
+      "id": "reimu-app-vcp",
+      "board": "reimu",
+      "kind": "app_ota",
+      "label": "Reimu App (Web/BLE OTA)",
+      "version": "milestone-2026-12-15-ble-lighting-studio-14-gc5b5f48-dirty",
+      "filename": "reimu_app_vcp.bin",
+      "size": 209060,
+      "crc32": "0x96E1DC4D",
+      "sha256": "78473433781ff3644397fb1da848f2ffc9f221d8a2d512e0d2ba955b074073c6",
+      "url": "https://raw.githubusercontent.com/Sighthesia/MoePCB_DAPLink/release/firmware/reimu_app_vcp.bin"
+    },
+    {
+      "id": "reimu-factory-vcp",
+      "board": "reimu",
+      "kind": "factory_isp",
+      "label": "Reimu Factory (首次 ISP 烧录)",
+      "version": "milestone-2026-12-15-ble-lighting-studio-14-gc5b5f48-dirty",
+      "filename": "reimu_factory_vcp.bin",
+      "size": 225444,
+      "crc32": "0x332C9E10",
+      "sha256": "ae5779f962d36ac0020cdc0a2b579c8f9a297b04837affc600e5eed947c0b379",
+      "url": "https://raw.githubusercontent.com/Sighthesia/MoePCB_DAPLink/release/firmware/reimu_factory_vcp.bin"
+    }
+  ],
+  "presets": [
+    {
+      "id": "cirno-debug-focus",
+      "board": "cirno",
+      "name": "调试专注",
+      "url": "https://raw.githubusercontent.com/Sighthesia/MoePCB_DAPLink/release/presets/cirno-debug-focus.json"
+    },
+    {
+      "id": "cirno-default",
+      "board": "cirno",
+      "name": "官方默认",
+      "url": "https://raw.githubusercontent.com/Sighthesia/MoePCB_DAPLink/release/presets/cirno-default.json"
+    },
+    {
+      "id": "cirno-desk-show",
+      "board": "cirno",
+      "name": "桌面展示",
+      "url": "https://raw.githubusercontent.com/Sighthesia/MoePCB_DAPLink/release/presets/cirno-desk-show.json"
+    },
+    {
+      "id": "cirno-star-stay",
+      "board": "cirno",
+      "name": "星光驻留",
+      "url": "https://raw.githubusercontent.com/Sighthesia/MoePCB_DAPLink/release/presets/cirno-star-stay.json"
+    }
+  ]
+}
