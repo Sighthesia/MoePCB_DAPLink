@@ -31,7 +31,7 @@ CH32V208WBU6 调试器固件。通过 USB HID 提供 ARM CMSIS-DAP/SWD 探针功
 但 OpenOCD 仍要加一条：**完整 examination 的前提是 `adapter speed 1`**，高速率会得到
 `cannot read IDR` / examination 失败，看起来像探针坏了。（pyOCD 用 `-f 1kHz` 起步即可，
 高速率另见速率表。2026-10-08 之前文档里的 pyocd `-f 1` 实际跑的是 1Hz，已修正。）
-排障叙事见 [`docs/ARCHIVE/`](docs/ARCHIVE/)，**不可作为当前结论引用**。
+排障叙事已清理（当前结论只看 [`docs/CURRENT_STATE.md`](docs/CURRENT_STATE.md) 与 [`docs/BENCH_LOG.md`](docs/BENCH_LOG.md)）。
 
 ### 文档索引
 
@@ -41,8 +41,8 @@ CH32V208WBU6 调试器固件。通过 USB HID 提供 ARM CMSIS-DAP/SWD 探针功
 | [`docs/FLASH.md`](docs/FLASH.md) | 烧录流程、ELF 身份、成功判据 |
 | [`docs/PROBES.md`](docs/PROBES.md) | 探针矩阵、动态序列号规则 |
 | [`docs/BENCH_LOG.md`](docs/BENCH_LOG.md) | 追加式实验日志 |
-| [`docs/ARCHIVE/`](docs/ARCHIVE/) | **已归档**的排障历史，不可作当前结论 |
-| [`firmware/tools/`](firmware/tools/) | `MIDI_MODE.md`（**USB-MIDI 镜像**：描述符逐字节表 + 主机验证）、`SWD_SELFTEST.md`（SWD 上电自检）、`TOUCH_SELFTEST.md`（触摸阈值/背光极性）、`TOUCH_TELEMETRY.md`（触摸数值遥测）、`CROSSCHECK.md`（换探针对照）、`H1_PINMAP.md`（H1 针脚实测）；`check_moepcb_ref.py`（校验灯效技能引用的参考库数值/行号，`docs/ref/MoePCB` 缺失时跳过） |
+| [`.specs/2026-12-31-cirno-bootloader-bringup.md`](.specs/2026-12-31-cirno-bootloader-bringup.md) | Bootloader / USB+BLE OTA 上机验收结论 |
+| [`firmware/tools/`](firmware/tools/) | `ota_flash.py`（**USB/BLE OTA**）、`MIDI_MODE.md`（**USB-MIDI 镜像**）、`SWD_SELFTEST.md`、`TOUCH_SELFTEST.md`、`TOUCH_TELEMETRY.md`、`CROSSCHECK.md`、`H1_PINMAP.md`；`check_moepcb_ref.py` |
 
 ---
 
@@ -141,8 +141,8 @@ USB 描述符与运行镜像同一套，只是不服务 DAP）、
 ```bash
 ps -eo pid,comm,args | grep -Ei "openocd|pyocd" | grep -v grep   # 必须为空
 pyocd list
-SERIAL=$(pyocd list | awk '/wch\.cn/ {for(i=1;i<=NF;i++) if($i=="CMSIS-DAP"){print $(i+1); exit}}')
-# 产品串是 "Cirno CMSIS-DAP"（含空格），按最后一个词 CMSIS-DAP 定位，再取其后一字段；
+SERIAL=$(pyocd list | awk '/wch\.cn/ {for(i=1;i<=NF;i++) if($i=="DAPLink"){print $(i+1); exit}}')
+# 产品串是 "Cirno DAPLink"（含空格），按最后一个词 DAPLink 定位，再取其后一字段；
 # UID 无序列号后由端口推导，换口就变，每次现取；单探针可省略 -u
 ```
 
@@ -451,6 +451,7 @@ wchisp flash firmware/build/cirno_usb_dap_native_runtime_dual.bin   # 先让芯�
 
 ## 技能
 
+- [**ch32v-bootloader-ota**](.agents/skills/ch32v-bootloader-ota/SKILL.md) —— 改 `Link_bootloader.ld` / `Link_ble_app.ld` / `bootloader_main.c` / `moepcb_boot_core.c` / `moepcb_ota.c` / `ota_flash.py` / `web/src/ota.ts`，或排查 Bootloader 跳转死机、搬运复位、OTA 慢。含 480 KiB 分区表、`mstatus=0x1888`、`IWDG` 喂狗与 256 B 快速页编程约定
 - [**moepcb-led-patterns**](.agents/skills/moepcb-led-patterns/SKILL.md) —— 改灯效、调相位/亮度/情绪层、排查动画不对。**先读它再动 `led_animation.c`**
 - [**ch32v-irq-trap-exit**](.agents/skills/ch32v-irq-trap-exit/SKILL.md) —— **动任何 `*_IRQHandler` / 排查「开无线电就死、USB 枚举了却不应答、mcause=2 且 mepc 是常量」之前先读它。** 本工具链忽略 WCH 的中断属性，入口不自己 `mret` 就会毁掉栈
 
@@ -505,7 +506,7 @@ python3 firmware/tools/vcp_loopback.py --device /dev/ttyACM0 --rounds 3 --baud 9
 
 ## 不可违反的实验纪律
 
-历史排障的完整教训见 [`docs/ARCHIVE/2026-09-29_to_10-04_swd-troubleshooting.md`](docs/ARCHIVE/2026-09-29_to_10-04_swd-troubleshooting.md) §4。以下每条都因为违反过而浪费过时间：
+历史排障教训（已清理旧归档；以下每条都曾浪费过时间）：
 
 1. **仪器没验证就下结论。** 引入任何新仪器/接口/探针/脚本，先证明它能给出正确结果，再用它下结论。
 2. **自研工具的「失败」读数不构成硬件结论。** 要论证硬件有问题，必须至少有一条**非自研路径**（pyocd / OpenOCD）在同一台面给出同一失败。
